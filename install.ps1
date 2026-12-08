@@ -22,8 +22,14 @@ function Update-UserPath {
 	try {
 		$raw = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
 		$same = { param($entry, $folder) $folder -and [Environment]::ExpandEnvironmentVariables($entry).TrimEnd('\') -eq $folder.TrimEnd('\') }
-		$entries = @($raw -split ';' | Where-Object { $_ -and -not (& $same $_ $remove) })
-		if ($add -and -not ($entries | Where-Object { & $same $_ $add })) { $entries += $add }
+		# Only our own entry is added or removed: empty entries (a trailing ";") stay, so uninstalling gives back the
+		# exact value there was before
+		$entries = [Collections.Generic.List[string]]@($raw -split ';' | Where-Object { -not (& $same $_ $remove) })
+		if ($add -and -not ($entries | Where-Object { & $same $_ $add })) {
+			if ($entries.Count -eq 1 -and -not $entries[0]) { $entries[0] = $add }
+			elseif ($entries.Count -gt 0 -and -not $entries[$entries.Count - 1]) { $entries.Insert($entries.Count - 1, $add) }
+			else { $entries.Add($add) }
+		}
 		$new = $entries -join ';'
 		if ($new -eq $raw) { return }
 		if ($new) {
