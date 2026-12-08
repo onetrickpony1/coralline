@@ -97,6 +97,7 @@
 - **Clicks no longer get slower over a long session.** Every redraw of the cards (each reload) left a listener for its card menus behind, which kept the old cards in memory.
 - **Box plots drawn in one colour stay that way.** Groups JASP drew all in one grey, or coloured only where the x axis already names them, no longer get a ramp of greys down to near white.
 - **Probability axes titled P(...) lose their leading zeros** (.25, not 0.25), as do the binomial test's proportion plots, whose y axis has no title.
+- **Survival plots' risk tables print at 8 pt**, not 6.4 pt: text made smaller with a scale factor now counts at its real size.
 
 ## 0.3.0 - 2026-11-23
 

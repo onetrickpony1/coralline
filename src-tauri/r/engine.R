@@ -205,16 +205,24 @@ runJasp <- function(o, ds) {
 # Raises every font size in a finished drawing to at least `smallest` (in the drawing's own points), in the APA
 # font; used for
 # patchworks, whose wrapped parts (survival risk tables) are grid drawings the plot theme never reaches
-floorFonts <- function(g, smallest) {
-  if (!is.null(g$gp) && is.numeric(g$gp$fontsize) && length(g$gp$fontsize) == 1 && g$gp$fontsize < smallest)
-    g$gp$fontsize <- smallest
-  if (!is.null(g$gp) && !is.null(g$gp$fontfamily) && !identical(g$gp$fontfamily, apaFamily))
+floorFonts <- function(g, smallest, fs = NA_real_, cex = 1) {
+  # the size text is drawn at: grid's fontsize (inherited from the parents unless set) times cex (multiplied down
+  # the tree); risk tables set cex 0.8 on 8 pt, which printed 6.4 pt (#47)
+  gp <- g$gp
+  own <- !is.null(gp) && is.numeric(gp$fontsize) && length(gp$fontsize) >= 1
+  if (own) fs <- min(gp$fontsize)
+  if (!is.null(gp) && is.numeric(gp$cex) && length(gp$cex) >= 1 && all(is.finite(gp$cex))) cex <- cex * min(gp$cex)
+  if (is.finite(fs) && fs * cex < smallest - 1e-9 && (own || inherits(g, "text")))
+    g$gp$fontsize <- smallest / cex
+  if (!is.null(gp) && !is.null(gp$fontfamily) && !identical(gp$fontfamily, apaFamily))
     g$gp$fontfamily <- apaFamily   # the APA font also in parts drawn outside ggplot
   if (inherits(g, "text") && (is.null(g$gp) || is.null(g$gp$fontfamily)))
-    g$gp <- grid::gpar(fontfamily = apaFamily)
-  if (inherits(g, "gtable") && length(g$grobs)) g$grobs <- lapply(g$grobs, floorFonts, smallest = smallest)
+    g$gp <- if (is.null(g$gp)) grid::gpar(fontfamily = apaFamily) else { x <- g$gp; x$fontfamily <- apaFamily; x }
+  # (the child's sizes as they are now: a raised parent counts)
+  if (!is.null(g$gp) && is.numeric(g$gp$fontsize) && length(g$gp$fontsize) >= 1) fs <- min(g$gp$fontsize)
+  if (inherits(g, "gtable") && length(g$grobs)) g$grobs <- lapply(g$grobs, floorFonts, smallest = smallest, fs = fs, cex = cex)
   if (inherits(g, "gTree") && length(g$children)) {
-    g <- grid::setChildren(g, do.call(grid::gList, unname(lapply(g$children, floorFonts, smallest = smallest))))
+    g <- grid::setChildren(g, do.call(grid::gList, unname(lapply(g$children, floorFonts, smallest = smallest, fs = fs, cex = cex))))
   }
   g
 }

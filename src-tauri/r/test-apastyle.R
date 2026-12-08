@@ -703,6 +703,15 @@ check(unique(ggplot_build(apaGgplot(oneFill, noChanges))$data[[1]]$fill), "#BEBE
 xFill <- ggplot(data.frame(g = rep(c("a", "b", "c", "d"), each = 3), y = 1:12), aes(g, y, fill = g)) + geom_boxplot() +
   scale_fill_manual(values = c("#BEBEBE", "#C0C0C0", "#C8C8C8", "#D0D0D0")) + theme(legend.position = "none")
 check(unique(ggplot_build(apaGgplot(xFill, noChanges))$data[[1]]$fill), c("#BEBEBE", "#C0C0C0", "#C8C8C8", "#D0D0D0"), "#42: fills of the x axis's groups, no legend: kept")
+# #47: floorFonts (engine.R) raises text whose size comes from cex, also cex inherited from a parent
+for (e in parse("engine.R")) if (is.call(e) && identical(e[[1]], as.name("<-")) && identical(e[[2]], as.name("floorFonts"))) eval(e)
+tg <- grid::gTree(children = grid::gList(grid::textGrob("11", gp = grid::gpar(cex = 0.8)), grid::textGrob("At risk")), gp = grid::gpar(fontsize = 8))
+fl <- floorFonts(tg, 8)
+eff <- function(parent, child) (child$gp$fontsize %||% parent$gp$fontsize) * (child$gp$cex %||% 1) * (parent$gp$cex %||% 1)
+check(c(eff(fl, fl$children[[1]]), eff(fl, fl$children[[2]])), c(8, 8), "#47: 8 pt times cex 0.8 is raised to 8 pt")
+tg2 <- grid::gTree(children = grid::gList(grid::textGrob("11")), gp = grid::gpar(fontsize = 8, cex = 0.8))
+fl2 <- floorFonts(tg2, 8)
+check(isTRUE(eff(fl2, fl2$children[[1]]) >= 8 - 1e-9), TRUE, "#47: cex on the parent")
 devBefore <- list(grDevices::dev.cur(), grDevices::dev.list())
 invisible(apaPlot(fw))
 check(list(grDevices::dev.cur(), grDevices::dev.list()), devBefore, "apaPlot keeps the caller's devices and current device")
