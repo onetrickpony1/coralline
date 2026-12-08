@@ -28,11 +28,15 @@ pub enum Error {
 
 /// The most Coralline unpacks from a `.jasp` file. A zip entry can claim any size, and zeros pack about 1000 to 1,
 /// so a small file could otherwise unpack gigabytes. The limits are far above real files: in JASP's Data Library
-/// the largest analyses.json is 20 MB, internal.sqlite 4 MB and a plot picture 12 MB.
+/// the largest analyses.json is 20 MB (14.5 MB of it one plot's interactive data, which isn't kept: see
+/// `read_results`), internal.sqlite 4 MB and a plot picture 12 MB.
 #[derive(Debug, Clone, Copy)]
 pub struct Limits {
-    /// analyses.json
+    /// what is kept of analyses.json (all of it but the plots' interactive data)
     pub results: u64,
+    /// analyses.json as unpacked: its plots' interactive data grows with the data's rows (a growth curve plot on
+    /// 200 people holds 14.5 MB), and is skipped while reading, so it only costs time
+    pub results_file: u64,
     /// internal.sqlite
     pub data: u64,
     /// any other entry (plot pictures, ...)
@@ -41,7 +45,7 @@ pub struct Limits {
     pub total: u64,
 }
 
-pub const LIMITS: Limits = Limits { results: 48 << 20, data: 1 << 30, picture: 64 << 20, total: 2 << 30 };
+pub const LIMITS: Limits = Limits { results: 48 << 20, results_file: 1 << 30, data: 1 << 30, picture: 64 << 20, total: 2 << 30 };
 
 /// The most values (numbers, strings, lists, ...) analyses.json may hold. Each read value takes memory, and with
 /// short values that is up to 30 times the file's size, so the limit is on their number: JASP's Data Library holds
@@ -84,24 +88,125 @@ fn check_values(json: &[u8]) -> Result<(), Error> {
     Ok(())
 }
 
-/// What the app reads of each analysis; anything else in the file is skipped while reading, without being kept
-#[derive(serde::Deserialize)]
+/// What the app reads of the file: the list of analyses (None when there is no list); anything else in the file is
+/// skipped while reading, without being kept. Read as leniently as serde_json's Value: a key given twice counts
+/// once, with its last value.
 struct Saved {
     analyses: Option<Vec<SavedAnalysis>>,
 }
 
-#[derive(serde::Deserialize)]
+/// What the app reads of each analysis. An entry that isn't an object (null, say) reads as an empty analysis, so
+/// the others keep their place in the list (figures refer to analyses by position).
+#[derive(Default)]
 struct SavedAnalysis {
-    #[serde(default)]
     id: Value,
-    #[serde(default)]
     name: Value,
-    #[serde(default)]
     title: Value,
-    #[serde(default)]
     results: Value,
-    #[serde(default)]
     options: Value,
+}
+
+/// Skips a value of any kind, for the lenient readers below
+macro_rules! skip_any {
+    ($t:ty, $default:expr) => {
+        fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<$t, E> { Ok($default) }
+        fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<$t, E> { Ok($default) }
+        fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<$t, E> { Ok($default) }
+        fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<$t, E> { Ok($default) }
+        fn visit_str<E: serde::de::Error>(self, _: &str) -> Result<$t, E> { Ok($default) }
+        fn visit_unit<E: serde::de::Error>(self) -> Result<$t, E> { Ok($default) }
+        fn visit_none<E: serde::de::Error>(self) -> Result<$t, E> { Ok($default) }
+    };
+}
+
+impl<'de> serde::Deserialize<'de> for Saved {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Top;
+        impl<'de> serde::de::Visitor<'de> for Top {
+            type Value = Saved;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("JASP's results")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Saved, A::Error> {
+                let mut analyses = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "analyses" {
+                        analyses = map.next_value::<List>()?.0;
+                    } else {
+                        map.next_value::<serde::de::IgnoredAny>()?;
+                    }
+                }
+                Ok(Saved { analyses })
+            }
+        }
+        deserializer.deserialize_map(Top)
+    }
+}
+
+/// The analyses list; anything but a list is no list
+struct List(Option<Vec<SavedAnalysis>>);
+
+impl<'de> serde::Deserialize<'de> for List {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Entries;
+        impl<'de> serde::de::Visitor<'de> for Entries {
+            type Value = List;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a list of analyses")
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<List, A::Error> {
+                let mut list = Vec::new();
+                while let Some(analysis) = seq.next_element::<SavedAnalysis>()? {
+                    list.push(analysis);
+                }
+                Ok(List(Some(list)))
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<List, A::Error> {
+                while map.next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?.is_some() {}
+                Ok(List(None))
+            }
+            skip_any!(List, List(None));
+        }
+        deserializer.deserialize_any(Entries)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SavedAnalysis {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct One;
+        impl<'de> serde::de::Visitor<'de> for One {
+            type Value = SavedAnalysis;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("an analysis")
+            }
+            // (with serde_json's arbitrary_precision a number also comes here, as a map with one private key: it
+            // reads as an empty analysis like any other value that isn't an object)
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<SavedAnalysis, A::Error> {
+                let mut a = SavedAnalysis::default();
+                while let Some(key) = map.next_key::<String>()? {
+                    let slot = match key.as_str() {
+                        "id" => &mut a.id,
+                        "name" => &mut a.name,
+                        "title" => &mut a.title,
+                        "results" => &mut a.results,
+                        "options" => &mut a.options,
+                        _ => {
+                            map.next_value::<serde::de::IgnoredAny>()?;
+                            continue;
+                        }
+                    };
+                    *slot = map.next_value()?;
+                }
+                Ok(a)
+            }
+            fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<SavedAnalysis, A::Error> {
+                while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
+                Ok(SavedAnalysis::default())
+            }
+            skip_any!(SavedAnalysis, SavedAnalysis::default());
+        }
+        deserializer.deserialize_any(One)
+    }
 }
 
 fn parse_saved(json: &[u8]) -> Result<JaspFile, Error> {
@@ -119,7 +224,7 @@ impl Limits {
     /// The limit for one entry of the zip, by its name
     fn of(&self, name: &str) -> u64 {
         match name {
-            "analyses.json" => self.results,
+            "analyses.json" => self.results_file,
             "internal.sqlite" => self.data,
             _ => self.picture,
         }
@@ -147,9 +252,210 @@ pub fn read_entry<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, name: &str) 
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
         Err(e) => return Err(e.into()),
     };
+    if name == "analyses.json" {
+        return read_results(&mut entry, LIMITS).map(Some);
+    }
     let mut bytes = Vec::new();
     copy_capped(&mut entry, LIMITS.of(name), &mut bytes)?;
     Ok(Some(bytes))
+}
+
+/// The keys whose values Coralline never reads and doesn't keep: JASP's interactive (plotly) copy of a plot, which
+/// holds every data point and grows with the data's rows
+const SKIPPED: &[&[u8]] = &[b"interactiveJsonData"];
+
+/// The most levels of objects and lists kept (serde_json reads at most 128)
+const MAX_DEPTH: usize = 512;
+
+/// analyses.json from the zip, as UTF-8, with the value of every key in SKIPPED written as `null`. The entry may
+/// unpack to `results_file`; what is kept must fit in `results` (and later MAX_VALUES), so the skipped parts cost
+/// time while reading but no memory. A bad byte (text from an old R package, a damaged file) becomes a replacement
+/// character instead of keeping every table from opening.
+pub fn read_results<R: Read>(entry: &mut zip::read::ZipFile<'_, R>, limits: Limits) -> Result<Vec<u8>, Error> {
+    let name = entry.name().to_string();
+    if entry.size() > limits.results_file {
+        return Err(Error::TooLarge { name, limit: limits.results_file });
+    }
+    let mut strip = Strip::new(limits.results);
+    let mut reader = Read::by_ref(entry).take(limits.results_file + 1);
+    let mut buffer = vec![0u8; 1 << 16];
+    let mut read = 0u64;
+    loop {
+        let n = match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e.into()),
+        };
+        read += n as u64;
+        if read > limits.results_file {
+            return Err(Error::TooLarge { name, limit: limits.results_file });
+        }
+        if !strip.feed(&buffer[..n]) {
+            return Err(if strip.too_deep {
+                Error::Json(serde::de::Error::custom("the results are nested too deeply"))
+            } else {
+                Error::TooLarge { name, limit: limits.results }
+            });
+        }
+    }
+    Ok(match String::from_utf8(strip.out) {
+        Ok(text) => text.into_bytes(),
+        Err(e) => {
+            eprintln!("analyses.json isn't valid UTF-8 ({}): bad bytes are shown as \u{fffd}", e.utf8_error());
+            String::from_utf8_lossy(e.as_bytes()).into_owned().into_bytes()
+        }
+    })
+}
+
+/// The JSON reader behind `read_results`: copies the text, but writes `null` for the value of a SKIPPED key
+struct Strip {
+    out: Vec<u8>,
+    limit: usize,
+    /// open objects (b'{') and lists (b'[')
+    stack: Vec<u8>,
+    in_string: bool,
+    escaped: bool,
+    /// the next string is a key
+    expect_key: bool,
+    string_is_key: bool,
+    /// the start of the key being read, or of the last one
+    key: Vec<u8>,
+    key_skipped: bool,
+    skip: Option<Skip>,
+    too_deep: bool,
+}
+
+/// Reading past a skipped value
+#[derive(Default)]
+struct Skip {
+    started: bool,
+    depth: u64,
+    in_string: bool,
+    escaped: bool,
+    scalar: bool,
+}
+
+impl Strip {
+    fn new(limit: u64) -> Strip {
+        Strip {
+            out: Vec::new(),
+            limit: usize::try_from(limit).unwrap_or(usize::MAX),
+            stack: Vec::new(),
+            in_string: false,
+            escaped: false,
+            expect_key: false,
+            string_is_key: false,
+            key: Vec::new(),
+            key_skipped: false,
+            skip: None,
+            too_deep: false,
+        }
+    }
+
+    /// Reads more of the text; false when what is kept grows past the limit or nests too deeply
+    fn feed(&mut self, bytes: &[u8]) -> bool {
+        for &b in bytes {
+            if let Some(skip) = &mut self.skip {
+                if !skip.started {
+                    if b.is_ascii_whitespace() {
+                        continue;
+                    }
+                    skip.started = true;
+                    match b {
+                        b'{' | b'[' => skip.depth = 1,
+                        b'"' => skip.in_string = true,
+                        _ => skip.scalar = true,
+                    }
+                    continue;
+                }
+                if skip.in_string {
+                    if skip.escaped {
+                        skip.escaped = false;
+                    } else if b == b'\\' {
+                        skip.escaped = true;
+                    } else if b == b'"' {
+                        skip.in_string = false;
+                        if skip.depth == 0 {
+                            self.skip = None;
+                        }
+                    }
+                    continue;
+                }
+                if skip.scalar {
+                    if !(b.is_ascii_whitespace() || matches!(b, b',' | b'}' | b']')) {
+                        continue;
+                    }
+                    self.skip = None;  // the byte after the value is read as usual
+                } else {
+                    match b {
+                        b'"' => skip.in_string = true,
+                        b'{' | b'[' => skip.depth += 1,
+                        b'}' | b']' => {
+                            skip.depth -= 1;
+                            if skip.depth == 0 {
+                                self.skip = None;
+                            }
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+            }
+            self.out.push(b);
+            if self.in_string {
+                if self.escaped {
+                    self.escaped = false;
+                } else if b == b'\\' {
+                    self.escaped = true;
+                } else if b == b'"' {
+                    self.in_string = false;
+                    if self.string_is_key {
+                        self.key_skipped = SKIPPED.contains(&self.key.as_slice());
+                    }
+                    continue;
+                }
+                if self.string_is_key && self.key.len() <= 64 {
+                    self.key.push(b);
+                }
+                continue;
+            }
+            match b {
+                b'"' => {
+                    self.in_string = true;
+                    self.string_is_key = self.expect_key && self.stack.last() == Some(&b'{');
+                    self.key.clear();
+                    self.key_skipped = false;
+                }
+                b'{' | b'[' => {
+                    self.stack.push(b);
+                    if self.stack.len() > MAX_DEPTH {
+                        self.too_deep = true;
+                        return false;
+                    }
+                    self.expect_key = b == b'{';
+                }
+                b'}' | b']' => {
+                    self.stack.pop();
+                    self.expect_key = false;
+                }
+                b',' => self.expect_key = self.stack.last() == Some(&b'{'),
+                b':' => {
+                    self.expect_key = false;
+                    if self.key_skipped && self.stack.last() == Some(&b'{') {
+                        self.key_skipped = false;
+                        self.out.extend_from_slice(b"null");
+                        self.skip = Some(Skip::default());
+                    }
+                }
+                _ => {}
+            }
+            if self.out.len() > self.limit {
+                return false;
+            }
+        }
+        self.out.len() <= self.limit
+    }
 }
 
 /// Writes a fresh zip at `to` from the entries of the file at `from`, each read within its limit and all of them
@@ -184,6 +490,14 @@ fn rewrite_within<R: Read + Seek, W: std::io::Write + Seek>(reader: R, limits: L
             Error::TooLarge { .. } if left < limit => Error::TooLarge { name: "contents".into(), limit: limits.total },
             e => e,
         };
+        if name == "analyses.json" {
+            // what Coralline reads of it (without the plots' interactive data, which R doesn't need either)
+            let text = read_results(&mut entry, Limits { results: limits.results.min(left), ..limits }).map_err(too_large)?;
+            total += text.len() as u64;
+            writer.start_file(name.as_str(), options).map_err(Error::Zip)?;
+            std::io::Write::write_all(&mut writer, &text)?;
+            continue;
+        }
         if name == "internal.sqlite" {
             // the data is checked before R gets it (see data::check_for_rerun): unpacked, checked, then copied in
             let mut temp = data_temp_file()?;
@@ -276,25 +590,12 @@ pub fn read<R: Read + Seek>(reader: R) -> Result<JaspFile, Error> {
 
 fn read_within<R: Read + Seek>(reader: R, limits: Limits) -> Result<JaspFile, Error> {
     let mut archive = open_archive(reader)?;
-    let bytes = match archive.by_name("analyses.json") {
-        Ok(mut entry) => {
-            let mut bytes = Vec::new();
-            copy_capped(&mut entry, limits.results, &mut bytes)?;
-            bytes
-        }
+    let text = match archive.by_name("analyses.json") {
+        Ok(mut entry) => read_results(&mut entry, limits)?,
         Err(zip::result::ZipError::FileNotFound) => return Err(Error::NoResults),
         Err(e) => return Err(e.into()),
     };
-    // JASP writes UTF-8, but a bad byte in one title (text from an old R package, a damaged file) shouldn't keep
-    // every table from opening: it becomes a replacement character
-    let text = match String::from_utf8(bytes) {
-        Ok(text) => text,
-        Err(e) => {
-            eprintln!("analyses.json isn't valid UTF-8 ({}): bad bytes are shown as \u{fffd}", e.utf8_error());
-            String::from_utf8_lossy(e.as_bytes()).into_owned()
-        }
-    };
-    let mut file = parse_saved(text.as_bytes())?;
+    let mut file = parse_saved(&text)?;
     drop(text);
     count_samples(&mut archive, &mut file, limits.data)?;
     Ok(file)
@@ -532,7 +833,81 @@ mod tests {
         buffer.into_inner()
     }
 
-    const SMALL: Limits = Limits { results: 1 << 20, data: 1 << 20, picture: 1 << 20, total: 3 << 20 };
+    const SMALL: Limits = Limits { results: 1 << 20, results_file: 32 << 20, data: 1 << 20, picture: 1 << 20, total: 3 << 20 };
+
+    fn strip(text: &str) -> String {
+        let mut s = Strip::new(1 << 20);
+        // fed in small pieces, so values and strings are split between reads
+        for piece in text.as_bytes().chunks(3) {
+            assert!(s.feed(piece));
+        }
+        String::from_utf8(s.out).unwrap()
+    }
+
+    #[test]
+    fn plots_interactive_data_is_not_kept() {
+        assert_eq!(strip(r#"{"a":1,"interactiveJsonData":{"data":[{"x":[1,2,"}]"]}],"l":"\"{"},"b":[2]}"#), r#"{"a":1,"interactiveJsonData":null,"b":[2]}"#);
+        assert_eq!(strip(r#"{"interactiveJsonData" : "x\"y" ,"b":2}"#), r#"{"interactiveJsonData" :null ,"b":2}"#);
+        assert_eq!(strip(r#"{"interactiveJsonData":12.5e3}"#), r#"{"interactiveJsonData":null}"#);
+        assert_eq!(strip(r#"{"interactiveJsonData":[[],{}] }"#), r#"{"interactiveJsonData":null }"#);
+        // only as a key: the same text as a value, in a list or inside another key is kept
+        let kept = r#"{"t":"interactiveJsonData","l":["interactiveJsonData",{"x":"interactiveJsonData"}],"interactiveJsonDataX":[1]}"#;
+        assert_eq!(strip(kept), kept);
+        let value: Value = serde_json::from_str(&strip(r#"{"a":{"interactiveJsonData":{"q":1}},"b":"\\"}"#)).unwrap();
+        assert_eq!(value, json!({ "a": { "interactiveJsonData": null }, "b": "\\" }));
+    }
+
+    /// A zip with analyses.json holding one table and `size` bytes of interactive plot data
+    fn with_plot_data(size: usize) -> Vec<u8> {
+        let mut buffer = Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buffer);
+            z.start_file("analyses.json", zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated)).unwrap();
+            let start = json!({ "analyses": [{ "id": 3, "name": "X", "title": "X", "results": { "t": table("T") } }] }).to_string();
+            let (head, tail) = start.split_at(start.len() - 3);  // before the closing "}]}"
+            z.write_all(head.as_bytes()).unwrap();
+            z.write_all(br#","plot":{"interactiveJsonData":{"data":[{"text":["#).unwrap();
+            let point = br#""xx: 0<br />Val: 2.3","#;
+            for _ in 0..size / point.len() {
+                z.write_all(point).unwrap();
+            }
+            z.write_all(br#""last"]}]}}"#).unwrap();
+            z.write_all(tail.as_bytes()).unwrap();
+            z.finish().unwrap();
+        }
+        buffer.into_inner()
+    }
+
+    #[test]
+    fn large_interactive_plot_data_doesnt_keep_a_file_from_opening() {
+        // 16 times what may be kept, and far more values than MAX_VALUES allows
+        let file = read_within(Cursor::new(with_plot_data(16 << 20)), Limits { results: 1 << 20, ..LIMITS }).unwrap();
+        assert_eq!(file.analyses[0].id, 3);
+        assert_eq!(file.analyses[0].tables.len(), 1);
+        // the unpacked file still has a limit
+        let result = read_within(Cursor::new(with_plot_data(40 << 20)), SMALL);
+        assert!(matches!(&result, Err(Error::TooLarge { name, limit }) if name == "analyses.json" && *limit == 32 << 20), "{result:?}");
+        // R gets the file without the plot data
+        let mut out = Cursor::new(Vec::new());
+        rewrite_within(Cursor::new(with_plot_data(16 << 20)), Limits { results: 1 << 20, ..LIMITS }, &mut out).unwrap();
+        let mut archive = zip::ZipArchive::new(out).unwrap();
+        let mut text = String::new();
+        archive.by_name("analyses.json").unwrap().read_to_string(&mut text).unwrap();
+        assert!(text.len() < 10_000 && text.contains(r#""interactiveJsonData":null"#), "{}", &text[..200.min(text.len())]);
+    }
+
+    #[test]
+    fn entries_that_arent_analyses_and_repeated_keys_read_as_before() {
+        let text = br#"{ "analyses": [null, 7, { "id": 1, "name": "X", "title": "A", "title": "B", "results": {} }, [1]], "analyses2": 1 }"#;
+        let file = parse_saved(text).unwrap();
+        assert_eq!(file.analyses.len(), 4, "null and other values keep their place as empty analyses");
+        assert_eq!((file.analyses[0].id, file.analyses[0].tables.len()), (0, 0));
+        assert_eq!(file.analyses[2].title, "B", "a repeated key: the last value counts");
+        assert_eq!(file.analyses[1].name, "");
+        assert!(matches!(parse_saved(br#"{ "analyses": { "x": 1 } }"#), Err(Error::NoResults)));
+        assert!(matches!(parse_saved(br#"{ "other": [] }"#), Err(Error::NoResults)));
+        assert_eq!(parse_saved(br#"{ "analyses": [], "analyses": [{ "id": 2 }] }"#).unwrap().analyses[0].id, 2);
+    }
 
     #[test]
     fn data_that_unpacks_too_large_is_refused() {

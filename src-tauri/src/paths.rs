@@ -5,27 +5,111 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-/// A file name that isn't UTF-8 (possible on Linux) can't go to the page and back as text. The page gets a
-/// readable version (bad bytes as U+FFFD), and the commands map that text back to the real path.
-#[derive(Default)]
-pub struct PageNames(Mutex<HashMap<String, PathBuf>>);
+/// A file name that isn't UTF-8 (possible on Linux, and on Windows with a lone surrogate) can't go to the page and
+/// back as text. The page gets a readable version (bad bytes as U+FFFD), and the commands map that text back to the
+/// real path. The map is also kept in a small file (`page-names.json` in the cache folder, the last 50 names), so
+/// such a file still opens from the recent files after a restart.
+pub struct PageNames {
+    names: Mutex<HashMap<String, PathBuf>>,
+    file: Option<PathBuf>,
+}
+
+impl Default for PageNames {
+    fn default() -> Self {
+        PageNames::kept_in(Some(crate::jasp::cache_dir().join("page-names.json")))
+    }
+}
+
+/// The most names kept in the file
+const KEPT_NAMES: usize = 50;
 
 impl PageNames {
+    /// Names kept in `file` (none: only while the app runs)
+    pub fn kept_in(file: Option<PathBuf>) -> Self {
+        PageNames { names: Mutex::new(HashMap::new()), file }
+    }
+
     /// The path as text for the page
     pub fn to_page(&self, path: &Path) -> String {
         if let Some(text) = path.to_str() {
             return text.to_string();
         }
         let text = path.to_string_lossy().into_owned();
-        if let Ok(mut names) = self.0.lock() {
+        if let Ok(mut names) = self.names.lock() {
             names.insert(text.clone(), path.to_path_buf());
+        }
+        if let (Some(file), Some(encoded)) = (&self.file, encode(path)) {
+            let mut kept: Vec<(String, String)> = read_kept(file).into_iter().filter(|(t, _)| *t != text).collect();
+            kept.push((text.clone(), encoded));
+            let from = kept.len().saturating_sub(KEPT_NAMES);
+            if let Ok(json) = serde_json::to_string(&kept[from..]) {
+                let _ = std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
+                let _ = std::fs::write(file, json);
+            }
         }
         text
     }
 
     /// The real path for text the page sends
     pub fn from_page(&self, text: &str) -> PathBuf {
-        self.0.lock().ok().and_then(|names| names.get(text).cloned()).unwrap_or_else(|| PathBuf::from(text))
+        if let Some(path) = self.names.lock().ok().and_then(|names| names.get(text).cloned()) {
+            return path;
+        }
+        // a name shown before a restart
+        if text.contains('\u{fffd}') {
+            if let Some(path) = self.file.as_deref().and_then(|f| read_kept(f).into_iter().rev().find(|(t, _)| t == text)).and_then(|(_, e)| decode(&e)) {
+                return path;
+            }
+        }
+        PathBuf::from(text)
+    }
+}
+
+/// The names kept in the file, oldest first (none when it is missing or damaged)
+fn read_kept(file: &Path) -> Vec<(String, String)> {
+    std::fs::read(file)
+        .ok()
+        .filter(|bytes| bytes.len() < 1 << 20)
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// The path's own bytes (Unix) or UTF-16 units (Windows) in hexadecimal
+fn encode(path: &Path) -> Option<String> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Some(path.as_os_str().as_bytes().iter().map(|b| format!("{b:02x}")).collect())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStrExt;
+        Some(path.as_os_str().encode_wide().map(|u| format!("{u:04x}")).collect())
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        None
+    }
+}
+
+fn decode(hex: &str) -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        let bytes = (0..hex.len()).step_by(2).map(|i| hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok())).collect::<Option<Vec<u8>>>()?;
+        Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        let units = (0..hex.len()).step_by(4).map(|i| hex.get(i..i + 4).and_then(|h| u16::from_str_radix(h, 16).ok())).collect::<Option<Vec<u16>>>()?;
+        Some(PathBuf::from(std::ffi::OsString::from_wide(&units)))
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = hex;
+        None
     }
 }
 
@@ -115,12 +199,25 @@ mod tests {
     #[test]
     fn names_that_are_not_utf8_come_back_from_the_page() {
         use std::os::unix::ffi::OsStrExt;
-        let names = PageNames::default();
+        let dir = tempfile::tempdir().unwrap();
+        let kept = dir.path().join("cache").join("page-names.json");
+        let names = PageNames::kept_in(Some(kept.clone()));
         let odd = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/caf\xe9.jasp"));
         let text = names.to_page(odd);
         assert_eq!(text, "/tmp/caf\u{fffd}.jasp");
         assert_eq!(names.from_page(&text), odd);
         assert_eq!(names.from_page("/tmp/plain.jasp"), PathBuf::from("/tmp/plain.jasp"));
         assert_eq!(names.to_page(Path::new("/tmp/plain.jasp")), "/tmp/plain.jasp");
+        // after a restart (a new map), from the kept file; a newer file with the same text wins
+        assert_eq!(PageNames::kept_in(Some(kept.clone())).from_page(&text), odd);
+        let other = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/caf\xe8.jasp"));
+        names.to_page(other);
+        assert_eq!(PageNames::kept_in(Some(kept.clone())).from_page(&text), other);
+        for i in 0..60u8 {
+            names.to_page(Path::new(std::ffi::OsStr::from_bytes(&[b'/', 0xff, i])));
+        }
+        assert_eq!(read_kept(&kept).len(), KEPT_NAMES);
+        std::fs::write(&kept, b"damaged").unwrap();
+        assert_eq!(PageNames::kept_in(Some(kept)).from_page(&text), PathBuf::from(&text), "a damaged file is ignored");
     }
 }
