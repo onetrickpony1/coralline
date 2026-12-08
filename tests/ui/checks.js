@@ -168,6 +168,38 @@
 			expect(figs.every(function (f) { return !f.card.hidden; }), "#7: the To copy filter shows them");
 			document.querySelector("[data-filter=all]").click();
 		}
+		// Figure to-dos are chips like a table's: each opens its help and flashes its own highlight
+		var drawn = function (title) { return { analysis: 1, name: "customPlot", title: title, trusted: true, src: pixel, original: pixel, widthIn: 4, heightIn: 3,
+			facts: { panels: 1, plots: [{ geoms: ["GeomErrorbar", "GeomPoint"], x: "Group", y: "Score" }] } }; };
+		app.showFigures({ figures: [drawn("Means"), drawn("Means")], options: [{}] });
+		var twinFigs = app.state.figureItems;
+		var chipsOf = function (f) { return Array.from(f.card.querySelectorAll(".todo button")); };
+		var flashed = function (f) { var spot = f.card.querySelector(".paper .flash"); return spot ? spot.textContent : ""; };
+		var hintOf = function (f) { var hint = f.card.querySelector(".todo-hint"); return hint && !hint.hidden ? hint.textContent : ""; };
+		if (twinFigs.length === 2) {
+			var first = twinFigs[0], second = twinFigs[1];
+			expect(chipsOf(first).length === first.apa.todo.length && first.apa.todo.length >= 2, "figure to-dos are chips, one per to-do (" + first.apa.todo.join("; ") + ")");
+			var barsChip = chipsOf(first).find(function (b) { return /error bars/.test(b.textContent); });
+			var titleChip = chipsOf(first).find(function (b) { return /suggested title/.test(b.textContent); });
+			expect(!!barsChip && !!titleChip, "the figure has an error-bar and a title chip");
+			if (barsChip) {
+				barsChip.click();
+				expect(/Say in the note/.test(hintOf(first)), "a figure note to-do opens its help (" + hintOf(first) + ")");
+				expect(flashed(first) === "[say what the error bars show]", "a figure note to-do flashes its own highlight in the note (" + flashed(first) + ")");
+			}
+			if (titleChip) {
+				titleChip.click();
+				expect(/wrote this title/.test(hintOf(first)) && flashed(first) === first.apa.title, "a figure's title to-do flashes the suggested title (" + flashed(first) + ")");
+			}
+			var twinChip = chipsOf(second).find(function (b) { return /differ from Figure 1/.test(b.textContent); });
+			expect(!!twinChip, "a figure titled like an earlier one has a chip for it");
+			if (twinChip) {
+				twinChip.click();
+				expect(/Figure 1 has the same title/.test(hintOf(second)), "its help names the other figure");
+			}
+		}
+		else
+			expect(false, "two drawn figures shown");
 		app.showFigures(null);
 	}
 

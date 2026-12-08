@@ -928,38 +928,7 @@
 		node.appendChild(item.staleNote);
 
 		// To-dos first, so their help is on screen next to the table, not below a tall one
-		const todo = item.apa.todo;
-		if (todo.length > 0) {
-			const chips = el("div", { class: "todo" }, [el("span", { class: "lead", text: "Finish after pasting:" })]);
-			const hint = el("div", { class: "todo-hint", role: "status" });
-			hint.hidden = true;
-			for (const thing of todo) {
-				const kind = todoKind(thing);
-				const chip = el("button", { type: "button", title: "How to do this, and where", "aria-expanded": "false", text: thing.charAt(0).toUpperCase() + thing.slice(1) });
-				chip.addEventListener("click", function () {
-					const open = chip.getAttribute("aria-expanded") !== "true";
-					for (const other of chips.querySelectorAll("button"))
-						other.setAttribute("aria-expanded", "false");
-					chip.setAttribute("aria-expanded", String(open));
-					if (open) {
-						hint.textContent = "";
-						for (const part of todoHelp(kind, thing, item))
-							hint.appendChild(part);
-						if (isShown(hint))
-							replay(hint, "swap-in");  // another chip's help: the text crossfades
-						reveal(hint);
-						flashHighlight(item, kind);
-					}
-					else
-						conceal(hint);
-				});
-				chips.appendChild(chip);
-			}
-			node.appendChild(chips);
-			node.appendChild(hint);
-		}
-		else
-			node.appendChild(el("div", { class: "todo ready", text: "Nothing to add. Ready to paste." }));
+		node.appendChild(todoChips(item));
 
 		const notes = tableNotes(item);
 		if (notes.length > 0)
@@ -1036,9 +1005,52 @@
 	}
 
 
-	// What each to-do is about, from the builder's wording
-	function todoKind(text) {
+	// The to-do chips of a table or figure card: each opens its help and moves to its highlights in the preview
+	function todoChips(item) {
+		const figure = !!item.fig;
+		const box = document.createDocumentFragment();
+		const todo = item.apa.todo;
+		if (todo.length > 0) {
+			const chips = el("div", { class: "todo" }, [el("span", { class: "lead", text: "Finish after pasting:" })]);
+			const hint = el("div", { class: "todo-hint", role: "status" });
+			hint.hidden = true;
+			for (const thing of todo) {
+				const kind = todoKind(thing, figure);
+				const chip = el("button", { type: "button", title: "How to do this, and where", "aria-expanded": "false", text: thing.charAt(0).toUpperCase() + thing.slice(1) });
+				chip.addEventListener("click", function () {
+					const open = chip.getAttribute("aria-expanded") !== "true";
+					for (const other of chips.querySelectorAll("button"))
+						other.setAttribute("aria-expanded", "false");
+					chip.setAttribute("aria-expanded", String(open));
+					if (open) {
+						hint.textContent = "";
+						for (const part of todoHelp(kind, thing, item))
+							hint.appendChild(part);
+						if (isShown(hint))
+							replay(hint, "swap-in");  // another chip's help: the text crossfades
+						reveal(hint);
+						flashHighlight(item, kind);
+					}
+					else
+						conceal(hint);
+				});
+				chips.appendChild(chip);
+			}
+			box.appendChild(chips);
+			box.appendChild(hint);
+		}
+		else
+			box.appendChild(el("div", { class: "todo ready", text: "Nothing to add. Ready to paste." }));
+		return box;
+	}
+
+	// What each to-do is about, from the builder's wording. A figure's note to-dos are each their own kind (their
+	// highlight in the note is the to-do's own text), and its panel to-dos one kind.
+	function todoKind(text, figure) {
 		if (/title/.test(text)) return "title";
+		if (/figure smaller/.test(text)) return "smaller";
+		if (figure && /landscape/.test(text)) return "landscape";
+		if (figure) return /^describe what Panels? /.test(text) ? "panels" : "note:" + text;
 		if (/names/.test(text)) return "names";
 		if (/heading/.test(text)) return "heading";
 		if (/sample size/.test(text)) return "sample";
@@ -1053,6 +1065,12 @@
 		const parts = [];
 		const p = function (html) { const node = el("p"); markup.fill(node, html); parts.push(node); };
 		const esc = function (t) { return _apaEscape(String(t)); };
+		if (item.fig && kind !== "landscape" && kind !== "smaller") {
+			figureHelp(p, kind, text);
+			p("Then remove the yellow: in Word, Home › Text Highlight Colour › No Colour; in Google Docs, the highlighter › None.");
+			parts[parts.length - 1].className = "after";
+			return parts;
+		}
 		// Variables in the table's order. Short names the table asks to write out ("drp") become a prompt for the
 		// words, so the example is never copied with the code in it.
 		const namesTodo = item.apa.todo.find(function (t) { return /names:/.test(t); });
@@ -1084,6 +1102,25 @@
 		p("Then remove the yellow: in Word, Home › Text Highlight Colour › No Colour; in Google Docs, the highlighter › None.");
 		parts[parts.length - 1].className = "after";
 		return parts;
+	}
+
+	// Help for a figure's to-dos (APA 7, 7.24 to 7.28): the title says what the figure shows, the note what each part
+	// of it means
+	function figureHelp(p, kind, text) {
+		if (kind === "title" && /suggested/.test(text))
+			p("Coralline wrote this title from what the plot shows: its axes, its legend and JASP's own title. Check that it says what the figure shows, and change it after pasting if it doesn't. Keep it short, in Title Case.");
+		else if (kind === "title" && /differ/.test(text)) {
+			const other = (/Figure (\d+)/.exec(text) || [])[1];
+			p((other ? "Figure " + other + " has" : "Another figure has") + " the same title. Add what sets this one apart, for example the method, group or model it shows: <i>Mean Score by Group for Women</i>.");
+		}
+		else if (kind === "title")
+			p("Write a short title that says what the figure shows, in Title Case: what is plotted, and against what. For example: <i>Mean Reaction Time by Condition</i> or <i>Distribution of Exam Scores</i>. Use words, not JASP's section names. Replace the yellow text with it after pasting.");
+		else if (kind === "panels")
+			p("Write what each panel shows after its letter in the note, for example <i>Panel A: Women. Panel B: Men.</i>");
+		else if (kind === "note:say what the y axis shows")
+			p("The y axis has no title. Say in the note what it shows, for example <i>The y axis shows mean reaction time in milliseconds.</i>");
+		else
+			p("Say in the note what these parts of the figure show, in a full sentence, for example <i>Error bars represent 95% confidence intervals.</i> or <i>The dashed line shows the chance level.</i> Only you know what they mean here, so Coralline doesn't guess.");
 	}
 
 	// The analysis's variables that this table shows, in the order it shows them, as the table writes them
@@ -1248,7 +1285,12 @@
 			return /Add heading/i.test(spot.textContent) ? "heading" : "names";
 		const para = spot.closest("p");
 		const paras = para ? Array.from(para.parentNode.children).filter(function (n) { return n.tagName === "P"; }) : [];
-		return para && paras[paras.length - 1] === para && paras.indexOf(para) > 1 ? "sample" : "title";
+		const inNote = para && paras[paras.length - 1] === para && paras.indexOf(para) > 1;
+		if (inNote && spot.closest(".figure-card")) {
+			const text = spot.textContent.replace(/^\[|\]$/g, "").trim();
+			return /^describe what (this panel|Panels? )/.test(text) ? "panels" : "note:" + text;
+		}
+		return inNote ? "sample" : "title";
 	}
 
 	// Moves to the next highlighted spot of one kind (or any kind) in a table
@@ -1682,10 +1724,7 @@
 			source.title = why;
 		node.appendChild(source);
 		const todo = item.apa.todo;
-		if (todo.length > 0)
-			node.appendChild(el("ul", { class: "info figure-todo" }, [el("li", { text: "Finish after pasting: " + todo.join("; ") + "." })]));
-		else
-			node.appendChild(el("div", { class: "todo ready", text: "Nothing to add. Ready to paste." }));
+		node.appendChild(todoChips(item));
 		const paper = el("div", { class: "paper" });
 		markup.fill(paper, item.apa.html);
 		node.appendChild(el("div", { class: "tray" }, [paper]));
