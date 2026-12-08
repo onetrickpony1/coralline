@@ -66,6 +66,11 @@ readJaspData <- function(jaspFile) {
   td <- tempfile("jasp_"); dir.create(td); on.exit(unlink(td, recursive = TRUE), add = TRUE)
   utils::unzip(jaspFile, files = "internal.sqlite", exdir = td)
   con <- DBI::dbConnect(RSQLite::SQLite(), file.path(td, "internal.sqlite")); on.exit(DBI::dbDisconnect(con), add = TRUE)
+  # Coralline checks the data before the run (data.rs, check_for_rerun); this is the same check in short: only real
+  # tables (a view can run for ever), and missing-value lists of a sensible length
+  kinds <- DBI::dbGetQuery(con, "SELECT name FROM sqlite_master WHERE type = 'table'")$name
+  if (!all(c("DataSets", "DataSet_1", "Columns", "Labels") %in% kinds)) stop("the file's data isn't laid out as JASP writes it")
+  shortJson <- function(x) if (length(x) && !is.na(x[1]) && nchar(x[1], type = "bytes") <= 65536) x[1] else NA_character_
   cols <- DBI::dbGetQuery(con, "SELECT id, name, columnType FROM Columns WHERE dataSet = 1 ORDER BY colIdx")
   labs <- DBI::dbGetQuery(con, "SELECT columnId, value, label, originalValueJson, ordering FROM Labels ORDER BY columnId, ordering")
   fields <- DBI::dbListFields(con, "DataSet_1")
@@ -84,7 +89,7 @@ readJaspData <- function(jaspFile) {
   # The file's own missing-value list and nothing else (EmptyValues::fromJson): a value taken off the list ("NA" for
   # Namibia) is a value. Only a file without a list gets JASP's default list (Settings::defaultEmptyValues).
   emptyAll <- local({
-    j <- tryCatch(jsonlite::fromJSON(DBI::dbGetQuery(con, "SELECT emptyValuesJson FROM DataSets")[[1]][1]), error = function(e) NULL)
+    j <- tryCatch(jsonlite::fromJSON(shortJson(DBI::dbGetQuery(con, "SELECT emptyValuesJson FROM DataSets")[[1]])), error = function(e) NULL)
     if (is.list(j)) as.character(unlist(j$strings)) else c("NaN", "nan", ".", "NA")
   })
   cf <- DBI::dbListFields(con, "Columns")
@@ -96,7 +101,7 @@ readJaspData <- function(jaspFile) {
     l <- labs[labs$columnId == id, ]
     ci <- colInfo[colInfo$id == id, , drop = FALSE]
     empty <- emptyAll
-    e <- tryCatch(jsonlite::fromJSON(ci$emptyValuesJson[1]), error = function(e) NULL)
+    e <- tryCatch(jsonlite::fromJSON(shortJson(ci$emptyValuesJson)), error = function(e) NULL)
     if (is.list(e) && isTRUE(e$custom)) empty <- union(empty, as.character(unlist(e$strings)))
     emptyNum <- jaspParseNumber(empty); emptyNum <- emptyNum[!is.na(emptyNum)]
     dl <- ci$dropLevels

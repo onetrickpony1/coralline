@@ -27,7 +27,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["arbitrary_precision"] }  # JASP files can hold numbers beyond f64 (1e400)
 thiserror = "2"
 zip = { version = "2", default-features = false, features = ["deflate"] }
-rusqlite = { version = "0.32", features = ["bundled", "hooks"] }  # hooks: a time limit on queries (progress_handler)
+rusqlite = { version = "0.32", features = ["bundled", "hooks", "functions"] }  # hooks: a time limit on queries; functions: JASP's number reading inside queries
 tempfile = "3"
 
 tauri = { version = "2", features = ["image-png"], optional = true }

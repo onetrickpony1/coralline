@@ -22,6 +22,8 @@ pub enum Error {
     TooLarge { name: String, limit: u64 },
     #[error("the file's results hold more than {0} values, more than Coralline reads (is the file damaged?)")]
     TooManyValues(usize),
+    #[error("JASP's R can't safely rerun this file: {0}")]
+    UnsafeData(String),
 }
 
 /// The most Coralline unpacks from a `.jasp` file. A zip entry can claim any size, and zeros pack about 1000 to 1,
@@ -178,11 +180,21 @@ fn rewrite_within<R: Read + Seek, W: std::io::Write + Seek>(reader: R, limits: L
         let mut entry = archive.by_name(&name)?;
         let limit = limits.of(&name);
         let left = limits.total - total;
-        writer.start_file(name.as_str(), options).map_err(Error::Zip)?;
-        total += match copy_capped(&mut entry, limit.min(left), &mut writer) {
-            Err(Error::TooLarge { .. }) if left < limit => return Err(Error::TooLarge { name: "contents".into(), limit: limits.total }),
-            result => result?,
+        let too_large = |e: Error| match e {
+            Error::TooLarge { .. } if left < limit => Error::TooLarge { name: "contents".into(), limit: limits.total },
+            e => e,
         };
+        if name == "internal.sqlite" {
+            // the data is checked before R gets it (see data::check_for_rerun): unpacked, checked, then copied in
+            let mut temp = data_temp_file()?;
+            total += copy_capped(&mut entry, limit.min(left), temp.as_file_mut()).map_err(too_large)?;
+            crate::data::check_for_rerun(temp.path()).map_err(Error::UnsafeData)?;
+            writer.start_file(name.as_str(), options).map_err(Error::Zip)?;
+            std::io::copy(&mut std::fs::File::open(temp.path())?, &mut writer)?;
+            continue;
+        }
+        writer.start_file(name.as_str(), options).map_err(Error::Zip)?;
+        total += copy_capped(&mut entry, limit.min(left), &mut writer).map_err(too_large)?;
     }
     writer.finish().map_err(Error::Zip)?;
     Ok(())
@@ -308,16 +320,17 @@ fn count_samples<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, file: &mut Ja
 }
 
 /// A temporary file for the unpacked data, in the cache folder; the system's temp folder when that can't be made.
-/// Files that a run stopped before it could delete them (the app was killed) are cleared after a day.
+/// Files that a run stopped before it could delete them (the app was killed) are cleared after an hour: reading takes
+/// seconds, so no file that old is still in use.
 fn data_temp_file() -> std::io::Result<tempfile::NamedTempFile> {
     let dir = cache_dir().join("data");
     if std::fs::create_dir_all(&dir).is_err() {
         return tempfile::Builder::new().prefix("coralline-data-").tempfile();
     }
     if let Ok(entries) = std::fs::read_dir(&dir) {
-        let day = std::time::Duration::from_secs(24 * 60 * 60);
+        let hour = std::time::Duration::from_secs(60 * 60);
         for entry in entries.flatten() {
-            let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
+            let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > hour);
             if old && entry.file_name().to_string_lossy().starts_with("data-") {
                 let _ = std::fs::remove_file(entry.path());
             }

@@ -60,8 +60,6 @@ pub struct Data {
     /// Stored columns the analysis being counted reads as scale (set by `sample_size`): JASP gives those as numbers,
     /// so text that isn't a number is missing there
     as_scale: RefCell<BTreeSet<String>>,
-    /// Per value column, its texts that are NaN to JASP and its texts that are numbers (worked out once)
-    texts: RefCell<BTreeMap<String, (Vec<String>, Vec<String>)>>,
 }
 
 /// JASP's own missing-value list (Settings::defaultEmptyValues), used when the file has none
@@ -89,12 +87,92 @@ fn label_number(json: Option<&str>) -> f64 {
     }
 }
 
+/// A missing-value list (emptyValuesJson) longer than this is refused: the data then gives no sample size. Real
+/// lists are a few dozen bytes; a list is joined into the queries, so a huge one would take all the memory.
+const MAX_LIST_JSON: i64 = 64 << 10;
+/// Of a list, at most this many different texts are used, each at most MAX_LIST_TEXT characters long
+const MAX_LIST: usize = 1000;
+const MAX_LIST_TEXT: usize = 256;
+
+/// The texts of a missing-value list (`{"strings": [...]}`), without repeats and within the limits above
+fn list_strings(list: &Value) -> Vec<String> {
+    let mut seen = BTreeSet::new();
+    list.get("strings")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|s| s.chars().count() <= MAX_LIST_TEXT && seen.insert(s.to_string()))
+        .take(MAX_LIST)
+        .map(str::to_string)
+        .collect()
+}
+
+/// Reads one emptyValuesJson, refused (an error) when it is longer than MAX_LIST_JSON
+fn list_json(connection: &Connection, sql: &str, id: i64) -> rusqlite::Result<Option<Value>> {
+    let (length, json): (Option<i64>, Option<String>) = match connection.query_row(sql, [id, MAX_LIST_JSON], |r| Ok((r.get(0)?, r.get(1).ok().flatten()))) {
+        Ok(row) => row,
+        Err(rusqlite::Error::QueryReturnedNoRows) => return Ok(None),
+        Err(e) => return Err(e),
+    };
+    if length.unwrap_or(0) > MAX_LIST_JSON {
+        return Err(rusqlite::Error::InvalidQuery);
+    }
+    Ok(json.and_then(|json| serde_json::from_str::<Value>(&json).ok()))
+}
+
 /// The longest the data may take to read and count: far more than real files need (JASP's Data Library: well under
 /// a second each). A file that takes longer just gets no sample size from its data.
 const QUERY_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// JASP's integer code for a missing value in nominal and ordinal columns
 const MISSING_INT: i64 = i32::MIN as i64;
+
+/// Checks a data file before JASP's R reads it for figures (`r/readjasp.R`), which has no time limit of its own and
+/// reads whole tables into memory: the tables it reads must be real tables (a view can run for ever) and their
+/// texts within the limits. Err says what is wrong.
+pub fn check_for_rerun(path: &std::path::Path) -> Result<(), String> {
+    let fail = |e: rusqlite::Error| format!("its data can't be read ({e})");
+    let connection = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(fail)?;
+    let deadline = std::time::Instant::now() + QUERY_LIMIT;
+    connection.progress_handler(10_000, Some(move || std::time::Instant::now() > deadline));
+    connection.pragma_update(None, "trusted_schema", "OFF").map_err(fail)?;
+    for table in ["DataSets", "DataSet_1", "Columns", "Labels"] {
+        let is_table: bool = connection
+            .query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)", [table], |r| r.get(0))
+            .map_err(fail)?;
+        if !is_table {
+            return Err(format!("its data has no table {table} as JASP writes it"));
+        }
+    }
+    let longest = |sql: &str| -> Result<i64, String> { connection.query_row(sql, [], |r| r.get::<_, Option<i64>>(0)).map(|n| n.unwrap_or(0)).map_err(fail) };
+    let fields = |table: &str| -> Result<Vec<String>, String> {
+        let mut statement = connection.prepare(&format!("PRAGMA table_info({table})")).map_err(fail)?;
+        let names = statement.query_map([], |r| r.get::<_, String>(1)).map_err(fail)?.collect::<Result<Vec<_>, _>>().map_err(fail);
+        names
+    };
+    for table in ["DataSets", "Columns"] {
+        if fields(table)?.iter().any(|n| n == "emptyValuesJson")
+            && longest(&format!("SELECT max(length(CAST(emptyValuesJson AS BLOB))) FROM {table}"))? > MAX_LIST_JSON
+        {
+            return Err(format!("its missing-value list is longer than {} KB", MAX_LIST_JSON >> 10));
+        }
+    }
+    if longest("SELECT max(length(CAST(name AS BLOB))) FROM Columns")? > MAX_NAME {
+        return Err("a column name in its data is too long".into());
+    }
+    if longest("SELECT max(max(length(CAST(label AS BLOB))), max(length(CAST(originalValueJson AS BLOB)))) FROM Labels")? > MAX_LIST_JSON {
+        return Err("a label in its data is too long".into());
+    }
+    if longest("SELECT count(*) FROM Labels")? > MAX_LABELS {
+        return Err("its data has too many labels".into());
+    }
+    Ok(())
+}
+
+/// Longest column name read (in bytes), and the most labels a file's data may have for a figures run
+const MAX_NAME: i64 = 4096;
+const MAX_LABELS: i64 = 2_000_000;
 
 impl Data {
     pub fn open(path: &std::path::Path) -> rusqlite::Result<Data> {
@@ -108,6 +186,19 @@ impl Data {
         let deadline = std::time::Instant::now() + limit;
         connection.progress_handler(10_000, Some(move || std::time::Instant::now() > deadline));
         connection.pragma_update(None, "trusted_schema", "OFF")?;
+        // JASP's reading of text as a number, for the queries: whether a label's original value is NaN, and whether
+        // a text value is no number (0), NaN (1) or a number (2)
+        let flags = rusqlite::functions::FunctionFlags::SQLITE_UTF8 | rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC;
+        connection.create_scalar_function("coralline_label_nan", 1, flags, |ctx| {
+            Ok(label_number(ctx.get::<Option<String>>(0).ok().flatten().as_deref()).is_nan())
+        })?;
+        connection.create_scalar_function("coralline_text_kind", 1, flags, |ctx| {
+            Ok(match ctx.get::<Option<String>>(0).ok().flatten().as_deref().and_then(jasp_number) {
+                None => 0,
+                Some(n) if n.is_nan() => 1,
+                Some(_) => 2,
+            })
+        })?;
         let data_set: i64 = connection.query_row("SELECT id FROM DataSets ORDER BY id LIMIT 1", [], |r| r.get(0))?;
         let table = format!("DataSet_{data_set}");
         // JASP writes the data set as a table; anything else (a view) isn't read
@@ -140,19 +231,17 @@ impl Data {
         // JASP reads a column as codes when Columns.hasLabels says so (files without that field: when it has labels)
         let has_labels_sql =
             if column_fields.iter().any(|n| n == "hasLabels") { "hasLabels <> 0" } else { "EXISTS (SELECT 1 FROM Labels WHERE columnId = Columns.id)" };
-        let own_empties = |id: i64| -> Vec<String> {
+        // each list is read only when it is short enough (see MAX_LIST_JSON), else refused
+        let own_empties = |id: i64| -> rusqlite::Result<Vec<String>> {
             if !has_column_empties {
-                return Vec::new();
+                return Ok(Vec::new());
             }
-            connection
-                .query_row("SELECT emptyValuesJson FROM Columns WHERE id = ?1", [id], |r| r.get::<_, Option<String>>(0))
-                .ok()
-                .flatten()
-                .and_then(|json| serde_json::from_str::<Value>(&json).ok())
-                .filter(|v| v.get("custom").and_then(Value::as_bool) == Some(true))
-                .and_then(|v| v.get("strings").and_then(Value::as_array).cloned())
-                .map(|list| list.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-                .unwrap_or_default()
+            let list = list_json(
+                &connection,
+                "SELECT length(CAST(emptyValuesJson AS BLOB)), CASE WHEN length(CAST(emptyValuesJson AS BLOB)) <= ?2 THEN emptyValuesJson END FROM Columns WHERE id = ?1",
+                id,
+            )?;
+            Ok(list.filter(|v| v.get("custom").and_then(Value::as_bool) == Some(true)).map(|v| list_strings(&v)).unwrap_or_default())
         };
         let mut categorical = BTreeSet::new();
         let mut labelled = BTreeSet::new();
@@ -161,7 +250,7 @@ impl Data {
             let mut statement = connection.prepare(&format!(
                 "SELECT id, name, columnType IN ('nominal', 'ordinal', 'nominalText'), \
                  EXISTS (SELECT 1 FROM Labels WHERE columnId = Columns.id), {has_labels_sql}, COALESCE(columnType, '') \
-                 FROM Columns WHERE dataSet = ?1"
+                 FROM Columns WHERE dataSet = ?1 AND length(CAST(name AS BLOB)) <= {MAX_NAME}"
             ))?;
             let rows = statement
                 .query_map([data_set], |r| {
@@ -186,7 +275,7 @@ impl Data {
                 }
                 column_types.insert(stored_as.clone(), column_type);
                 if stored.contains(&stored_as) {
-                    own.insert(stored_as.clone(), own_empties(id));
+                    own.insert(stored_as.clone(), own_empties(id)?);
                     columns.push((name, stored_as, id));
                 }
             }
@@ -194,12 +283,17 @@ impl Data {
         };
         // JASP uses the file's own list and nothing else (EmptyValues::fromJson), plus empty text: a value the user
         // took off the list ("NA" for Namibia) is a value. Only a file without a list gets JASP's default list.
-        let settings: Option<String> = connection
-            .query_row("SELECT emptyValuesJson FROM DataSets WHERE id = ?1", [data_set], |r| r.get(0))
-            .ok()
-            .flatten();
-        let list: Vec<String> = match settings.and_then(|json| serde_json::from_str::<Value>(&json).ok()).filter(Value::is_object) {
-            Some(v) => v.get("strings").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+        let settings = list_json(
+            &connection,
+            "SELECT length(CAST(emptyValuesJson AS BLOB)), CASE WHEN length(CAST(emptyValuesJson AS BLOB)) <= ?2 THEN emptyValuesJson END FROM DataSets WHERE id = ?1",
+            data_set,
+        )
+        .or_else(|e| match e {
+            rusqlite::Error::InvalidQuery => Err(e),
+            _ => Ok(None),  // a file without the field
+        })?;
+        let list: Vec<String> = match settings.filter(Value::is_object) {
+            Some(v) => list_strings(&v),
             None => DEFAULT_EMPTY_VALUES.iter().map(|s| s.to_string()).collect(),
         };
         let empty_values = std::iter::once(String::new()).chain(list).collect();
@@ -215,7 +309,6 @@ impl Data {
             labelled,
             column_types,
             as_scale: RefCell::new(BTreeSet::new()),
-            texts: RefCell::new(BTreeMap::new()),
         })
     }
 
@@ -246,33 +339,15 @@ impl Data {
         let numbers_only = if self.labelled.contains(column) {
             // codes: the label's original value must be a number (a text label such as "unknown" is NaN)
             if scale {
-                let text_codes = self.text_codes(column);
-                if text_codes.is_empty() {
-                    String::new()
-                } else {
-                    format!(" AND \"{column}\" NOT IN ({})", text_codes.join(", "))
-                }
+                format!(" AND \"{column}\" NOT IN (SELECT value FROM Labels WHERE columnId = {id} AND coralline_label_nan(originalValueJson))")
             } else {
                 String::new()
             }
         } else {
             // values: text that is NaN to JASP ("nan") is always missing; as a scale, so is text that isn't a number
-            let (nan, numeric) = self.value_texts(column);
-            let nan = if nan.is_empty() {
-                String::new()
-            } else {
-                format!(" AND NOT (typeof(\"{column}\") = 'text' AND \"{column}\" IN ({}))", nan.iter().map(quote).collect::<Vec<_>>().join(", "))
-            };
-            let text = if !scale {
-                String::new()
-            } else if numeric.is_empty() {
-                format!(" AND typeof(\"{column}\") <> 'text'")
-            } else {
-                format!(
-                    " AND (typeof(\"{column}\") <> 'text' OR \"{column}\" IN ({}))",
-                    numeric.iter().map(quote).collect::<Vec<_>>().join(", ")
-                )
-            };
+            // (worked out in the query by `coralline_text_kind`, so no list of the column's texts is built)
+            let nan = format!(" AND NOT (typeof(\"{column}\") = 'text' AND coralline_text_kind(\"{column}\") = 1)");
+            let text = if scale { format!(" AND (typeof(\"{column}\") <> 'text' OR coralline_text_kind(\"{column}\") = 2)") } else { String::new() };
             nan + &text
         };
         // Coded columns (nominal, ordinal, or any column with value labels) mark a missing value with -1,
@@ -314,39 +389,6 @@ impl Data {
             "\"{column}\" IS NOT NULL AND \"{column}\" <> {MISSING_INT} \
              AND NOT (typeof(\"{column}\") = 'text' AND \"{column}\" IN ({empties})){empty_label}{no_level}{numbers_only}"
         )
-    }
-
-    /// The codes of a labelled column whose label isn't a number (NaN when the column is read as a scale)
-    fn text_codes(&self, column: &str) -> Vec<String> {
-        let id = self.columns.iter().find(|(_, s, _)| s == column).map_or(-1, |(_, _, id)| *id);
-        let Ok(mut statement) = self.connection.prepare("SELECT value, originalValueJson FROM Labels WHERE columnId = ?1") else {
-            return Vec::new();
-        };
-        let rows = statement.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)));
-        rows.map(|rows| rows.flatten().filter(|(_, json)| label_number(json.as_deref()).is_nan()).map(|(code, _)| code.to_string()).collect())
-            .unwrap_or_default()
-    }
-
-    /// The texts in a value column (not codes) that JASP reads as NaN, and those it reads as numbers ("inf")
-    fn value_texts(&self, column: &str) -> (Vec<String>, Vec<String>) {
-        if let Some(known) = self.texts.borrow().get(column) {
-            return known.clone();
-        }
-        let mut found = (Vec::new(), Vec::new());
-        let sql = format!("SELECT DISTINCT \"{column}\" FROM \"{}\" WHERE typeof(\"{column}\") = 'text'", self.table);
-        if let Ok(mut statement) = self.connection.prepare(&sql) {
-            if let Ok(rows) = statement.query_map([], |r| r.get::<_, String>(0)) {
-                for text in rows.flatten() {
-                    match jasp_number(&text) {
-                        Some(n) if n.is_nan() => found.0.push(text),
-                        Some(_) => found.1.push(text),
-                        None => {}
-                    }
-                }
-            }
-        }
-        self.texts.borrow_mut().insert(column.to_string(), found.clone());
-        found
     }
 
     /// Marks the stored columns the analysis reads as scale: the type its options ask for (`types` next to each
@@ -762,6 +804,45 @@ pub(crate) mod tests {
         let db = dir.path().join("ok.sqlite");
         sample_db(&db);
         assert!(Data::open(&db).is_ok());
+    }
+
+    #[test]
+    fn huge_missing_value_lists_are_refused_and_long_ones_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("lists.sqlite");
+        sample_db(&db);
+        let c = Connection::open(&db).unwrap();
+        c.execute_batch("ALTER TABLE DataSets ADD COLUMN emptyValuesJson TEXT; ALTER TABLE Columns ADD COLUMN emptyValuesJson TEXT;").unwrap();
+        let list = |n: usize| json!({ "custom": true, "strings": vec![""; n] }).to_string();
+        // a list of a million empty strings (3 MB; the attack used 16 million): no data N, at once
+        c.execute("UPDATE DataSets SET emptyValuesJson = ?1", [list(1_000_000)]).unwrap();
+        assert!(Data::open(&db).is_err());
+        c.execute("UPDATE DataSets SET emptyValuesJson = NULL", []).unwrap();
+        c.execute("UPDATE Columns SET emptyValuesJson = ?1 WHERE id = 2", [list(1_000_000)]).unwrap();
+        assert!(Data::open(&db).is_err());
+        // within the size limit: repeats are dropped, and at most MAX_LIST texts are kept
+        let many: Vec<String> = (0..5000).map(|i| format!("m{i}")).chain(std::iter::repeat_n("m1".to_string(), 3000)).collect();
+        c.execute("UPDATE Columns SET emptyValuesJson = ?1 WHERE id = 2", [json!({ "custom": true, "strings": many }).to_string()]).unwrap();
+        c.execute("UPDATE DataSets SET emptyValuesJson = ?1", [json!({ "strings": ["NaN", "NaN", "."] }).to_string()]).unwrap();
+        drop(c);
+        let data = Data::open(&db).unwrap();
+        assert_eq!(data.own_empties["Column_2"].len(), MAX_LIST);
+        assert_eq!(data.empty_values, ["", "NaN", "."]);
+        assert_eq!(data.sample_size(&options(json!({ "types": ["scale"], "value": ["y"] }), None)), Some(SampleSize::N(4)));
+    }
+
+    #[test]
+    fn data_for_a_figures_run_is_checked_first() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("ok.sqlite");
+        sample_db(&db);
+        assert_eq!(check_for_rerun(&db), Ok(()));
+        let c = Connection::open(&db).unwrap();
+        c.execute_batch("ALTER TABLE DataSets ADD COLUMN emptyValuesJson TEXT").unwrap();
+        c.execute("UPDATE DataSets SET emptyValuesJson = ?1", [json!({ "strings": vec![""; 100_000] }).to_string()]).unwrap();
+        assert!(check_for_rerun(&db).unwrap_err().contains("missing-value list"));
+        c.execute_batch("UPDATE DataSets SET emptyValuesJson = NULL; DROP TABLE DataSet_1; CREATE VIEW DataSet_1 AS SELECT 1 AS rowNumber").unwrap();
+        assert!(check_for_rerun(&db).unwrap_err().contains("DataSet_1"));
     }
 
     fn options(vars: Value, na: Option<&str>) -> Value {
