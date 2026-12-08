@@ -37,8 +37,14 @@ fn main() {
                 }
             }
         }
-        first => open_app(first.map(PathBuf::from)),
+        first => open_app(first.map(absolute)),
     }
+}
+
+/// The file's full path, so recent files and per-file settings work from any folder (`coralline data.jasp` gives
+/// `/home/me/a/data.jasp`, not `data.jasp`).
+fn absolute(path: &str) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path))
 }
 
 #[cfg(feature = "app")]
@@ -63,3 +69,17 @@ fn desktop_entry() {
 
 #[cfg(not(feature = "app"))]
 fn desktop_entry() {}
+
+#[cfg(test)]
+mod tests {
+    use super::absolute;
+
+    #[test]
+    fn relative_paths_become_absolute() {
+        let path = absolute("data.jasp");
+        assert!(path.is_absolute());
+        assert_eq!(path, std::env::current_dir().unwrap().join("data.jasp"));
+        let full = std::env::temp_dir().join("data.jasp");
+        assert_eq!(absolute(full.to_str().unwrap()), full);
+    }
+}

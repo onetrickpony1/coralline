@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Fixes
+- **A file opened from the command line with a relative path** (`coralline data.jasp`) is remembered by its full path, so it opens again from recent files and keeps its own settings.
+
 ## 0.3.0 - 2026-11-23
 
 ### Features
