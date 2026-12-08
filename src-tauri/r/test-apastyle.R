@@ -723,6 +723,11 @@ if (requireNamespace("qgraph", quietly = TRUE)) {
   untrace("text.default", where = asNamespace("graphics"))
   check(length(sizes) > 0 && min(sizes) >= 12 - 1e-6, TRUE, "#48: qgraph node and edge labels at 12 pt or more")
 }
+# #61: scientific notation in text layers as a power of ten
+check(sciNotation(c("BF01 = 1.61e-45", "6.22e+44", "x1e5", "abc", NA)), c("BF01 = 1.61 \u00d7 10\u207b\u2074\u2075", "6.22 \u00d7 10\u2074\u2074", "x1e5", "abc", NA), "#61: text")
+check(plotmathSci(c("BF[0][1] == 1.61e-45", "BF[1][0] == 6.22e+44", "x == 1e0")), c("BF[0][1] == 1.61 %*% 10^{-45}", "BF[1][0] == 6.22 %*% 10^{44}", "x == 1"), "#61: plotmath")
+bfPlot <- ggplot(data.frame(x = 1, y = 1, lab = "BF[0][1] == 1.61e-45"), aes(x, y, label = lab)) + geom_text(parse = TRUE)
+check(ggplot_build(apaText(bfPlot))$data[[1]]$label, "BF[0][1] == 1.61 %*% 10^{-45}", "#61: a parsed text layer")
 devBefore <- list(grDevices::dev.cur(), grDevices::dev.list())
 invisible(apaPlot(fw))
 check(list(grDevices::dev.cur(), grDevices::dev.list()), devBefore, "apaPlot keeps the caller's devices and current device")

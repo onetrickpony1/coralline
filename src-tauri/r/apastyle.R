@@ -91,6 +91,23 @@ apaTitleCase <- function(s, keepNames = apaVariables) {
   }
   paste0(lead, paste0(w, c(seps, ""), collapse = ""), trail)
 }
+# R's scientific notation in text ("BF01 = 1.61e-45") as a reader expects it: "1.61 × 10⁻⁴⁵" (#61)
+sciNotation <- function(l) {
+  if (!is.character(l)) return(l)
+  sup <- c("0" = "⁰", "1" = "¹", "2" = "²", "3" = "³", "4" = "⁴", "5" = "⁵", "6" = "⁶",
+    "7" = "⁷", "8" = "⁸", "9" = "⁹", "-" = "⁻")
+  out <- l
+  for (i in which(!is.na(l) & grepl("[0-9][eE][-+]?[0-9]", l))) {
+    m <- gregexpr("(?<![A-Za-z0-9_.])([0-9]+(?:\\.[0-9]+)?)[eE]([-+]?)([0-9]+)(?![A-Za-z0-9_.])", l[i], perl = TRUE)
+    regmatches(out[i], m) <- list(vapply(regmatches(l[i], m)[[1]], function(x) {
+      p <- regmatches(x, regexec("^([0-9.]+)[eE]([-+]?)([0-9]+)$", x))[[1]]
+      e <- sub("^0+(?=.)", "", p[4], perl = TRUE)
+      if (e == "0") return(p[2])
+      paste0(p[2], " × 10", paste(sup[strsplit(paste0(if (p[3] == "-") "-", e), "")[[1]]], collapse = ""))
+    }, ""))
+  }
+  out
+}
 trueMinus <- function(l) { if (is.numeric(l)) l <- as.character(l); if (is.character(l)) gsub("(^|[^A-Za-z])-(?=[0-9.])", "\\1\u2212", l, perl = TRUE) else l }
 # APA 6.36: no zero before the decimal point of a number that can't exceed 1 (".25", "\u2212.50"); only plain numbers
 dropZero <- function(l) if (is.character(l)) sub("^(\u2212|-)?0\\.([0-9])", "\\1.\\2", l) else l
@@ -1912,6 +1929,16 @@ quotedMap <- function(v, f) vapply(v, function(x) {
   x
 }, "", USE.NAMES = FALSE)
 quotedMinus <- function(v) quotedMap(v, trueMinus)
+# plotmath: a number in scientific notation outside the quotes ("BF[0][1] == 1.61e-45", JASP's Bayes factors) as a
+# power of ten, 1.61 %*% 10^-45, which plotmath draws as 1.61 × 10⁻⁴⁵ (#61); inside quotes as sciNotation writes it
+plotmathSci <- function(v) vapply(v, function(x) {
+  if (is.na(x)) return(x)
+  parts <- regmatches(x, gregexpr("\"[^\"]*\"|'[^']*'", x), invert = NA)[[1]]   # outside, quoted, outside, ...
+  for (k in seq_along(parts)) parts[k] <- if (k %% 2 == 1)
+    gsub("(?<![A-Za-z0-9_.])([0-9]+(?:\\.[0-9]+)?)[eE]\\+?(-?)0*([0-9]+)(?![A-Za-z0-9_.])", "\\1 %*% 10^{\\2\\3}", parts[k], perl = TRUE) |> gsub(pattern = " %\\*% 10\\^\\{-?0\\}", replacement = "", perl = TRUE)
+    else paste0(substr(parts[k], 1, 1), sciNotation(substr(parts[k], 2, nchar(parts[k]) - 1)), substring(parts[k], nchar(parts[k])))
+  paste(parts, collapse = "")
+}, "", USE.NAMES = FALSE)
 # An interval in APA's form, "95% CI [LL, UL]": no colon (6.43). In plotmath only inside the quoted parts
 ciColon <- function(v) { v <- gsub("(CI|HDI|CrI):\\s*\\[", "\\1 [", v); sub("(CI|HDI|CrI):$", "\\1", v) }
 # plotmath: a colon between two quoted parts ('95% CI':' [0.05, 0.95]') too, the parts then simply joined
@@ -2000,7 +2027,7 @@ apaText <- function(p) {
       if (corr) v <- ciZero(v)
       parse <- isTRUE(l$geom_params$parse)
       v <- if (parse) plotmathColon(v) else ciColon(v)
-      v <- if (parse) quotedMinus(v) else trueMinus(v)
+      v <- if (parse) quotedMinus(plotmathSci(v)) else trueMinus(sciNotation(v))
       if (boundedFill && isNumberText(v) && all(abs(suppressWarnings(as.numeric(sub("\u2212", "-", v[!is.na(v) & nzchar(v)])))) <= 1, na.rm = TRUE))
         v <- dropZero(trimws(v))
       v
