@@ -1205,10 +1205,14 @@ function apaTitleCase(text) {
 	return words.map(function (word, i) {
 		let previous = i > 0 ? words[i - 1] : "";
 		let afterBreak = i === 0 || /[:\u2013\u2014-]$/.test(previous) || previous === "-";
-		if (!afterBreak && apaTitleMinorWords.indexOf(word.toLowerCase()) !== -1 && /^[A-Za-z]+\.?$/.test(word))
+		// minor words, also in brackets ("(per cent)")
+		if (!afterBreak && apaTitleMinorWords.indexOf(word.replace(/^[(\[]+/, "").toLowerCase()) !== -1 && /^[(\[]*[A-Za-z]+\.?$/.test(word))
 			return word.toLowerCase();
-		// statistical symbols keep their case: "r: Skill-Practice Correlation", not "R:"
+		// statistical symbols keep their case: "r: Skill-Practice Correlation", not "R:"; so do other single letters in
+		// brackets, codes such as "(a)"
 		let core = word.replace(/^[("'\[]+|[)"'\].,:;]+$/g, "");
+		if (/^[(\[][a-z][)\]][.,:;]*$/.test(word))
+			return word;
 		if (apaItalicSymbols.indexOf(core) !== -1 && core.length <= 2 && core === core.toLowerCase())
 			return word;
 		// units in brackets: "(ms)", "(mg/L)", "(cm²)"
@@ -1217,7 +1221,7 @@ function apaTitleCase(text) {
 		// log(income): the function stays, its argument is a word of its own
 		let math = apaMathFunctions.exec(word);
 		if (math)
-			return math[1] + (math[2] ? apaTitleCase("x " + math[2]).slice(2) : "");
+			return math[1] + (math[2] && math[2].replace(/[^\p{L}]/gu, "").length > 1 ? apaTitleCase("x " + math[2]).slice(2) : math[2]);  // sqrt(x) stays
 		// plain lower-case words only, also after an opening bracket ("(group 1)" -> "(Group 1)"): leaves symbols, codes and names alone
 		if (/^[("'\u2018\u201C[]*[a-zà-ÿ]+([-'\u2019][a-zà-ÿ]+)*[.,:;)\]"'\u2019\u201D]*$/.test(word))
 			return word.replace(/^([("'\u2018\u201C[]*)([a-zà-ÿ])|(-)([a-zà-ÿ])/g, function (all, open, letter, dash, after) {
@@ -1424,7 +1428,7 @@ function _apaStripMarkup(text) {
 
 // Units an identifier can end in ("height_cm"): only symbols that can't be a word or an abbreviation ("min", "hr",
 // "pt" can), case-sensitive ("ml" and "db" are often something else); hz and khz are written Hz and kHz
-var apaNameUnit = /(^|[^\p{L}\p{N}_.])(\p{L}[\p{L}\p{N}]*(?:[_.][\p{L}\p{N}]+)*)[_.](ms|cm|mm|km|kg|mg|µg|μg|ng|mL|dL|µL|Hz|kHz|dB|bpm|rpm|mmHg|mmol|µmol|ppm|ppb|kcal|kJ|mV|µV|kPa|hz|khz)(?![\p{L}\p{N}_])/gu;
+var apaNameUnit = /(^|[^\p{L}\p{N}_.])(\p{L}[\p{L}\p{N}]*(?:[_.][\p{L}\p{N}]+)*)[_.](ms|cm|mm|km|kg|mg|µg|μg|ng|mL|dL|µL|Hz|kHz|dB|bpm|rpm|mmHg|mmol|µmol|ppm|ppb|kcal|kJ|mV|µV|kPa|hz|khz)(?![\p{L}\p{N}_/.])/gu;
 
 function apaTidyLabel(text, isFirst, keep) {
 	/**
@@ -1465,7 +1469,12 @@ function apaTidyLabel(text, isFirst, keep) {
 	// Interaction terms written with a colon, and identifiers with underscores or dots; a unit at the end of an
 	// identifier goes in brackets, as APA writes units (6.27): "height_cm" -> "height (cm)"
 	text = text.replace(/([A-Za-z][\w.]*):(?=[A-Za-z])/g, "$1 × ");
-	text = text.replace(apaNameUnit, function (all, before, stem, unit) { return before + stem + " (" + (unit === "hz" ? "Hz" : unit === "khz" ? "kHz" : unit) + ")"; });
+	// (the unit waits behind a stand-in, so the camelCase split and sentence case leave it as written: "(mmHg)", "(Hz)")
+	let units = [];
+	text = text.replace(apaNameUnit, function (all, before, stem, unit) {
+		units.push("(" + (unit === "hz" ? "Hz" : unit === "khz" ? "kHz" : unit) + ")");
+		return before + stem + " \uE020" + (units.length - 1) + "\uE021";
+	});
 	text = text.replace(/(?<![\p{L}\p{N}_])\p{L}[\p{L}\p{N}]*(?:[_.][\p{L}\p{N}]+)+(?![\p{L}\p{N}_])/gu, function (word) { return /\.\d/.test(word) ? word : word.replace(/[_.]+/g, " "); });
 	// camelCase and PascalCase identifiers, but not names such as McDonald
 	text = text.replace(/\b[A-Za-z][a-z]+(?:[A-Z][a-z]+)+\b/g, function (word) {
@@ -1476,8 +1485,10 @@ function apaTidyLabel(text, isFirst, keep) {
 	text = apaSentenceCase(text, isFirst);
 	if (isFirst !== false)
 		// (the whole first word: not the "i" of "iPhone", not a math function before its bracket, "log(x)")
-		text = text.replace(/^(\s*)([a-zà-ÿ][a-zà-ÿ'-]*)(?![a-zà-ÿ'\-A-Z(^])/, function (all, space, word) {
+		text = text.replace(/^(\s*)([a-zà-ÿ][a-zà-ÿ'-]*)(?![a-zà-ÿ'\-A-Z])/, function (all, space, word, offset, whole) {
 			let lead = word.split("-")[0];
+			if (/^[(^]/.test(whole.slice(offset + all.length)) && apaMathFunctions.test(word + "("))  // log(x) stays; Beta(1, 1) doesn't
+				return all;
 			if (apaItalicSymbols.indexOf(lead) !== -1 || apaItalicSymbols.indexOf(word) !== -1)  // statistics stay as they are: t, df, z-value
 				return all;
 			if (!/[aeiouyà-ÿ]/.test(word) && word.length <= 5) {  // likely an abbreviation: only the user knows how to write it
@@ -1486,6 +1497,7 @@ function apaTidyLabel(text, isFirst, keep) {
 			}
 			return space + word.charAt(0).toUpperCase() + word.slice(1);
 		});
+	text = text.replace(/\uE020(\d+)\uE021/g, function (all, i) { return units[+i]; });
 	return { text: prefix + text, unclear: unclear };
 }
 
@@ -1507,13 +1519,18 @@ function _apaTidyVariableNames(text, variables, finish, sentence) {
 		.sort(function (a, b) { return b.length - a.length; });
 	let held = [];
 	let render = function (name) {
-		if (_apaUnclearName(name) || /^[\p{L}\p{N}]*\p{N}[\p{L}\p{N}]*$/u.test(name))  // "drp"; codes with digits ("y1") as titles leave them
+		// "drp"; codes with digits ("y1") as titles leave them; a name that is a minor word ("in")
+		if (_apaUnclearName(name) || /^[\p{L}\p{N}]*\p{N}[\p{L}\p{N}]*$/u.test(name) || apaTitleMinorWords.indexOf(name) !== -1)
 			return name;
 		let tidy = apaTidyLabel(name, !sentence);
 		// a name tidying doesn't split that isn't plain lower-case words ("iPhone", "BMI (kg/m²)") stays as written
 		if (apaTidyLabel(name, false).text === name && !/^[a-zà-ÿ]+( [a-zà-ÿ]+)*$/.test(name))
 			return name;
 		let out = sentence ? tidy.text : apaTitleCase(tidy.text);
+		// one-letter words after the first stay as the name has them, as in axis titles ("item_s" -> "Item s")
+		let before = tidy.text.split(" "), after = out.split(" ");
+		if (!sentence && before.length === after.length)
+			out = after.map(function (w, k) { return k > 0 && /^[a-z]$/.test(before[k]) ? before[k] : w; }).join(" ");
 		for (let word of tidy.unclear)  // the first word when only the student can write it out ("rt (ms)")
 			if (out.indexOf(word.charAt(0).toUpperCase() + word.slice(1)) === 0)
 				out = word + out.slice(word.length);
@@ -1530,10 +1547,21 @@ function _apaTidyVariableNames(text, variables, finish, sentence) {
 	return text.replace(/\uE010(\d+)\uE011/g, function (all, i) { return held[+i]; });
 }
 
+// Words after which "t-test" is a noun ("t Test for Independent Samples"), not an adjective ("t-Test Results"); the same
+// list as apastyle.R's nounFollowers in the external tool
+var apaNounFollowers = apaTitleMinorWords.concat(["if", "with", "versus", "from", "between", "among", "using", "after", "before", "without", "within",
+	"across", "against", "into", "over", "under", "through"]);
+
 function _apaTTest(title) {
-	// "T-Test" as APA writes it (Table 6.1): a noun loses the hyphen ("Results of t Tests", "t Test (One-Sided)");
-	// before another word it is an adjective and keeps it ("t-Test Results")
-	return title.replace(/\bT-Test\b(?= *$|[ ]*[(:,.;]| (?:for|of|in|on|and|or|with|vs\.?|by|to)\b)/g, "t Test").replace(/\bT-Test\b/g, "t-Test");
+	// t-tests, p-values and z-scores as APA writes them (Table 6.1), with the statistic's letter in lower case: a noun
+	// loses the hyphen ("Results of t Tests", "t Test (One-Sided)", "p Value"); before another word it is an adjective
+	// and keeps it ("t-Test Results", "p-Value Plot"); in a longer compound too ("t-Test-Based")
+	return title.replace(/\b([TPZtpz])-(Tests?|Values?|Scores?|tests?|values?|scores?)\b/g, function (all, letter, noun, offset, whole) {
+		let rest = whole.slice(offset + all.length);
+		let next = /^ ([^\s]+)/.exec(rest);
+		let adjective = /^-/.test(rest) || (next && /^\p{L}/u.test(next[1]) && apaNounFollowers.indexOf(next[1].toLowerCase()) === -1);
+		return letter.toLowerCase() + (adjective ? "-" : " ") + noun.charAt(0).toUpperCase() + noun.slice(1);
+	});
 }
 
 function _apaHighlightWords(cell, words) {

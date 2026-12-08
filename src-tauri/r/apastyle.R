@@ -17,6 +17,10 @@ unitSymbols <- c("ms", "s", "sec", "min", "h", "hr", "hrs", "d", "wk", "mo", "yr
 # Single letters that are statistics: in a hyphenated word they keep their case ("k-Means", "n-Back"), other letters
 # are plain parts ("X-Ray", "E-Mail"). With these nouns APA drops the hyphen: "t Test", "p Value", "z Score"
 # (Table 6.1, Table 7.8, Figure 7.18), as table.js writes "t Test" in titles.
+# Words after which "t-test" is a noun ("t Test for Independent Samples"), not an adjective ("t-Test Results"); the
+# same list as table.js's apaNounFollowers
+nounFollowers <- c(minorWords, "with", "versus", "from", "between", "among", "using", "after", "before", "without", "within",
+  "across", "against", "into", "over", "under", "through")
 statLetters <- c("t", "p", "z", "F", "r", "R", "d", "n", "N", "M", "b", "B", "g", "k", "W", "U", "H", "Q", "V", "f", "q")
 statNouns <- c("test", "tests", "value", "values", "score", "scores", "statistic", "statistics", "distribution",
   "distributions", "ratio", "ratios")
@@ -61,7 +65,7 @@ apaTitleCase <- function(s, keepNames = apaVariables) {
     if (length(st) && (st[3] %in% statLetters || st[3] %in% c("T", "P", "Z")) && tolower(st[4]) %in% statNouns) {
       letter <- if (st[3] %in% c("T", "P", "Z")) tolower(st[3]) else st[3]
       if (grepl("\\p{L}", st[5], perl = TRUE)) return(paste0(st[2], letter, "-", hyphenated(paste0(st[4], st[5]))))
-      adjective <- !nzchar(st[5]) && grepl("^\\p{L}", nextWord, perl = TRUE) && !(tolower(nextWord) %in% c(minorWords, "with", "vs."))
+      adjective <- !nzchar(st[5]) && grepl("^\\p{L}", nextWord, perl = TRUE) && !(tolower(nextWord) %in% nounFollowers)
       return(paste0(st[2], letter, if (adjective) "-" else " ", cap(st[4]), st[5]))
     }
     if (grepl("[A-Z].*[A-Z]|[0-9_]", x) || grepl(paste0(open, "\\p{Ll}+\\p{Lu}"), x, perl = TRUE)) return(x)   # acronyms, codes, camelCase names stay
@@ -313,9 +317,9 @@ unclearName <- function(v) grepl("^[a-z]{1,5}$", v) && !grepl("[aeiouy]", v)
 # ("min", "hr", "pt", "sec" can), case-sensitive ("ml" and "db" are often something else); hz and khz are spelt Hz, kHz
 nameUnits <- c("ms", "cm", "mm", "km", "kg", "mg", "µg", "μg", "ng", "mL", "dL", "µL", "Hz", "kHz", "dB", "bpm", "rpm",
   "mmHg", "mmol", "µmol", "ppm", "ppb", "kcal", "kJ", "mV", "µV", "kPa", "hz", "khz")
-# Pieces to keep exactly as written are marked  ...  in apaTidyName's result (apaAxisTitle holds them
+# Pieces to keep exactly as written are marked (private-use characters U+E002 and U+E003) in apaTidyName's result (apaAxisTitle holds them
 # away from title case)
-keepAsWritten <- function(v) paste0("", v, "")
+keepAsWritten <- function(v) paste0("\uE002", v, "\uE003")
 apaTidyName <- function(v) {
   # a unit at the end goes in brackets, as APA writes units in axis titles (6.27): "height_cm" -> "height (cm)";
   # the name before it is tidied on its own ("rt_ms" -> "rt (ms)")
@@ -357,14 +361,17 @@ apaAxisTitle <- function(v) {
     if (!grepl(pat, s, perl = TRUE)) next
     # each name once, behind a stand-in, so a longer name isn't split by a shorter one inside it
     held <- c(held, n)
-    s <- gsub(pat, sprintf("%d", length(held)), s, perl = TRUE)
+    s <- gsub(pat, sprintf("\uE000%d\uE001", length(held)), s, perl = TRUE)
   }
-  for (k in seq_along(held)) s <- gsub(sprintf("%d", k), apaTidyName(held[k]), s, fixed = TRUE)
+  for (k in seq_along(held)) s <- gsub(sprintf("\uE000%d\uE001", k), apaTidyName(held[k]), s, fixed = TRUE)
   # pieces kept as written wait behind stand-ins (a word with digits, which title case leaves alone)
-  kept <- regmatches(s, gregexpr("[^]*", s))[[1]]
-  for (k in seq_along(kept)) s <- sub(kept[k], sprintf("0%d", k), s, fixed = TRUE)
+  kept <- regmatches(s, gregexpr("\uE002[^\uE003]*\uE003", s))[[1]]
+  # (no letters or digits in a stand-in, so title case treats it as a symbol and still works on its neighbours:
+  # "drp-score" -> "drp-Score")
+  standIn <- function(k) paste0("\uE004", strrep("\uE006", k), "\uE005")
+  for (k in seq_along(kept)) s <- sub(kept[k], standIn(k), s, fixed = TRUE)
   out <- apaTitleCase(s, keepNames = character())
-  for (k in seq_along(kept)) out <- sub(sprintf("0%d", k), gsub("[]", "", kept[k]), out, fixed = TRUE)
+  for (k in seq_along(kept)) out <- sub(standIn(k), gsub("[\uE002\uE003]", "", kept[k]), out, fixed = TRUE)
   attributes(out) <- attributes(v)
   out
 }

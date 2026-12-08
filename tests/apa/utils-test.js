@@ -1142,6 +1142,12 @@ function test_buildAPAFigure() {
 	t(figTitle("t-test results for exam_score", ["exam_score"]), "t-Test Results for Exam Score", "figure titles: t-test before a noun keeps its hyphen");
 	t(figTitle("Bayesian t-test (one-sided)", ["x"]).replace(/ \[.*$/, ""), "Bayesian t Test (One-Sided)", "figure titles: t-test as a noun loses it");
 	t(_apaTTest("Results of T-Test and T-Test Results"), "Results of t Test and t-Test Results", "apa: t Test as a noun, t-Test as an adjective");
+	t(_apaTTest("Results of T-Tests, T-Test From Summary, P-Value Plot, Z-Score, T-Test-Based"), "Results of t Tests, t Test From Summary, p-Value Plot, z Score, t-Test-Based", "apa: plurals, p and z, nouns before from, compounds");
+	t(figTitle("results of t-tests", ["x"]).replace(/ \[.*$/, "") + " | " + figTitle("p-value plot", ["x"]).replace(/ \[.*$/, ""), "Results of t Tests | p-Value Plot", "figure titles: t-tests and p-values");
+	t(apaTidyLabel("beta(1, 1)", true).text + " | " + apaTidyLabel("log(x)", true).text, "Beta(1, 1) | log(x)", "apa: a distribution's name gets its capital, a math function doesn't");
+	t(apaTidyLabel("freq_Hz", true).text + " | " + apaTidyLabel("bp_mmHg", true).text + " | " + apaTidyLabel("dose_mg/kg", true).text, "Freq (Hz) | bp (mmHg) | Dose mg/kg", "apa: units at the end of names keep their spelling");
+	t(apaTitleCase("sqrt(x) by group (a), rate (per cent)"), "sqrt(x) by Group (a), Rate (per Cent)", "apa: a one-letter argument, a letter in brackets and a minor word in brackets keep their case");
+	t(figTitle("Score in item_s", ["in", "item_s"]), "Score in Item s", "figure titles: a name that is a minor word, a one-letter part of a name");
 	t(apaTitleCase("reaction time (ms) by dose (mg/L), area (cm²)"), "Reaction Time (ms) by Dose (mg/L), Area (cm²)", "apa: units in brackets keep their case");
 	t(apaTidyLabel("height_cm", true).text + " | " + apaTidyLabel("Height_ms", true).text + " | " + apaTidyLabel("loglik_ml", true).text, "Height (cm) | Height (ms) | Loglik ml", "apa: a unit at the end of a name goes in brackets, ml isn't taken for one");
 	t(apaTidyLabel("café_au_lait", true).text, "Café au lait", "apa: names with accents and underscores");
