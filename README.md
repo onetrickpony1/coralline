@@ -97,7 +97,7 @@ The four themes, from the top: light, dark, pink and green. In the green theme t
 3. Click **Copy APA table** on a table (or press <kbd>C</kbd>; <kbd>K</kbd> goes to the next table and <kbd>J</kbd> to the previous one), then paste it into your document.
 4. Replace what is highlighted in yellow (click the to-do under the table for what to write), then remove the yellow: in Word, **Home › Text Highlight Colour › No Colour**; in Google Docs, the highlighter, then **None**.
 
-To see a file's tables as JSON instead: `coralline --json results.jasp`.
+To see a file's tables as JSON instead: `coralline --json results.jasp`. On Windows the terminal's prompt comes back straight away and the output follows it: press Enter afterwards for a new prompt.
 
 ## Notes
 

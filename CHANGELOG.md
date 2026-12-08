@@ -14,6 +14,7 @@
 - **Figures are checked against the version of the file that was rerun.** If JASP saved the file during a run, the check used the new version's tables and pictures.
 - **The glass is lit from above everywhere.** Panes have a bright top edge and only a faint rim at the sides and bottom. Menus, the shortcuts sheet, the toast and the table list in narrow windows now float above the cards. Pressed buttons look pressed in, fields sit slightly into the glass, and the main button no longer glows in the dark theme. Reduce effects also turns off the last highlights and shadows on small controls.
 - The window no longer has permission to change its own icon from the page, which nothing used. The theme icon is still changed by the app itself.
+- **Windows: `coralline --version`, `--help` and `--json` print in the terminal** they were typed in. They printed nothing before. Opening the window still shows no console.
 
 ## 0.3.0 - 2026-11-23
 

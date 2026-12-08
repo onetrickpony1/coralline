@@ -7,6 +7,9 @@ const USAGE: &str = "Usage:\n  coralline [FILE.jasp]       open the app (with a 
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a.starts_with('-')) {
+        console::attach();
+    }
     match args.first().map(String::as_str) {
         Some("--help") | Some("-h") => println!("{USAGE}"),
         Some("--version") | Some("-V") => println!("coralline {}", env!("CARGO_PKG_VERSION")),
@@ -82,4 +85,61 @@ mod tests {
         let full = std::env::temp_dir().join("data.jasp");
         assert_eq!(absolute(full.to_str().unwrap()), full);
     }
+}
+/// The Windows release build is a window program, which Windows starts without a console, so what the command-line
+/// options print would go nowhere. When started from Command Prompt or PowerShell, join that terminal's console.
+/// Output that is already redirected (to a file or a pipe) is left as it is. Opening the window never gets here.
+#[cfg(windows)]
+mod console {
+    use std::ffi::c_void;
+
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const STD_ERROR_HANDLE: u32 = -12i32 as u32;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_SHARE_READ: u32 = 1;
+    const FILE_SHARE_WRITE: u32 = 2;
+    const OPEN_EXISTING: u32 = 3;
+    const INVALID_HANDLE_VALUE: isize = -1;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(process: u32) -> i32;
+        fn GetStdHandle(which: u32) -> *mut c_void;
+        fn SetStdHandle(which: u32, handle: *mut c_void) -> i32;
+        fn CreateFileW(name: *const u16, access: u32, share: u32, security: *const c_void, disposition: u32, flags: u32, template: *mut c_void) -> *mut c_void;
+    }
+
+    fn missing(handle: *mut c_void) -> bool {
+        handle.is_null() || handle as isize == INVALID_HANDLE_VALUE
+    }
+
+    pub fn attach() {
+        unsafe {
+            let saved = [(STD_OUTPUT_HANDLE, GetStdHandle(STD_OUTPUT_HANDLE)), (STD_ERROR_HANDLE, GetStdHandle(STD_ERROR_HANDLE))];
+            // Both already go somewhere (a redirect, or a console build): nothing to do
+            if saved.iter().all(|(_, handle)| !missing(*handle)) || AttachConsole(ATTACH_PARENT_PROCESS) == 0 {
+                return;
+            }
+            let name: Vec<u16> = "CONOUT$\0".encode_utf16().collect();
+            for (which, handle) in saved {
+                if !missing(handle) {
+                    // A redirect (coralline --json FILE > out.json) keeps going to its file
+                    SetStdHandle(which, handle);
+                } else if missing(GetStdHandle(which)) {
+                    // Joining a console usually fills in the missing handles; if not, open the console's output
+                    let console = CreateFileW(name.as_ptr(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, std::ptr::null(), OPEN_EXISTING, 0, std::ptr::null_mut());
+                    if !missing(console) {
+                        SetStdHandle(which, console);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod console {
+    pub fn attach() {}
 }
