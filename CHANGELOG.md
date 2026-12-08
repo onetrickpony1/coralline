@@ -3,6 +3,10 @@
 ## Unreleased
 
 ### Fixes
+- **Left-out tables and copy marks stay on their tables** when an analysis is deleted or moved in JASP. Before, they moved to whichever table took its place. Settings saved by earlier versions move over by themselves.
+- **"Same numbers as Table N" only for real repeats.** Tables are compared row by row, and round numbers like 2.00 no longer count, so tables with different means and SDs aren't flagged.
+- **C and T no longer copy a left-out table** as "Table " with no number. Coralline asks you to put it in your report first.
+- **Figures work like tables in the list:** the list follows them while you scroll, search and the To copy and Copied filters include them, J and K reach them, and C and T copy the current figure. Copied figures get a tick.
 - **A file opened from the command line with a relative path** (`coralline data.jasp`) is remembered by its full path, so it opens again from recent files and keeps its own settings.
 
 ## 0.3.0 - 2026-11-23

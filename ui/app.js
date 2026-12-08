@@ -35,7 +35,8 @@
 		query: "",
 		current: null,       // id of the table the keyboard acts on
 		copied: new Map(),   // key -> { n: table number, h: content hash } of the tables copied from this file (saved per file)
-		files: settings.read("files", {}),   // per file: { start, out: [keys left out], in: [checks put back in] }
+		figureItems: [],     // the figures shown below the tables, once their run is done
+		files: settings.read("files", {}),   // per file: { start, out: [keys left out], in: [checks put back in], keys: 2 }
 		theme: settings.read("theme", "system"),
 		zoom: settings.read("zoom", 1),
 		highlights: settings.read("highlights", true),
@@ -72,7 +73,7 @@
 		const key = fileKey();
 		if (!key)
 			return;
-		const next = Object.assign(fileSettings(), change);
+		const next = Object.assign(fileSettings(), change, { keys: 2 });  // keys: 2 means stable table keys (see tableKeys)
 		// Re-inserted at the end, so the 50 kept are the 50 most recently used files
 		delete state.files[key];
 		state.files[key] = next;
@@ -80,6 +81,40 @@
 		while (keys.length > 50)
 			delete state.files[keys.shift()];
 		settings.write("files", state.files);
+	}
+
+	// A key per table that stays the same when analyses are added, deleted or moved in JASP: the analysis's id and the
+	// table's name in its results ("a3-anovaContainer_anovaTable"). Returns, per analysis, the key of each table.
+	function tableKeys(file) {
+		const used = {};
+		return (file.analyses || []).map(function (analysis, a) {
+			return (analysis.tables || []).map(function (t, i) {
+				return t ? uniqueKey(used, "a" + (analysis.id ?? a) + "-" + (t.name || "t" + i)) : null;
+			});
+		});
+	}
+	function uniqueKey(used, key) {
+		used[key] = (used[key] || 0) + 1;
+		return used[key] > 1 ? key + "~" + used[key] : key;
+	}
+
+	// Up to 0.3.0, tables were keyed by position ("a0-t1": first analysis, second table), so left-out tables and copy
+	// marks landed on other tables after an analysis was deleted. Settings saved then are moved to the stable keys
+	// once, through the file's tables as they are now.
+	function upgradeKeys(file) {
+		const saved = state.files[fileKey()];
+		if (!saved || saved.keys === 2)
+			return;
+		const keys = tableKeys(file);
+		const map = function (old) {
+			const m = /^a(\d+)-t(\d+)$/.exec(old);
+			return m && keys[+m[1]] ? keys[+m[1]][+m[2]] || null : null;
+		};
+		const copied = {};
+		for (const old in saved.copied || {})
+			if (map(old))
+				copied[map(old)] = saved.copied[old];
+		saveFileSettings({ out: (saved.out || []).map(map).filter(Boolean), in: (saved.in || []).map(map).filter(Boolean), copied: copied });
 	}
 
 	// A short fingerprint of a table's copy, without its number: tells whether JASP's values changed since a copy
@@ -120,13 +155,14 @@
 		const prefs = fileSettings();
 		let number = (firstNumber || prefs.start) - 1;
 		const seen = {};
+		const keys = tableKeys(file);
 		return file.analyses.map(function (analysis, a) {
 			const tables = analysis.tables || [];
 			const entries = tables.map(function (t, i) { return { t: t, i: i }; }).filter(function (e) { return e.t; });
 			const models = entries.map(function (e) { return usable(e.t) ? new JASPWidgets.table(e.t) : null; });
 			const plain = models.map(function (m) { return m ? plainTable(m) : null; });
 			const items = entries.map(function (entry, j) {
-				const key = "a" + a + "-t" + entry.i;
+				const key = keys[a][entry.i];
 				const rawTitle = _apaPlain(entry.t.title || "");
 				const item = { key: key, number: null, title: rawTitle || "Untitled table", rawTitle: rawTitle };
 				const model = models[j];
@@ -300,6 +336,7 @@
 	function show(file, name) {
 		state.file = file;
 		state.name = name || "";
+		upgradeKeys(file);
 		state.copied = new Map(Object.entries(fileSettings().copied));
 		$id("startNumber").value = String(fileSettings().start);
 		$id("startNumber").disabled = false;
@@ -488,7 +525,7 @@
 		let kind, label;
 		if (item.failed || item.error) { kind = "error"; label = item.failed || "Couldn't convert"; }
 		else if (item.left) { kind = "left"; label = "Left out of your report"; }
-		else if (copy === "renumbered") { kind = "stale"; label = "Now Table " + item.number + ": copy it again (you copied it as Table " + state.copied.get(item.key).n + ")"; }
+		else if (copy === "renumbered") { const noun = item.fig ? "Figure " : "Table "; kind = "stale"; label = "Now " + noun + item.number + ": copy it again (you copied it as " + noun + state.copied.get(item.key).n + ")"; }
 		else if (copy === "changed") { kind = "stale"; label = "JASP's values changed since you copied it: copy it again"; }
 		else if (copy === "ok") { kind = "copied" + (extra > 0 ? " more" : ""); label = todo > 0 ? "Copied. Finish the " + highlightedParts(todo) + " in your document" : "Copied"; }
 		else if (extra > 0) { kind = "todo"; label = plural(todo, "highlighted part", "highlighted parts") + " to finish after pasting"; }
@@ -651,11 +688,23 @@
 	}
 
 	// Descriptives tables that repeat each other's numbers (the t test's Group Descriptives and the Descriptives
-	// analysis's Descriptive Statistics, for example): the later one gets a note offering to leave it out
+	// analysis's Descriptive Statistics, for example): the later one gets a note offering to leave it out. Compared row
+	// by row, since the two often have different columns (SE in one, minimum and maximum in the other): a row is
+	// repeated when one row of the earlier table has at least two of its numbers (one, if either row has only one),
+	// and half of them: the same mean and SD, say. The later table is a repeat when 80% of its rows are. Whole numbers
+	// (n, 2.00, a minimum of 7.00) are left out, as tables share those by chance.
 	function markDuplicates(groups) {
-		const numbers = function (item) {
+		const rows = function (item) {
 			const lines = item.apa.text.split("\n").slice(2).filter(function (l) { return !/^Note\./.test(l); });
-			return new Set((lines.join("\t").match(/-?\d[\d,]*\.\d+/g) || []));
+			return lines.map(function (line) {
+				return new Set((line.match(/-?\d[\d,]*\.\d+|-?\.\d+/g) || []).filter(function (n) { return !/\.0+$/.test(n); }));
+			}).filter(function (row) { return row.size > 0; });
+		};
+		const repeated = function (row, earlier) {
+			return earlier.some(function (other) {
+				const shared = Array.from(row).filter(function (n) { return other.has(n); }).length;
+				return shared >= Math.min(2, row.size, other.size) && shared >= 0.5 * Math.min(row.size, other.size);
+			});
 		};
 		const desc = [];
 		for (const group of groups)
@@ -664,9 +713,9 @@
 					desc.push(item);
 		for (let b = 1; b < desc.length; b++)
 			for (let a = 0; a < b; a++) {
-				const x = numbers(desc[a]), y = numbers(desc[b]);
-				const shared = Array.from(y).filter(function (n) { return x.has(n); }).length;
-				if (shared >= 4 && shared >= 0.4 * Math.min(x.size, y.size)) {  // the same means and SDs, say
+				const x = rows(desc[a]), y = rows(desc[b]);
+				const same = y.filter(function (row) { return repeated(row, x); }).length;
+				if (y.length > 0 && same >= 0.8 * y.length) {
 					desc[b].duplicateOf = desc[a];
 					break;
 				}
@@ -937,6 +986,7 @@
 			if (heading && heading.classList.contains("analysis-title"))
 				heading.hidden = groupShown === 0;
 		}
+		shown += filterFigures(query);
 		let none = $id("noMatch");
 		let sideNone = $id("sideNone");
 		if (shown === 0 && state.groups.length > 0) {
@@ -978,6 +1028,36 @@
 		updateMenu();
 	}
 
+	// The same search and filter for the figures below the tables ("figure 2" or "2" finds Figure 2). Returns how many
+	// are shown.
+	function filterFigures(query) {
+		const numberQuery = /^(figure\s*)?(\d+)$/.exec(query);
+		let shown = 0;
+		for (const item of state.figureItems) {
+			const inFilter = state.filter === "all" || (item.apa && (state.filter === "done") === (copyState(item) === "ok"));
+			const inQuery = !query || (numberQuery ? item.number === +numberQuery[2]
+				: (item.title + " " + (item.fig.title || "")).toLowerCase().indexOf(query) !== -1
+				|| (query.length >= 3 && item.apa && item.apa.text.split("\n").slice(2).join(" ").toLowerCase().indexOf(query) !== -1));
+			const matches = inFilter && inQuery;
+			if (matches && item.card.hidden) {
+				replay(item.card, "enter");
+				replay(item.link, "enter");
+			}
+			item.card.hidden = !matches;
+			item.link.hidden = !matches;
+			if (matches)
+				shown++;
+		}
+		// The figures' heading and list go when none of them is shown
+		const list = $id("figureList"), heading = $id("figures") && $id("figures").querySelector(".analysis-title");
+		const none = state.figureItems.length > 0 && shown === 0;
+		if (list)
+			list.hidden = none;
+		if (heading)
+			heading.hidden = none;
+		return shown;
+	}
+
 	// The words in a table (labels and headings, not numbers) and its analysis's variables, for search
 	function searchText(item, group) {
 		if (item.searchText === undefined)
@@ -991,10 +1071,15 @@
 		applyFilter();
 	}
 
-	function visibleItems() {
+	// The tables shown (for Copy all), and with figures the figures after them (for J and K)
+	function visibleItems(figuresToo) {
 		const out = [];
 		for (const group of state.groups)
 			for (const item of group.items)
+				if (!item.card.hidden)
+					out.push(item);
+		if (figuresToo)
+			for (const item of state.figureItems)
 				if (!item.card.hidden)
 					out.push(item);
 		return out;
@@ -1020,6 +1105,8 @@
 		for (const group of state.groups)
 			for (const item of group.items)
 				observer.observe(item.card);
+		for (const item of state.figureItems)
+			observer.observe(item.card);
 		watchCurrent.pause = function () { suppressUntil = Date.now() + 800; };
 	}
 
@@ -1028,6 +1115,9 @@
 			for (const item of group.items)
 				if (item.id === id)
 					return item;
+		for (const item of state.figureItems)
+			if (item.id === id)
+				return item;
 		return null;
 	}
 
@@ -1096,7 +1186,7 @@
 	}
 
 	function step(delta) {
-		const items = visibleItems();
+		const items = visibleItems(true);
 		if (items.length === 0)
 			return;
 		const at = items.findIndex(function (i) { return i.id === state.current; });
@@ -1106,11 +1196,10 @@
 	}
 
 	function currentItem() {
-		for (const group of state.groups)
-			for (const item of group.items)
-				if (item.id === state.current && !item.card.hidden)
-					return item;
-		return visibleItems()[0] || null;
+		const item = itemById(state.current);
+		if (item && !item.card.hidden)
+			return item;
+		return visibleItems(true)[0] || null;
 	}
 
 	// ---- Figures: the file's plots as APA figures ----
@@ -1125,6 +1214,7 @@
 		figures.status = "idle";
 		figures.data = null;
 		figures.error = null;
+		state.figureItems = [];
 	}
 
 	// Starts a run for the open file, once per saved version of it (a reload after JASP saves starts a new one)
@@ -1185,8 +1275,12 @@
 		if (!data || !state.file)
 			return [];
 		let number = 0;
+		const used = {};
 		return (Array.isArray(data.figures) ? data.figures : []).filter(function (fig) { return fig && (fig.src || fig.original); }).map(function (fig, k) {
-			const item = { key: "f" + k, fig: fig, number: ++number, redrawn: !!(fig.trusted && fig.src) };
+			// Keyed like tables, by the analysis's id and the plot's name, so a copy mark stays on its figure
+			const analysis = (state.file.analyses || [])[fig.analysis - 1];
+			const key = uniqueKey(used, "f" + (analysis ? analysis.id ?? fig.analysis : fig.analysis) + "-" + (fig.name || k));
+			const item = { key: key, fig: fig, number: ++number, redrawn: !!(fig.trusted && fig.src) };
 			try {
 				item.apa = buildAPAFigure(figureInfo(fig, data), item.number);
 				// the title for the list and card head, without the to-do placeholder the figure itself carries
@@ -1206,6 +1300,8 @@
 			el("div", { class: "label" }, [el("span", { class: "num", text: numberText }), el("span", { class: "t", text: item.title, title: item.title })])
 		]);
 		const node = el("article", { class: "card glass figure-card", id: id, "aria-label": numberText + ", " + item.title }, [head]);
+		item.id = id;
+		node.addEventListener("pointerdown", function () { setCurrent(id); });
 		if (item.error) {
 			node.appendChild(el("div", { class: "error", text: "This figure couldn't be built: " + item.error }));
 			return node;
@@ -1235,18 +1331,24 @@
 		const paper = el("div", { class: "paper" });
 		paper.innerHTML = item.apa.html;
 		node.appendChild(el("div", { class: "tray" }, [paper]));
-		button.addEventListener("click", function () {
-			copyRaw(apaClipboardHTML(item.apa.html), item.apa.text).then(function () {
-				swapLabel(button, [tick(), "Copied"], function () { button.classList.remove("primary"); button.classList.add("done"); });
-				clearTimeout(button.back);
-				button.back = setTimeout(function () {
-					swapLabel(button, ["Copy APA figure"], function () { button.classList.add("primary"); button.classList.remove("done"); });
-				}, 2200);
-				toast(numberText + " copied. " + (todo.length > 0 ? "Paste it, then finish the " + highlightedParts(todo.length) + "." : "Paste it into your document."));
+		// C copies the figure, T its text only (title, note and to-dos, without the picture)
+		item.copyFigure = function (asText) {
+			setCurrent(id);
+			copyRaw(asText ? null : apaClipboardHTML(item.apa.html), item.apa.text).then(function () {
+				markCopied(item);
+				if (!asText) {
+					swapLabel(button, [tick(), "Copied"], function () { button.classList.remove("primary"); button.classList.add("done"); });
+					clearTimeout(button.back);
+					button.back = setTimeout(function () {
+						swapLabel(button, ["Copy APA figure"], function () { button.classList.add("primary"); button.classList.remove("done"); });
+					}, 2200);
+				}
+				toast(numberText + " copied" + (asText ? " as plain text, without the picture" : "") + ". " + (todo.length > 0 ? "Paste it, then finish the " + highlightedParts(todo.length) + "." : "Paste it into your document."));
 			}, function (e) {
 				toast("Couldn't copy: " + (e && e.message || e), true);
 			});
-		});
+		};
+		button.addEventListener("click", function () { item.copyFigure(false); });
 		return node;
 	}
 
@@ -1257,6 +1359,7 @@
 		const old = $id("figures"), oldList = $id("figureList");
 		if (old) old.remove();
 		if (oldList) oldList.remove();
+		state.figureItems = [];
 		if (!state.file || figures.status === "idle")
 			return;
 		const section = el("section", { id: "figures", class: "figures", "aria-label": "Figures" }, [el("h2", { class: "analysis-title", text: "Figures" })]);
@@ -1273,20 +1376,29 @@
 			for (const item of items) {
 				const card = figureCard(item);
 				section.appendChild(card);
-				const link = el("a", { href: "#" + card.id, title: item.title }, [
+				const link = el("a", { href: "#" + card.id, "data-id": card.id, title: item.title }, [
 					el("span", { class: "n", text: String(item.number) }), el("span", { class: "t", text: item.title }), el("span", { class: "mark" })]);
 				link.addEventListener("click", function (e) {
 					e.preventDefault();
-					card.scrollIntoView({ behavior: "smooth", block: "start" });
+					goTo(card.id);
 					if (isNarrow())
 						setDrawer(false);
 				});
 				list.appendChild(link);
+				item.card = card;
+				item.link = link;
+				updateMark(item);
 			}
+			state.figureItems = items;
 			if (items.length > 0)
 				side.appendChild(list);
 		}
 		tables.appendChild(section);
+		// The new cards join the search, the filters and the list's highlight
+		applyFilter();
+		watchCurrent();
+		if (state.current)
+			setCurrent(state.current);
 	}
 
 	// ---- Clipboard ----
@@ -1338,8 +1450,16 @@
 	}
 
 	function copyItem(item, asText) {
-		if (!item || !item.apa)
+		if (item && item.fig) {
+			if (item.copyFigure)
+				item.copyFigure(asText);
 			return;
+		}
+		if (!item || !item.apa || item.left) {
+			if (item && item.left && item.apa)
+				toast("This table is left out of your report. Put it in your report first (Put in report), then copy it.");
+			return;
+		}
 		setCurrent(item.id);
 		copyRaw(asText ? null : apaClipboardHTML(item.apa.html), item.apa.text).then(function () {
 			markCopied(item);
@@ -1868,5 +1988,14 @@
 	updateMenu();
 	requestAnimationFrame(function () { requestAnimationFrame(function () { root.classList.add("started"); }); });
 
-	window.coralline = { build: build, show: show };
+	// For tests/ui: the state, and figures shown as if a run had just ended (null clears them)
+	const showFigures = function (data) {
+		resetFigures();
+		if (data) {
+			figures.status = "done";
+			figures.data = data;
+		}
+		renderFigures();
+	};
+	window.coralline = { build: build, show: show, state: state, showFigures: showFigures };
 })();
