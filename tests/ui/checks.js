@@ -200,6 +200,11 @@
 		}
 		else
 			expect(false, "two drawn figures shown");
+		// figures that would share a title each take their own heading, the first one too
+		var headed = function (c) { var f = drawn(""); f.containerTitles = [c]; return f; };
+		app.showFigures({ figures: [headed("Gamma"), headed("Exponential")], options: [{}] });
+		var headedTitles = app.state.figureItems.map(function (f) { return f.title; }).join(" | ");
+		expect(headedTitles === "Score by Group: Gamma | Score by Group: Exponential", "figures sharing a title are told apart by their headings, each of them (" + headedTitles + ")");
 		app.showFigures(null);
 	}
 

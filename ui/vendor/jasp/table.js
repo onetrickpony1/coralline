@@ -3616,27 +3616,31 @@ function _apaFigurePanelNote(facts, variables) {
 	return { html: html, todo: todo, inline: unknown.length > 0 };
 }
 
+// Grouping factors named by a plain English noun, with their plurals: "40 schools", "12 stimuli". Other names give
+// "groups": a word's plural can't be guessed safely ("childs", "mouses") and names may be in another language.
+var apaGroupNouns = { school: "schools", class: "classes", classroom: "classrooms", item: "items", stimulus: "stimuli",
+	child: "children", family: "families", household: "households", country: "countries", region: "regions", site: "sites",
+	hospital: "hospitals", clinic: "clinics", team: "teams", cluster: "clusters", dyad: "dyads", couple: "couples",
+	pair: "pairs", teacher: "teachers", patient: "patients", rater: "raters", word: "words", trial: "trials", day: "days",
+	session: "sessions", wave: "waves" };
+
 function _apaGroupWord(group, n) {
 	/**
 	 * What the levels of a mixed model's grouping factor are, for "N = 130 participants": "participants" for a factor
-	 * named like participants (subject, pp, id, respondent), the factor's own word for a plain one ("school" -> "40
-	 * schools", "ClassID" -> "classes"), and "groups" for anything else. Singular for 1.
+	 * named like participants (subject, pp, id, respondent), the noun of a factor named by one on apaGroupNouns
+	 * ("School", "ClassID", "stimuli" -> "schools", "classes", "stimuli"), and "groups" for anything else. Singular for 1.
 	 */
 	let name = typeof group === "string" ? group.trim() : "";
 	let one = n === 1;
 	let suffix = "(?:[ _.-]?(?:id|ids|nr|no|number|code))?";
 	if (new RegExp("^(?:participants?|subjects?|subj|pps?|ppn|ids?|persons?|people|respondents?)" + suffix + "$", "i").test(name))
 		return one ? i18n("participant") : i18n("participants");
-	let word = new RegExp("^([A-Za-z]{3,}?)" + suffix + "$", "i").exec(name);
-	if (!word || !/^([A-Z]?[a-z]+|[A-Z]+)$/.test(word[1]))
-		return one ? i18n("group") : i18n("groups");
-	let w = word[1].toLowerCase();
-	let plural = /[^s]s$/.test(w);  // "schools" already counts several
-	if (one)
-		return plural ? w.slice(0, -1) : w;
-	if (plural)
-		return w;
-	return /(s|x|z|ch|sh)$/.test(w) ? w + "es" : /[^aeiou]y$/.test(w) ? w.slice(0, -1) + "ies" : w + "s";
+	let word = new RegExp("^([A-Za-z]+?)" + suffix + "$", "i").exec(name);
+	let base = word ? word[1].toLowerCase() : "";
+	for (let singular in apaGroupNouns)
+		if (base === singular || base === apaGroupNouns[singular])
+			return one ? i18n(singular) : i18n(apaGroupNouns[singular]);
+	return one ? i18n("group") : i18n("groups");
 }
 
 function _apaSampleSizeText(sample, count) {
@@ -3655,8 +3659,9 @@ function buildAPAFigure(info, figureNumber) {
 	 * text lands at 8 to 14 pt, and a note (APA 7, 7.22 to 7.28).
 	 * @param info	{ title, containerTitles, image: { src, widthIn, heightIn }, options, analysisName, plotName,
 	 *				facts (what the plot draws, from the external tool), variables (the analysis's variable names),
-	 *				dataSampleSize ({ n }, { n, observations } or { range }), earlierTitles (the titles of the figures
-	 *				before it: [{ number, title }]) }
+	 *				dataSampleSize ({ n }, { n, observations, group } or { range }), earlierTitles (the figures before
+	 *				it: [{ number, title, containers }]), sameTitle (the other figures whose title, built without
+	 *				earlierTitles and sameTitle, is the same as this one's: [{ number, title, containers }]) }
 	 * @param figureNumber	number shown in "Figure N" (figures are numbered apart from tables)
 	 * @returns { html, text, title (the title without its to-dos), todo, changes }
 	 */
@@ -3680,12 +3685,17 @@ function buildAPAFigure(info, figureNumber) {
 	let titleHtml = _apaEscape(title);
 	let namesVariable = variables.some(function (v) { return v && new RegExp("(^|\\W)" + v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\W|$)", "i").test(raw); });
 	// What the title's parts say (APA 7, 7.25: a title says what the figure shows and isn't overly general), piece by
-	// piece between colons. JASP's section names ("Descriptives Plots", "Boxplots", any heading ending in "plots" or
-	// "chart") only say that plots follow; variable names, pairs of them ("Moon - Other") and the levels of a split
-	// ("Gender: Male", "Outcome - Hungry", "fuseTime: NV") say which data, not what is shown. The plot's other words
-	// tell neighbouring figures apart ("Thorndike", "Prior and Posterior", a split's level such as "dino").
+	// piece between colons. JASP's section names ("Descriptives Plots", "Boxplots", "Estimates Plots") only say that
+	// plots follow; variable names, pairs of them ("Moon - Other") and the levels of a split ("Gender: Male", "Outcome
+	// - Hungry", "fuseTime: NV") say which data, not what is shown. The plot's other words tell neighbouring figures
+	// apart ("Thorndike", "Prior and Posterior", a split's level such as "dino").
 	let generic = /^(descriptives?|assumption checks|traceplots?|scatterplots?|boxplots?)$/i;
-	let section = function (t) { return generic.test(t) || /(^|[\s-])(plots?|charts?|graphs?)$/i.test(t); };
+	// a heading of plots is a section name when what it names before "Plots" is general ("Log Odds Ratio Plots" says more)
+	let generalKind = /^((circular )?descriptives?|distribution|box|bar|raincloud|scatter|summary|estimates?|inferential|(bayesian )?correlation( pairwise)?|residuals?|q-q|assumption checks?|trace|pareto)$/i;
+	let section = function (t) {
+		let m = /^(.*?)[\s-]*\b(plots?|charts?|graphs?)$/i.exec(t);
+		return generic.test(t) || (!!m && (m[1].trim() === "" || generalKind.test(m[1].trim())));
+	};
 	let isVariable = function (t) { return variables.indexOf(t) !== -1; };
 	let sidesOf = function (t) { let sides = t.split(" - "); return sides.length === 2 ? sides : null; };
 	// a level written with its variable: "Outcome - Hungry" (the binomial test's), as against a pair of variables
@@ -3694,7 +3704,10 @@ function buildAPAFigure(info, figureNumber) {
 		let s = sidesOf(t);
 		return isVariable(t) || (!!s && !dashLevel(t) && (/^\S+ - \S+$/.test(t) || s.every(isVariable)));
 	};
-	let splitBy = typeof (info.options || {}).splitBy === "string" && isVariable(info.options.splitBy) ? info.options.splitBy : null;
+	// (saved options give the split variable as { types, value }, as other variable options)
+	let splitOption = (info.options || {}).splitBy;
+	splitOption = typeof splitOption === "string" ? splitOption : splitOption && typeof splitOption.value === "string" ? splitOption.value : null;
+	let splitBy = splitOption && isVariable(splitOption) ? splitOption : null;
 	let plotName = info.plotName || "";
 	let ownParts = (info.containerTitles || []).map(function (t) { return { text: _apaPlain(_apaStripMarkup(t)).trim(), container: true }; })
 		.concat([{ text: _apaPlain(_apaStripMarkup(info.title || "")).trim(), container: false }]);
@@ -3704,13 +3717,18 @@ function buildAPAFigure(info, figureNumber) {
 	let pieces = [];
 	let sectionTitle = false;
 	let before = null;  // the last piece that wasn't a section name
+	let afterSection = false;
+	let kindWords = /prior|posterior|sequential|robustness|bayes|analysis|check|residual|estimate|interval|distribution|density|histogram|q-q|p-p|trace|summary|plot|chart/i;
 	ownParts.forEach(function (p) {
 		let group = p.text.split(/:\s+/).map(function (t) { return t.trim(); }).filter(function (t) { return t !== ""; });
 		group.forEach(function (t, k) {
 			if (section(t)) {
 				sectionTitle = true;
+				afterSection = true;
 				return;
 			}
+			let underSection = afterSection;
+			afterSection = false;
 			let piece = { text: t, kind: "words", container: p.container };
 			let dash = dashLevel(t);
 			if (isName(t))
@@ -3725,12 +3743,16 @@ function buildAPAFigure(info, figureNumber) {
 				piece.of = group[k - 1];
 				before.said = true;
 			}
-			else if (before && before.kind === "name" && !/prior|posterior|sequential|robustness|bayes|analysis|check|residual|estimate|interval|distribution|density|histogram|q-q|p-p|trace|summary|plot|chart/i.test(t)
-				&& (plotName.slice(-(t.length + 1)) === "_" + t || (!p.container && before.container))) {
-				// "fuseTime", then "NV": a split's level, which the plot's name ends in, or the plot's own title under
-				// a variable's heading that names no kind of plot
+			else if (!kindWords.test(t) && ((!p.container && plotName.slice(-(t.length + 1)) === "_" + t)
+				|| (before && before.kind === "name" && !p.container && before.container))) {
+				// a split's level: the plot's own title that its name ends in ("matrixPlot_dino", "..._fuseTime_NV"),
+				// or that sits under a variable's heading and names no kind of plot
 				piece.kind = "level";
 				piece.of = splitBy;
+			}
+			else if (p.container && underSection && !kindWords.test(t)) {
+				piece.kind = "level";  // the heading right under a section name: what the plots are of ("Traceplot: pa_with_bmi")
+				piece.label = true;
 			}
 			pieces.push(piece);
 			before = piece;
@@ -3746,8 +3768,16 @@ function buildAPAFigure(info, figureNumber) {
 		t = _apaTidyVariableNames(t, variables, function (x) { return _apaTTest(apaTitleCase(apaTidyLabel(x, true).text)); });
 		return t.replace(/\uE000(\d+)\uE001/g, function (all, k) { return held[+k]; });
 	};
+	// a suggestion from the axes in title case too, variable names as the tables write them; one-letter words and
+	// capitals ("Variable A") stay as they are
+	let suggestionCase = function (t) {
+		let held = [];
+		t = t.replace(/(^|[\s(])([A-Za-z])(?=$|[\s),])/g, function (all, lead, v) { if (variables.indexOf(v) === -1 && !/[A-Z]/.test(v)) return all; held.push(v); return lead + "\uE000" + (held.length - 1) + "\uE001"; });
+		t = _apaTidyVariableNames(t, variables, function (x) { return _apaTTest(apaTitleCase(x)); });
+		return t.replace(/\uE000(\d+)\uE001/g, function (all, k) { return held[+k]; });
+	};
 	if (suggested)
-		suggested = _apaTidyVariableNames(suggested, variables);
+		suggested = fromKind ? _apaTidyVariableNames(suggested, variables) : suggestionCase(suggested);
 	let added = [];  // JASP's own words added to a suggestion, for the abbreviation check
 	// The suggestion keeps JASP's own words that it doesn't say already, so neighbouring figures keep what tells them
 	// apart: "SEM by Sum Score: Thorndike", "Correlation Between y and x: Dino", "Mean Hostility by Disgust for
@@ -3759,7 +3789,7 @@ function buildAPAFigure(info, figureNumber) {
 		added = added.concat(extra, subsets);
 		return base + (subsets.length ? " " + i18n("for") + " " + subsets.join(", ") : "") + (extra.length ? (base.indexOf(": ") === -1 ? ": " : ", ") + extra.join(", ") : "");
 	};
-	let keepOwnWords = function (base) {
+	let keepOwnWords = function (base, everything) {
 		let said = wordsOf(base).concat(wordsOf(_apaTidyVariableNames(base, variables, function (x) { return x; }, true)));
 		// said already: most of its words ("Standardized quantile residuals" in "Q-Q Plot of Standardized Residuals"),
 		// as written or with its variable names tidied ("CriticalRecall" in "... for Critical Recall"); "x_shape"
@@ -3782,6 +3812,8 @@ function buildAPAFigure(info, figureNumber) {
 			}
 			if (p.kind === "name" && p.said)
 				return;  // said with its level
+			if (!everything)
+				return;  // a kind's own title: only the levels
 			// a name for the kind of plot ("Funnel Plot", "Histogram of Counts") is what the suggestion replaces, and the
 			// containers' other words are headings over several plots ("Fit Assessment", "Diagnostics")
 			if (p.container || /(^|\s)(plots?|graphs?|charts?|diagrams?|histograms?|scatterplots?|boxplots?)(\s|$)/i.test(p.text))
@@ -3798,17 +3830,27 @@ function buildAPAFigure(info, figureNumber) {
 	let twinOf = function (t) {
 		return norm(t) === "" ? undefined : _apaAsList(info.earlierTitles).filter(function (e) { return e && typeof e.title === "string" && norm(e.title) === norm(t); })[0];
 	};
-	// the containers' words that differ from the twin's ("Gamma" and "Exponential", "Control Plots" and "Error Plots")
+	// Figures whose titles would be the same tell each other apart by the innermost heading that differs ("Gamma"
+	// and "Exponential", "Control Plots" and "Error Plots"), each of them: `sameTitle` lists the other figures (before
+	// and after this one) whose title, built on its own, is this one's ({ number, title, containers }).
+	let peers = _apaAsList(info.sameTitle).filter(function (e) { return e && Array.isArray(e.containers); });
 	let containerWords = function (list) {
 		return _apaAsList(list).filter(function (t) { return typeof t === "string"; }).map(function (t) { return _apaPlain(_apaStripMarkup(t)).replace(/\s*\b(plots?|charts?|graphs?)$/i, "").trim(); })
 			.filter(function (t) { return t !== "" && !generic.test(t) && !isName(t) && !dashLevel(t); });
 	};
-	let telling = function (base, twin) {
-		if (!Array.isArray(twin.containers))
-			return base;
-		let theirs = containerWords(twin.containers).map(function (t) { return t.toLowerCase(); });
-		let own = containerWords(info.containerTitles).filter(function (t) { return theirs.indexOf(t.toLowerCase()) === -1; }).map(titleCase);
-		return own.length ? addWords(base, own, []) : base;
+	let telling = function (base, twins) {
+		let own = containerWords(info.containerTitles);
+		let picked = [];
+		twins.forEach(function (twin) {
+			let theirs = containerWords(twin.containers).map(function (t) { return t.toLowerCase(); });
+			for (let k = own.length - 1; k >= 0; k--)
+				if (theirs.indexOf(own[k].toLowerCase()) === -1) {
+					if (picked.indexOf(own[k]) === -1)
+						picked.push(own[k]);
+					break;
+				}
+		});
+		return picked.length ? addWords(base, picked.map(titleCase), []) : base;
 	};
 	// A title of JASP's section names around a variable says little ("Boxplots: Score", "Gender: Male"), and a
 	// kind's own title ("Prior and Posterior Distributions of δ for Mood") says more than section names around it do
@@ -3817,10 +3859,11 @@ function buildAPAFigure(info, figureNumber) {
 	if (useSuggested) {
 		// A title from what the plot draws ("Heart Rate by Group and Gender"), for the student to check. A kind's own
 		// title takes JASP's words only when it would otherwise be the same as an earlier figure's.
-		plainTitle = fromKind && !twinOf(suggested) ? suggested : keepOwnWords(suggested);
-		let twin = twinOf(plainTitle);
-		if (twin)
-			plainTitle = telling(plainTitle, twin);
+		// (a split's level always, JASP's other words only against a twin)
+		plainTitle = keepOwnWords(suggested, !fromKind || peers.length > 0 || !!twinOf(suggested));
+		let twins = peers.concat([twinOf(plainTitle)]).filter(function (e) { return e && Array.isArray(e.containers); });
+		if (twins.length)
+			plainTitle = telling(plainTitle, twins);
 		titleHtml = _apaTodo(plainTitle).replace(/>\[|\]</g, function (m) { return m[0] === ">" ? ">" : "<"; });
 		todo.push(i18n("check the suggested title"));
 	}
@@ -3930,13 +3973,13 @@ function buildAPAFigure(info, figureNumber) {
 			explained.push({ at: match.index, text: abbreviation + " = " + meanings[abbreviation] });
 	}
 	explained.sort(function (a, b) { return a.at - b.at; });
-	if (explained.length > 0) {
-		notes.push(_apaEscape(explained.map(function (e) { return e.text; }).join("; ")) + ".");
-		log.add(i18n("Abbreviations explained"), i18n("Abbreviations in the figure are written out in the note, in the order they appear (APA 7, 7.28)."), [{ from: "", to: notes[notes.length - 1] }]);
-	}
-	for (let w of unexplainedAbbreviations) {
-		notes.push(_apaTodo(i18n("write out") + " " + w) + ".");
-		todo.push(i18n("write out") + " " + w);
+	// the ones only the student can write out ("IRT-GRM") join the same sentence, last in the general note (APA 7,
+	// 7.14 and 7.28)
+	let toWrite = unexplainedAbbreviations.map(function (w) { todo.push(i18n("write out") + " " + w); return _apaTodo(i18n("write out") + " " + w); });
+	if (explained.length > 0 || toWrite.length > 0) {
+		notes.push(explained.map(function (e) { return _apaEscape(e.text); }).concat(toWrite).join("; ") + ".");
+		if (explained.length > 0)
+			log.add(i18n("Abbreviations explained"), i18n("Abbreviations in the figure are written out in the note, in the order they appear (APA 7, 7.28)."), [{ from: "", to: notes[notes.length - 1] }]);
 	}
 
 	// The picture: its own size in inches, so Word and Docs paste it with its text at 8 to 14 pt

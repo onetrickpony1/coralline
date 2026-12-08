@@ -1157,7 +1157,7 @@ function test_buildAPAFigure() {
 	t(sem("Thorndike", "Point Plots").title + " | " + sem("Feldt", "Point Plots").title, "SEM by Sum Score: Thorndike | SEM by Sum Score: Feldt", "figure titles: the method JASP's title names stays in the suggestion");
 	t(sem("Combined Plot").title, "SEM by Sum Score", "figure titles: a name for the kind of plot isn't added to the suggestion");
 	var saurus = buildAPAFigure({ title: "dino", containerTitles: ["Correlation plots"], plotName: "matrixPlot_dino", analysisName: "Descriptives", options: { variables: ["y", "x"] }, facts: { panels: 4, plots: [] }, variables: ["y", "x", "dataset"] }, 1);
-	t(saurus.title, "Correlation Between y and x", "figure titles: a kind's own title doesn't take JASP's words when no earlier figure has it");
+	t(saurus.title, "Correlation Between y and x: Dino", "figure titles: a split's level ('dino', which the plot's name ends in) stays in a kind's title, also in the first figure");
 	var saurus2 = buildAPAFigure({ title: "slant_up", containerTitles: ["Correlation plots"], plotName: "matrixPlot_slant_up", analysisName: "Descriptives", options: { variables: ["y", "x"] }, facts: { panels: 4, plots: [] }, variables: ["y", "x", "dataset"],
 		earlierTitles: [{ number: 1, title: "Correlation Between y and x", containers: ["Correlation plots"] }] }, 2);
 	t(saurus2.title + " | " + saurus2.todo.join("|"), "Correlation Between y and x: Slant Up | check the suggested title", "figure titles: a split's level ('slant_up') tells a kind's title apart from an earlier figure's, in title case");
@@ -1207,6 +1207,39 @@ function test_buildAPAFigure() {
 	t(gamma.title + " | " + expo.title + " | " + expo.todo.join("|"), "Distribution of Cont Gamma | Distribution of Cont Gamma: Exponential | check the suggested title", "figure titles: the containers' words that differ tell twins apart");
 	var bsts = function (c, earlier) { return buildAPAFigure({ title: "", containerTitles: [c], plotName: "p", analysisName: "bayesianStateSpace", options: {}, facts: { panels: 1, plots: [{ geoms: ["GeomPoint"], x: "Time", y: "Distribution" }] }, variables: [], earlierTitles: earlier }, 2).title; };
 	t(bsts("Error Plots", [{ number: 1, title: bsts("Control Plots", []), containers: ["Control Plots"] }]), "Distribution by Time: Error", "figure titles: 'Control Plots' and 'Error Plots' tell twins apart");
+	// a split variable saved as { types, value }
+	var stereoObject = buildAPAFigure({ title: "NV", containerTitles: ["Distribution Plots", "fuseTime"], plotName: "distributionPlots_fuseTime_NV", analysisName: "Descriptives", options: { splitBy: { types: ["nominal"], value: "condition" } },
+		facts: { panels: 1, plots: [{ geoms: ["GeomBar"], x: "fuseTime", y: "Counts" }] }, variables: ["condition", "fuseTime"] }, 1);
+	t(stereoObject.title, "Distribution of Fuse Time for Condition = NV", "figure titles: the split variable from the saved { types, value } option");
+	// a heading of plots is a section name only when it names a general kind
+	var logOdds = buildAPAFigure({ title: "Method - Outcome", containerTitles: ["Log Odds Ratio Plots"], plotName: "logOddsRatioPlots_Method - Outcome", analysisName: "ContingencyTablesBayesian", options: {}, facts: null, variables: ["Method", "Outcome"] }, 1);
+	t(logOdds.todo.join("|").indexOf("title"), -1, "figure titles: 'Log Odds Ratio Plots: Method - Outcome' says what is shown");
+	// a split's level and the heading under a section stay in a kind's title
+	var hypothesis = buildAPAFigure({ title: "", containerTitles: ["Conditional Prior and Posterior Plots"], plotName: "containerBoth_priorAndPosteriorDistributionPlot_Hypothesis Beta", analysisName: "LSbinomialtesting", options: {},
+		facts: { panels: 1, plots: [{ geoms: ["GeomLine"], x: "Population proportion θ", y: "Density" }] }, variables: [] }, 1);
+	t(hypothesis.title, "Prior and Posterior Distributions of Population Proportion θ: Hypothesis Beta", "figure titles: the plot name's last part ('Hypothesis Beta') stays in a kind's title");
+	var trace = buildAPAFigure({ title: "", containerTitles: ["Traceplot", "pa_with_bmi"], plotName: "bfpackContainer_traceplotContainer_cor1", analysisName: "bfpackCorrelation", options: {},
+		facts: { panels: 1, plots: [{ geoms: ["GeomLine"], x: "Iteration", y: "cor1" }] }, variables: [] }, 1);
+	t(trace.title, "Trace Plot of cor1: Pa With Bmi", "figure titles: the heading under a section name ('pa_with_bmi') stays in a kind's title");
+	// figures that would share a title each take the innermost heading that differs
+	var twinDist = function (c, other) { return buildAPAFigure({ title: "", containerTitles: [c, "Empirical plots"], plotName: "distributionResults1_empiricalPlots_hist", analysisName: "LDgammaunivariate", options: {},
+		facts: { panels: 1, plots: [{ geoms: ["GeomBar"], x: "contGamma", y: "Density" }] }, variables: ["contGamma"], sameTitle: [{ number: 2, title: "Distribution of Cont Gamma", containers: [other, "Empirical plots"] }] }, 1).title; };
+	t(twinDist("Gamma", "Exponential") + " | " + twinDist("Exponential", "Gamma"), "Distribution of Cont Gamma: Gamma | Distribution of Cont Gamma: Exponential", "figure titles: both figures of a pair take their own heading");
+	var capability = buildAPAFigure({ title: "", containerTitles: ["Capability study", "Process capability"], plotName: "capabilityAnalysis_normalCapabilityAnalysis_capabilityPlot", analysisName: "processCapabilityStudies", options: {},
+		facts: { panels: 1, plots: [{ geoms: ["GeomBar"], x: "Measurement", y: "Counts" }] }, variables: ["Measurement"], earlierTitles: [{ number: 2, title: "Distribution of Measurement", containers: [] }] }, 3);
+	t(capability.title + " | " + capability.todo.join("|"), "Distribution of Measurement: Process Capability | check the suggested title", "figure titles: only the innermost heading that differs");
+	var cdfPeer = buildAPAFigure({ title: "Empirical vs. Theoretical CDF", containerTitles: ["Maximum likelihood", "Fit Assessment"], plotName: "mleContainer_mleFitAssessment_estCDF", analysisName: "LDnormal", options: {},
+		facts: { panels: 1, plots: [{ geoms: ["GeomStep", "GeomLine"], x: "x", y: "F(x)" }] }, variables: ["x"], sameTitle: [{ number: 5, title: "Observed and Fitted Cumulative Distributions", containers: ["Maximum likelihood", "Fit Assessment"] }] }, 1);
+	t(cdfPeer.title, "Observed and Fitted Cumulative Distributions: Empirical vs. Theoretical CDF", "figure titles: a kind's title takes JASP's other words when another figure has the same title");
+	// suggestions from the axes in title case, names and capitals as written
+	var lowerAxes = buildAPAFigure({ title: "", containerTitles: ["Plots"], plotName: "p", analysisName: "x", options: {}, facts: { panels: 1, plots: [{ geoms: ["GeomPoint"], x: "sum score", y: "standard error" }] }, variables: ["item1"] }, 1);
+	var capitalAxes = buildAPAFigure({ title: "", plotName: "p", analysisName: "x", options: {}, facts: { panels: 1, plots: [{ geoms: ["GeomPoint"], x: "Variable A", y: "mean of x" }] }, variables: ["x"] }, 1);
+	t(lowerAxes.title + " | " + capitalAxes.title, "Standard Error by Sum Score | Mean of x by Variable A", "figure titles: axis suggestions in title case, one-letter names and capitals kept");
+	// the abbreviation to-do joins the abbreviation sentence, last in the note
+	t(note(sem("IRT-GRM", "Point Plots")).slice(-57), "SEM = standard error of measurement; [write out IRT-GRM].", "figure notes: an abbreviation to write out ends the abbreviation sentence");
+	// grouping factors: only nouns with known plurals
+	var groupWords = ["ClassID", "child", "Stimulus", "species", "klas", "Mouse", "Bus", "status", "person", "SUBJ", "site_no", "Teacher ID", "schools"].map(function (g) { return _apaGroupWord(g, 12) + "/" + _apaGroupWord(g, 1); }).join(" ");
+	t(groupWords, "classes/class children/child stimuli/stimulus groups/group groups/group groups/group groups/group groups/group participants/participant participants/participant sites/site teachers/teacher schools/school", "figure notes: group words only for nouns with known plurals");
 	var mixedSchools = function (group, n) { return buildAPAFigure({ title: "Mean drp by Group", plotName: "p", analysisName: "MixedModelsLMM", options: {}, variables: ["drp", "Group"], dataSampleSize: { n: n, observations: 600, group: group } }, 1).text.split("\n").pop(); };
 	t(mixedSchools("school", 12) + " | " + mixedSchools("Schools", 12) + " | " + mixedSchools("ClassID", 12) + " | " + mixedSchools("pp", 1) + " | " + mixedSchools("cluster_2", 12) + " | " + mixedSchools(undefined, 12),
 		"Note. N = 12 schools (600 observations). | Note. N = 12 schools (600 observations). | Note. N = 12 classes (600 observations). | Note. N = 1 participant (600 observations). | Note. N = 12 groups (600 observations). | Note. N = 12 groups (600 observations).", "figure notes: the grouping factor names the groups; participants for subject-like names; singular for 1");

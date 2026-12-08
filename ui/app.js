@@ -1665,13 +1665,22 @@
 		let number = 0;
 		const used = {};
 		const earlier = [];  // titles so far, so a figure titled like an earlier one gets a to-do
-		return (Array.isArray(data.figures) ? data.figures : []).filter(function (fig) { return fig && (fig.src || fig.original); }).map(function (fig, k) {
+		const shown = (Array.isArray(data.figures) ? data.figures : []).filter(function (fig) { return fig && (fig.src || fig.original); });
+		// Each figure's title built on its own first: figures that would share one are told apart by their headings,
+		// each of them (sameTitle), not only the later one
+		const norm = function (t) { return String(t || "").trim().replace(/[\s.,;:!?]+$/, "").toLowerCase(); };
+		const alone = shown.map(function (fig, k) {
+			try { return { number: k + 1, title: buildAPAFigure(figureInfo(fig, data), k + 1).title || "", containers: fig.containerTitles || [] }; }
+			catch (e) { return { number: k + 1, title: "", containers: [] }; }
+		});
+		return shown.map(function (fig, k) {
+			const sameTitle = alone.filter(function (o, j) { return j !== k && norm(o.title) !== "" && norm(o.title) === norm(alone[k].title); });
 			// Keyed like tables, by the analysis's id and the plot's name, so a copy mark stays on its figure
 			const analysis = (state.file.analyses || [])[fig.analysis - 1];
 			const key = uniqueKey(used, "f" + (analysis ? analysis.id ?? fig.analysis : fig.analysis) + "-" + (fig.name || k));
 			const item = { key: key, fig: fig, number: ++number, redrawn: !!(fig.trusted && fig.src), source: figureSource(fig), jaspHash: rawHashes.get(fig) };
 			try {
-				item.apa = buildAPAFigure(Object.assign(figureInfo(fig, data), { earlierTitles: earlier.slice() }), item.number);
+				item.apa = buildAPAFigure(Object.assign(figureInfo(fig, data), { earlierTitles: earlier.slice(), sameTitle: sameTitle }), item.number);
 				earlier.push({ number: item.number, title: item.apa.title || "", containers: fig.containerTitles || [] });
 				// the title for the list and card head, without the to-do placeholders the figure itself carries
 				item.title = _apaPlain(item.apa.title || "") || "Untitled figure";
