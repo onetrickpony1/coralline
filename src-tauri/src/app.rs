@@ -5,6 +5,7 @@ use std::sync::Mutex;
 use tauri::State;
 
 use crate::jasp;
+use crate::paths::PageNames;
 
 /// The clipboard is kept for the app's lifetime: on Linux the copied table lives only as long as its owner.
 struct Clipboard(Mutex<Option<arboard::Clipboard>>);
@@ -13,8 +14,8 @@ struct Clipboard(Mutex<Option<arboard::Clipboard>>);
 struct InitialFile(Mutex<Option<PathBuf>>);
 
 #[tauri::command]
-fn open_jasp(path: String) -> Result<jasp::JaspFile, String> {
-    jasp::read_path(Path::new(&path)).map_err(|e| e.to_string())
+fn open_jasp(path: String, names: State<PageNames>) -> Result<jasp::JaspFile, String> {
+    jasp::read_path(&names.from_page(&path)).map_err(|e| e.to_string())
 }
 
 /// Whether plots can be redrawn as APA figures here (JASP installed in a way Coralline can use)
@@ -26,8 +27,9 @@ fn figures_available() -> bool {
 /// Reruns the file's analyses in JASP's R and returns its plots as APA figures (see figures.rs). Takes from
 /// seconds to minutes, so it runs off the window's thread.
 #[tauri::command]
-async fn make_figures(path: String) -> Result<serde_json::Value, String> {
-    tauri::async_runtime::spawn_blocking(move || crate::figures::render(Path::new(&path)).map_err(|e| e.to_string()))
+async fn make_figures(path: String, names: State<'_, PageNames>) -> Result<serde_json::Value, String> {
+    let path = names.from_page(&path);
+    tauri::async_runtime::spawn_blocking(move || crate::figures::render(&path).map_err(|e| e.to_string()))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -46,15 +48,15 @@ fn copy_picture(src: String, state: State<Clipboard>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn initial_file(state: State<InitialFile>) -> Option<String> {
-    state.0.lock().ok()?.take().map(|p| p.to_string_lossy().into_owned())
+fn initial_file(state: State<InitialFile>, names: State<PageNames>) -> Option<String> {
+    state.0.lock().ok()?.take().map(|p| names.to_page(&p))
 }
 
 /// When the file was last saved (milliseconds), so the window can reload it after JASP saves again.
 /// None when the file is gone or unreadable.
 #[tauri::command]
-fn file_stamp(path: String) -> Option<u64> {
-    let modified = std::fs::metadata(path).ok()?.modified().ok()?;
+fn file_stamp(path: String, names: State<PageNames>) -> Option<u64> {
+    let modified = std::fs::metadata(names.from_page(&path)).ok()?.modified().ok()?;
     Some(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
 }
 
@@ -228,12 +230,20 @@ fn desktop_entries(variant: &str) -> std::io::Result<()> {
     let apps = data.join("applications");
     std::fs::create_dir_all(&icons)?;
     std::fs::create_dir_all(&apps)?;
-    let exe = std::env::current_exe()?;
+    // The program's own path; after an update replaced it (its path then ends in " (deleted)"), the new program at
+    // the plain path; failing both, the Exec line the launcher already has, so it never points at a deleted file
+    let launcher = apps.join("coralline.desktop");
+    let exec = match crate::paths::launcher_program(&std::env::current_exe()?) {
+        Some(program) => crate::paths::exec_value(&program),
+        None => std::fs::read_to_string(&launcher)
+            .ok()
+            .and_then(|old| crate::paths::existing_exec(&old))
+            .ok_or_else(|| std::io::Error::other("the program file has gone (replaced by an update?)"))?,
+    };
     let entry = |id: &str, icon: &Path, hidden: bool| {
         format!(
-            "[Desktop Entry]\nType=Application\nName=Coralline\nComment=Copy JASP tables as APA 7 tables\nExec=\"{}\" %f\nIcon={}\nTerminal=false\nCategories=Education;Science;\nStartupWMClass={id}\n{}",
-            exe.display(),
-            icon.display(),
+            "[Desktop Entry]\nType=Application\nName=Coralline\nComment=Copy JASP tables as APA 7 tables\nExec={exec}\nIcon={}\nTerminal=false\nCategories=Education;Science;\nStartupWMClass={id}\n{}",
+            crate::paths::entry_string(&icon.to_string_lossy()),
             if hidden { "NoDisplay=true\n" } else { "" }
         )
     };
@@ -259,7 +269,7 @@ fn desktop_entries(variant: &str) -> std::io::Result<()> {
         write_if_changed(&apps.join(format!("{id}.desktop")), entry(&id, &icon, true).as_bytes())?;
     }
     let current = file_of(variant_name(variant));
-    if write_if_changed(&apps.join("coralline.desktop"), entry("coralline", &current, false).as_bytes())? {
+    if write_if_changed(&launcher, entry("coralline", &current, false).as_bytes())? {
         refresh_app_menu();
     }
     Ok(())
@@ -483,6 +493,7 @@ pub fn run(file: Option<PathBuf>) {
         .plugin(tauri_plugin_dialog::init())
         .manage(Clipboard(Mutex::new(None)))
         .manage(InitialFile(Mutex::new(file)))
+        .manage(PageNames::default())
         .invoke_handler(tauri::generate_handler![open_jasp, figures_available, make_figures, copy_picture, initial_file, copy_apa, copy_text, file_stamp, set_app_icon, open_link, app_info])
         .run(tauri::generate_context!())
         .expect("the app window couldn't start");

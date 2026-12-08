@@ -48,14 +48,23 @@ pub fn read_path(path: &Path) -> Result<JaspFile, Error> {
 
 pub fn read<R: Read + Seek>(reader: R) -> Result<JaspFile, Error> {
     let mut archive = zip::ZipArchive::new(reader)?;
-    let mut text = String::new();
+    let mut bytes = Vec::new();
     match archive.by_name("analyses.json") {
         Ok(mut entry) => {
-            entry.read_to_string(&mut text)?;
+            entry.read_to_end(&mut bytes)?;
         }
         Err(zip::result::ZipError::FileNotFound) => return Err(Error::NoResults),
         Err(e) => return Err(e.into()),
     }
+    // JASP writes UTF-8, but a bad byte in one title (text from an old R package, a damaged file) shouldn't keep
+    // every table from opening: it becomes a replacement character
+    let text = match String::from_utf8(bytes) {
+        Ok(text) => text,
+        Err(e) => {
+            eprintln!("analyses.json isn't valid UTF-8 ({}): bad bytes are shown as \u{fffd}", e.utf8_error());
+            String::from_utf8_lossy(e.as_bytes()).into_owned()
+        }
+    };
     let mut file = parse_analyses(&serde_json::from_str(&text)?)?;
     count_samples(&mut archive, &mut file);
     Ok(file)
@@ -243,6 +252,25 @@ mod tests {
         let file = read(buffer).unwrap();
         let out = serde_json::to_string(&file).unwrap();
         assert!(out.contains("1e+400"), "{out}");
+    }
+
+    #[test]
+    fn a_title_that_is_not_utf8_does_not_stop_the_file() {
+        let analyses = json!({ "analyses": [{ "id": 1, "name": "Descriptives", "title": "TITLE",
+            "results": { "t": table("x"), ".meta": [{ "name": "t", "type": "table" }] } }] });
+        // "Café" in Latin-1: the é is the single byte 0xE9, which isn't UTF-8
+        let bad: Vec<u8> = analyses.to_string().replace("TITLE", "Caf~").bytes().map(|b| if b == b'~' { 0xe9 } else { b }).collect();
+        let mut buffer = Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buffer);
+            z.start_file("analyses.json", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(&bad).unwrap();
+            z.finish().unwrap();
+        }
+        buffer.set_position(0);
+        let file = read(buffer).unwrap();
+        assert_eq!(file.analyses[0].title, "Caf\u{fffd}");
+        assert_eq!(file.analyses[0].tables.len(), 1);
     }
 
     #[test]

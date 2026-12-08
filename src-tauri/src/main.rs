@@ -1,54 +1,74 @@
 // Hides the console window on Windows release builds
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::path::PathBuf;
+use std::ffi::OsString;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 const USAGE: &str = "Usage:\n  coralline [FILE.jasp]       open the app (with a file)\n  coralline --json FILE.jasp  print the file's tables as JSON\n  coralline --figures FILE.jasp  rerun the analyses in JASP's R and print the APA figures as JSON\n  coralline --version         print the version";
 
 fn main() {
+    // args_os, not args: on Linux a file name can be any bytes, and args() stops the program on one that isn't UTF-8.
     // Older macOS versions pass a -psn_... process number to an app opened from Finder: not a file
-    let args: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("-psn_")).collect();
-    if args.first().is_some_and(|a| a.starts_with('-')) {
+    let args: Vec<OsString> = std::env::args_os().skip(1).filter(|a| !a.as_encoded_bytes().starts_with(b"-psn_")).collect();
+    if args.first().is_some_and(|a| a.as_encoded_bytes().starts_with(b"-")) {
         console::attach();
     }
-    match args.first().map(String::as_str) {
-        Some("--help") | Some("-h") => println!("{USAGE}"),
-        Some("--version") | Some("-V") => println!("coralline {}", env!("CARGO_PKG_VERSION")),
+    match args.first().and_then(|a| a.to_str()) {
+        Some("--help") | Some("-h") => print_out(USAGE),
+        Some("--version") | Some("-V") => print_out(&format!("coralline {}", env!("CARGO_PKG_VERSION"))),
         Some("--desktop-entry") => desktop_entry(),
         Some("--json") => {
-            let Some(path) = args.get(1) else {
-                eprintln!("{USAGE}");
-                std::process::exit(2);
-            };
-            match coralline_lib::jasp::read_path(&PathBuf::from(path)) {
-                Ok(file) => println!("{}", serde_json::to_string(&file).expect("tables are valid JSON")),
+            let path = file_argument(&args);
+            match coralline_lib::jasp::read_path(&path) {
+                Ok(file) => print_out(&serde_json::to_string(&file).expect("tables are valid JSON")),
                 Err(e) => {
-                    eprintln!("{path}: {e}");
+                    eprintln!("{}: {e}", path.display());
                     std::process::exit(1);
                 }
             }
         }
         Some("--figures") => {
-            let Some(path) = args.get(1) else {
-                eprintln!("{USAGE}");
-                std::process::exit(2);
-            };
-            match coralline_lib::figures::render(&PathBuf::from(path)) {
-                Ok(figures) => println!("{figures}"),
+            let path = file_argument(&args);
+            match coralline_lib::figures::render(&path) {
+                Ok(figures) => print_out(&figures.to_string()),
                 Err(e) => {
-                    eprintln!("{path}: {e}");
+                    eprintln!("{}: {e}", path.display());
                     std::process::exit(1);
                 }
             }
         }
-        first => open_app(first.map(absolute)),
+        _ => open_app(args.first().map(|a| absolute(Path::new(a)))),
+    }
+}
+
+/// The file after `--json` or `--figures`
+fn file_argument(args: &[OsString]) -> PathBuf {
+    match args.get(1) {
+        Some(path) => PathBuf::from(path),
+        None => {
+            eprintln!("{USAGE}");
+            std::process::exit(2);
+        }
+    }
+}
+
+/// Prints a line to standard output. println! stops the program with a panic when the reader has gone (a closed
+/// pipe: `coralline --json f.jasp | head`); this ends quietly then, and with a message on other write errors.
+fn print_out(text: &str) {
+    let mut out = std::io::stdout().lock();
+    if let Err(e) = writeln!(out, "{text}").and_then(|()| out.flush()) {
+        if e.kind() != std::io::ErrorKind::BrokenPipe {
+            eprintln!("couldn't write the output: {e}");
+        }
+        std::process::exit(1);
     }
 }
 
 /// The file's full path, so recent files and per-file settings work from any folder (`coralline data.jasp` gives
 /// `/home/me/a/data.jasp`, not `data.jasp`).
-fn absolute(path: &str) -> PathBuf {
-    std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path))
+fn absolute(path: &Path) -> PathBuf {
+    std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 #[cfg(feature = "app")]
@@ -80,11 +100,20 @@ mod tests {
 
     #[test]
     fn relative_paths_become_absolute() {
-        let path = absolute("data.jasp");
+        let path = absolute(std::path::Path::new("data.jasp"));
         assert!(path.is_absolute());
         assert_eq!(path, std::env::current_dir().unwrap().join("data.jasp"));
         let full = std::env::temp_dir().join("data.jasp");
-        assert_eq!(absolute(full.to_str().unwrap()), full);
+        assert_eq!(absolute(&full), full);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn file_names_that_are_not_utf8_are_kept() {
+        use std::os::unix::ffi::OsStrExt;
+        let name = std::ffi::OsStr::from_bytes(b"caf\xe9.jasp");
+        let path = absolute(std::path::Path::new(name));
+        assert_eq!(path.file_name().unwrap().as_bytes(), b"caf\xe9.jasp");
     }
 }
 /// The Windows release build is a window program, which Windows starts without a console, so what the command-line

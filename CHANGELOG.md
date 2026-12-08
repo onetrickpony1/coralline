@@ -43,6 +43,10 @@
 - **Mixed models give the number of participants as N** (the levels of the random-effects grouping factor), not the number of rows. With more than one grouping factor there is no N from the data.
 - **One-sample t tests with missing values** get the range of N, as the other t tests do, instead of "sample sizes differ".
 - **SEM, factor analyses and PCA on a covariance matrix** take N from the sample size you typed, not from the matrix's rows.
+- **File names that aren't UTF-8** no longer crash Coralline at start (`coralline FILE`, `--json`, opening from the file manager).
+- **The app-menu launcher keeps working after an update** while Coralline was open: changing the theme no longer points it at the deleted old program. Paths with spaces, quotes, `$` or `%` are written the way launchers read them.
+- **`coralline --json` into a closed pipe** (`| head`) ends quietly instead of with a panic message.
+- **A file with a bad byte in its results** (text that isn't UTF-8) opens, with that character shown as a replacement mark, instead of not opening at all.
 
 ## 0.3.0 - 2026-11-23
 
