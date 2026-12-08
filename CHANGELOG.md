@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Features
+- **Uninstall.** `install.sh --uninstall` and `install.ps1 -Uninstall` remove Coralline with its menu entries, settings and work files, and on Windows Coralline is listed in **Settings › Apps** with an **Uninstall** button. The README lists every folder Coralline writes to.
+
 ### Fixes
 - **Left-out tables and copy marks stay on their tables** when an analysis is deleted or moved in JASP. Before, they moved to whichever table took its place. Settings saved by earlier versions move over by themselves.
 - **"Same numbers as Table N" only for real repeats.** Tables are compared row by row, and round numbers like 2.00 no longer count, so tables with different means and SDs aren't flagged.

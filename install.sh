@@ -1,11 +1,52 @@
 #!/bin/sh
 # Installs Coralline from the latest GitHub release, or updates it: run the same line again.
 #   curl -LsSf https://raw.githubusercontent.com/onetrickpony1/coralline/main/install.sh | sh
+# Uninstall (removes the program, its menu entries, settings and cache):
+#   curl -LsSf https://raw.githubusercontent.com/onetrickpony1/coralline/main/install.sh | sh -s -- --uninstall
 set -eu
 
 repo="onetrickpony1/coralline"
 # CORALLINE_DOWNLOAD_URL: a folder with the release's files instead of the latest release (for testing the installer)
 download="${CORALLINE_DOWNLOAD_URL:-https://github.com/$repo/releases/latest/download}"
+data="${XDG_DATA_HOME:-$HOME/.local/share}"
+dir="$data/coralline"
+bin="$HOME/.local/bin"
+id="io.github.onetrickpony1.coralline"
+
+# Everything Coralline and this installer write, including the settings
+uninstall() {
+	cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+	set -- "$dir" "$cache/coralline" "$data/$id" "$cache/$id"
+	for variant in "" -blue -dark -pink -green; do
+		set -- "$@" "$data/applications/coralline$variant.desktop"
+	done
+	if [ "$(uname -s)" = "Darwin" ]; then
+		for base in "Application Support" Caches WebKit HTTPStorages; do
+			set -- "$@" "$HOME/Library/$base/$id" "$HOME/Library/$base/coralline"
+		done
+		set -- "$@" "$HOME/Library/Saved Application State/$id.savedState"
+	fi
+	# The command, only when it is this installer's link
+	case "$(readlink "$bin/coralline" 2>/dev/null || true)" in
+		"$dir/coralline") set -- "$@" "$bin/coralline" ;;
+	esac
+	removed=""
+	for path in "$@"; do
+		if [ -e "$path" ] || [ -L "$path" ]; then
+			rm -rf "$path"
+			echo "Removed $path"
+			removed=1
+		fi
+	done
+	if [ -n "$removed" ]; then echo "Coralline is uninstalled."; else echo "Coralline isn't installed here."; fi
+}
+
+case "${1:-}" in
+	"") ;;
+	--uninstall) uninstall; exit 0 ;;
+	*) echo "Usage: install.sh [--uninstall]" >&2; exit 2 ;;
+esac
+
 case "$(uname -s)-$(uname -m)" in
 	Linux-x86_64)  asset="coralline-linux-x86_64.tar.gz" ;;
 	Darwin-arm64)  asset="coralline-macos-aarch64.tar.gz" ;;
@@ -13,8 +54,6 @@ case "$(uname -s)-$(uname -m)" in
 	*) echo "Coralline has no build for $(uname -s) $(uname -m) yet." >&2; exit 1 ;;
 esac
 
-dir="${XDG_DATA_HOME:-$HOME/.local/share}/coralline"
-bin="$HOME/.local/bin"
 mkdir -p "$dir" "$bin"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -57,7 +96,7 @@ mv -f "$dir/coralline.new" "$dir/coralline"
 ln -sf "$dir/coralline" "$bin/coralline"
 
 # Up to 0.1.0 the app was called jAPAsp (command japasp): remove that install. Its settings move over when Coralline starts.
-old="${XDG_DATA_HOME:-$HOME/.local/share}/japasp"
+old="$data/japasp"
 if [ -f "$old/japasp" ]; then
 	rm -f "$old/japasp"
 	[ "$(readlink "$bin/japasp" 2>/dev/null)" = "$old/japasp" ] && rm -f "$bin/japasp"

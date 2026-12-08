@@ -1,5 +1,8 @@
 # Installs Coralline from the latest GitHub release, or updates it: run the same line again.
 #   powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/onetrickpony1/coralline/main/install.ps1 | iex"
+# Uninstall (also in Settings > Apps):
+#   powershell -ExecutionPolicy ByPass -c "& ([scriptblock]::Create((irm https://raw.githubusercontent.com/onetrickpony1/coralline/main/install.ps1))) -Uninstall"
+param([switch]$Uninstall)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'  # the progress bar makes Invoke-WebRequest very slow
 
@@ -35,6 +38,41 @@ function Update-UserPath {
 	# message, and this one is removed again straight away.
 	[Environment]::SetEnvironmentVariable('CORALLINE_INSTALL', '1', 'User')
 	[Environment]::SetEnvironmentVariable('CORALLINE_INSTALL', $null, 'User')
+}
+
+# Removes everything Coralline and this installer put on the computer, including the settings. install.ps1 also
+# saves it (with Update-UserPath) as uninstall.ps1 next to the program, which Settings > Apps runs.
+function Remove-Coralline {
+	$ErrorActionPreference = 'Stop'
+	if (Get-Process -Name coralline -ErrorAction SilentlyContinue) {
+		Write-Host 'Coralline is open. Close it, then run this again.'
+		return
+	}
+	$local = $env:LOCALAPPDATA
+	$programs = [Environment]::GetFolderPath('Programs')
+	$folder = Join-Path $local 'Programs\coralline'
+	$gone = @(
+		$folder,                                                                              # the program
+		(Join-Path $programs 'Coralline.lnk'),                                                # Start menu shortcut
+		(Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Coralline.lnk'),  # taskbar pin
+		(Join-Path $local 'coralline'),                                                       # theme icons and the figures cache
+		(Join-Path $local 'io.github.onetrickpony1.coralline'),                               # settings (the WebView's data)
+		(Join-Path $env:APPDATA 'io.github.onetrickpony1.coralline')
+	)
+	foreach ($path in $gone) {
+		if (Test-Path -LiteralPath $path) {
+			Remove-Item -LiteralPath $path -Recurse -Force
+			Write-Host "Removed $path"
+		}
+	}
+	Update-UserPath -remove $folder
+	Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline' -Recurse -Force -ErrorAction SilentlyContinue
+	Write-Host 'Coralline is uninstalled.'
+}
+
+if ($Uninstall) {
+	Remove-Coralline
+	return
 }
 
 if (Get-Process -Name coralline, japasp -ErrorAction SilentlyContinue) {
@@ -109,6 +147,25 @@ $link.Save()
 
 # Lets you type "coralline" in a new terminal
 Update-UserPath -add $dir
+
+# The uninstaller, listed in Settings > Apps
+$uninstaller = Join-Path $dir 'uninstall.ps1'
+$script = "function Update-UserPath {$(${function:Update-UserPath})}`r`nfunction Remove-Coralline {$(${function:Remove-Coralline})}`r`nRemove-Coralline`r`nRead-Host 'Press Enter to close'`r`n"
+Set-Content -LiteralPath $uninstaller -Encoding UTF8 -Value $script
+$entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline'
+New-Item -Path $entry -Force | Out-Null
+$version = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+$values = @{
+	DisplayName = 'Coralline'
+	DisplayIcon = $exe
+	InstallLocation = $dir
+	UninstallString = "powershell.exe -NoProfile -ExecutionPolicy ByPass -File `"$uninstaller`""
+	URLInfoAbout = "https://github.com/$repo"
+}
+if ($version) { $values.DisplayVersion = $version }
+foreach ($name in $values.Keys) { New-ItemProperty -Path $entry -Name $name -Value $values[$name] -PropertyType String -Force | Out-Null }
+foreach ($name in 'NoModify', 'NoRepair') { New-ItemProperty -Path $entry -Name $name -Value 1 -PropertyType DWord -Force | Out-Null }
+New-ItemProperty -Path $entry -Name 'EstimatedSize' -Value ([int]((Get-Item -LiteralPath $exe).Length / 1KB)) -PropertyType DWord -Force | Out-Null
 
 Write-Host "Installed Coralline in $dir"
 Write-Host 'Start it from the Start menu.'
