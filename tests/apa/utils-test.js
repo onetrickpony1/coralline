@@ -1169,6 +1169,13 @@ function test_buildAPAFigure() {
 		facts: { panels: 1, plots: [{ geoms: ["GeomLine", "GeomPoint"], x: "Population proportion θ", y: "Density" }] }, variables: ["Outcome"], earlierTitles: earlier }, 3);
 	t(zombie2.todo.indexOf("make the title differ from Figure 1's") !== -1 && zombie2.text.split("\n")[1].indexOf("[say how it differs from Figure 1]") !== -1, true, "figure titles: a title the same as an earlier figure's asks how it differs");
 	t(sem("Thorndike", "Point Plots").todo.join("|").indexOf("differ"), -1, "figure titles: no twin without earlier figures");
+	// "Sequential analysis of the Bayes factor" only for plots of a Bayes factor
+	var seq = function (name, analysis, plots) { return buildAPAFigure({ title: "", plotName: name, analysisName: analysis, options: {}, facts: plots ? { panels: 1, plots: plots } : null, variables: [] }, 1); };
+	t(seq("ttestContainer_inferentialPlots_drp_sequentialPlot", "TTestBayesianIndependentSamples", [{ geoms: ["GeomLine"], x: "n", y: "BF[10]" }]).title, "Sequential Analysis of the Bayes Factor", "figure titles: a Bayes factor's sequential plot");
+	t(seq("ttestContainer_inferentialPlots_drp_sequentialPlot", "TTestBayesianIndependentSamples", null).title, "Sequential Analysis of the Bayes Factor", "figure titles: a Bayes factor's sequential plot without facts, by its name");
+	t(seq("sequentialEvidenceStoppingProbabilitiesUnderH0Plot", "BayesFactorSequentialDesign", null).title.indexOf("Sequential Analysis"), -1, "figure titles: stopping probabilities of a Bayes factor design aren't a sequential analysis of the Bayes factor");
+	t(seq("containerSequentialTests_sequentialAnalysisPredictivePerformancePlot", "LSbinomialtesting", [{ geoms: ["GeomLine"], x: "Observation", y: "Joint Probability" }]).title.indexOf("Sequential Analysis"), -1, "figure titles: a sequential plot of probabilities isn't one of the Bayes factor");
+	t(seq("containerSequentialTests_sequentialAnalysisPredictivePerformancePlot", "LSbinomialtesting", [{ geoms: ["GeomLine"], x: "Observation", y: "\"BF\"[\"10\"]" }]).title, "Sequential Analysis of the Bayes Factor", "figure titles: the same plot showing a Bayes factor is one");
 	var figTitle = function (title, vars) { return buildAPAFigure({ title: title, plotName: "plot", analysisName: "Descriptives", options: {}, facts: { panels: 1, plots: [] }, variables: vars }, 1).text.split("\n")[1]; };
 	t(figTitle("iPhone use", ["iPhone"]), "iPhone Use", "figure titles: a name with an inner capital stays as written");
 	t(figTitle("eBay sales", ["eBay"]), "eBay Sales", "figure titles: eBay");

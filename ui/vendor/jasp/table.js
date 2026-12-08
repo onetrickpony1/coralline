@@ -3452,7 +3452,13 @@ function _apaFigureTitleFromKind(info) {
 		return apaTitleCase(i18n("Prior and posterior distributions")) + (axisX ? " " + i18n("of") + " " + axisX : "") + forVariable;
 	if (/robustness/i.test(name) && /Bayes|BF/i.test(analysis + " " + ((plot && plot.y) || "")))
 		return apaTitleCase(i18n("Bayes factor robustness check")) + forVariable;
-	if (/sequential/i.test(name) && /Bayes|BF/i.test(analysis + " " + ((plot && plot.y) || "")))
+	// a Bayes factor's sequential plot: its y axis is a Bayes factor. Without axis titles (JASP's own picture), a
+	// Bayesian analysis's sequential plot that isn't one of the sequential plots of other things (stopping and
+	// crossing probabilities, boundaries, interval estimates, predictive performance, an A/B test's probabilities)
+	let yTitles = ((info.facts && info.facts.plots) || []).map(function (p) { return p.y; }).filter(function (y) { return typeof y === "string" && y.trim() !== ""; });
+	let bayesFactorAxis = yTitles.some(function (y) { return /BF|Bayes factor/i.test(y); });
+	if (/sequential/i.test(name) && (bayesFactorAxis || (yTitles.length === 0 && /Bayes|BF/i.test(analysis)
+		&& !/stopping|crossing|boundar|probabilit|intervalEstimate|predictivePerformance|abTest/i.test(name))))
 		return apaTitleCase(i18n("Sequential analysis of the Bayes factor")) + forVariable;
 	if (/trace ?plot|plotContainerTP/i.test(name)) {
 		let what = axisY && axisY.length > 1 && !/^(x|y|value)$/i.test(axisY) ? axisY : last;
