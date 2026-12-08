@@ -2718,7 +2718,7 @@ function buildAPATable(tableElement, info, tableNumber) {
 	else if (sample.none)
 		;
 	else if (sample.n !== undefined)
-		notes.general.unshift("<i>N</i> = " + count(sample.n) + ".");
+		notes.general.unshift(_apaSampleSizeText(sample, count));
 	else if (sample.range)
 		notes.general.unshift("<i>N</i>s range from " + count(sample.range.min) + " to " + count(sample.range.max) + " because of missing values.");
 	else if (!sample.shown) {
@@ -3135,7 +3135,10 @@ var apaFigureKinds = [
 			let s = [];
 			if (c.has(/Bar/) && /corrPlot|matrixPlot/i.test(c.name))
 				s.push(i18n("Panels on the diagonal show the distribution of each variable."));
-			let type = c.options.scatterPlotRegressionLineType || c.options.lagPlotRegressionType;
+			// each option sets the line of its own plots only: Descriptives' correlation plots (matrixPlot) draw a
+			// least-squares line whatever the Scatter plots section says
+			let type = /^Descriptives$/.test(c.analysis) && /(^|_)scatterPlots?_/.test(c.name) ? c.options.scatterPlotRegressionLineType
+				: /lagPlot/i.test(c.name) ? c.options.lagPlotRegressionType : null;
 			s.push(type === "smooth" ? i18n("The curve shows a smoothed (loess) fit.") : i18n("The line shows the least-squares regression fit."));
 			return s;
 		} },
@@ -3403,7 +3406,11 @@ function _apaSuggestFigureTitle(facts, info) {
 	}
 	if (!x || !y || countY || /quantile|residual|fitted|predicted|index|observation|theoretical|iteration/i.test(x + " " + y))
 		return null;  // diagnostic plots: their JASP title says it better
-	return y + " " + i18n("by") + " " + x + (legend && legend !== x && legend !== y ? " " + i18n("and") + " " + legend : "");
+	// what the marks are: box and violin plots show the distribution in each group, a descriptives plot's points and
+	// error bars the means, so a box plot and a means plot of the same variables don't get the same title
+	let what = has(/Boxplot|Violin/) ? apaTitleCase(i18n("Distribution of")) + " "
+		: has(/Errorbar/) && has(/Point/) && info && /descripti/i.test(info.plotName || "") && !/^(mean|average)\b/i.test(y) ? apaTitleCase(i18n("Mean")) + " " : "";
+	return what + y + " " + i18n("by") + " " + x + (legend && legend !== x && legend !== y ? " " + i18n("and") + " " + legend : "");
 }
 
 function _apaFigureTitleFromKind(info) {
@@ -3471,6 +3478,11 @@ function _apaFigureTitleFromKind(info) {
 	listed = Array.isArray(listed) ? listed : listed && Array.isArray(listed.value) ? listed.value : variables;
 	listed = listed.filter(function (v) { return typeof v === "string" && v; });
 	if (/matrixPlot|corrPlot/.test(name) && listed.length >= 2) {
+		// one pair's scatter plot ("corrPlot_Revise_Exam"), not the whole matrix
+		for (let a of listed)
+			for (let b of listed)
+				if (a !== b && name.slice(-(a.length + b.length + 2)) === "_" + a + "_" + b)
+					return apaTitleCase(i18n("Correlation between")) + " " + a + " " + i18n("and") + " " + b;
 		if (listed.length === 2)
 			return apaTitleCase(i18n("Correlation between")) + " " + listed[0] + " " + i18n("and") + " " + listed[1];
 		return apaTitleCase(i18n("Correlations among")) + " " + listed.slice(0, -1).join(", ") + ", " + i18n("and") + " " + listed[listed.length - 1];
@@ -3590,15 +3602,24 @@ function _apaFigurePanelNote(facts, variables) {
 	return { html: html, todo: todo, inline: unknown.length > 0 };
 }
 
+function _apaSampleSizeText(sample, count) {
+	// "N = 48." or, for multilevel data (a mixed model's observations grouped by participant), both levels: "N = 130
+	// participants (260 observations)." (APA 7, 6.43: summary statistics for each level of aggregation)
+	if (typeof sample.observations === "number" && sample.observations !== sample.n)
+		return "<i>N</i> = " + count(sample.n) + " " + i18n("participants") + " (" + count(sample.observations) + " " + i18n("observations") + ").";
+	return "<i>N</i> = " + count(sample.n) + ".";
+}
+
 function buildAPAFigure(info, figureNumber) {
 	/**
 	 * Builds an APA 7 figure: "Figure N" in bold, the title in italic title case, the picture at a size where its
 	 * text lands at 8 to 14 pt, and a note (APA 7, 7.22 to 7.28).
 	 * @param info	{ title, containerTitles, image: { src, widthIn, heightIn }, options, analysisName, plotName,
 	 *				facts (what the plot draws, from the external tool), variables (the analysis's variable names),
-	 *				dataSampleSize ({ n } or { range }) }
+	 *				dataSampleSize ({ n }, { n, observations } or { range }), earlierTitles (the titles of the figures
+	 *				before it: [{ number, title }]) }
 	 * @param figureNumber	number shown in "Figure N" (figures are numbered apart from tables)
-	 * @returns { html, text, todo, changes }
+	 * @returns { html, text, title (the title without its to-dos), todo, changes }
 	 */
 	info = _apaFigureInfo(info);
 	let log = _apaChangeLog(null);
@@ -3619,26 +3640,96 @@ function buildAPAFigure(info, figureNumber) {
 	let title = _apaTidyVariableNames(raw, variables, function (t) { return _apaTTest(apaTitleCase(apaTidyLabel(t, true).text)); });
 	let titleHtml = _apaEscape(title);
 	let namesVariable = variables.some(function (v) { return v && new RegExp("(^|\\W)" + v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\W|$)", "i").test(raw); });
-	// Titles made of JASP's section names around a variable ("Descriptives: Descriptives Plots: Mischief") say little:
-	// a title from the plot's axes says more, when there is one
-	let generic = /^(descriptives?( plots?)?|assumption checks|inferential plots|plots?|descriptives plots?|bar plots?|raincloud plots?|q-q plots?)$/i;
-	let meaningful = (info.containerTitles || []).concat(info.title ? [info.title] : []).map(_apaPlain).filter(function (t) { return t.trim() !== "" && !generic.test(t.trim()); });
-	let onlyNames = meaningful.length > 0 && meaningful.every(function (t) { return variables.indexOf(t.trim()) !== -1 || /^\S+ - \S+$/.test(t.trim()); });
-	let suggested = _apaFigureTitleFromKind(info) || _apaSuggestFigureTitle(info.facts, info);
+	// What the title's parts say (APA 7, 7.25: a title says what the figure shows and isn't overly general). JASP's
+	// section names ("Descriptives Plots", "Boxplots", "Estimates Plots") only say that plots follow; variable names,
+	// pairs of them ("Moon - Other") and their levels ("Gender: Male") say which data, not what is shown. The plot's
+	// other words tell neighbouring figures apart ("Thorndike", "Prior and Posterior", a split's level such as "dino").
+	let generic = /^(descriptives?( plots?)?|assumption checks|inferential plots|plots?|descriptives? plots?|bar ?plots?|box ?plots?|raincloud plots?|q-q plots?|estimates? plots?|distribution plots?|scatter ?plots?|(bayesian )?correlation (pairwise )?plots?)$/i;
+	let section = function (t) { return generic.test(t); };
+	let isVariable = function (t) { return variables.indexOf(t) !== -1; };
+	let isName = function (t) {
+		let sides = t.split(" - ");
+		return isVariable(t) || /^\S+ - \S+$/.test(t) || (sides.length === 2 && sides.every(isVariable));
+	};
+	let ownParts = (info.containerTitles || []).map(function (t) { return { text: _apaPlain(_apaStripMarkup(t)).trim(), container: true }; })
+		.concat([{ text: _apaPlain(_apaStripMarkup(info.title || "")).trim(), container: false }]);
+	if (parts.length > 0 && parts[parts.length - 1] === lastName && ownParts.every(function (p) { return p.text !== lastName; }))
+		ownParts.push({ text: lastName, container: false });
+	let sectionTitle = ownParts.some(function (p) { return p.text && section(p.text); });
+	// each part's pieces between colons: a name, a level of the name before it, or other words
+	let pieces = [];
+	ownParts.forEach(function (p) {
+		if (!p.text || section(p.text))
+			return;
+		let group = p.text.split(/:\s+/).map(function (t) { return t.trim(); }).filter(function (t) { return t !== ""; });
+		group.forEach(function (t, k) {
+			let kind = isName(t) ? "name" : k > 0 && isName(group[k - 1]) ? "level" : "words";
+			pieces.push({ text: t, kind: kind, group: group, at: k, container: p.container });
+		});
+	});
+	let onlyNames = pieces.length > 0 && pieces.every(function (p) { return p.kind !== "words"; });
+	let fromKind = _apaFigureTitleFromKind(info);
+	let suggested = fromKind || _apaSuggestFigureTitle(info.facts, info);
 	if (suggested)
 		suggested = _apaTidyVariableNames(suggested, variables);
-	if (namesVariable && onlyNames && suggested)
-		namesVariable = false;
-	if (!namesVariable || raw.trim() === "") {
+	// The suggestion keeps JASP's own words that it doesn't say already, so neighbouring figures keep what tells them
+	// apart: "SEM by Sum Score: Thorndike", "Correlation Between y and x: Dino", "Mean Hostility by Disgust for Gender:
+	// Female". Names for the kind of plot ("Funnel Plot") are left out: the suggestion says what the plot shows.
+	let keepOwnWords = function (base) {
+		let minor = /^(and|or|of|the|a|an|by|for|in|on|to|vs|versus|with|plots?|graphs?|charts?|histograms?|scatterplots?|boxplots?)$/;
+		let words = function (t) { return (t.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(function (w) { return !minor.test(w); }); };
+		let said = words(base).concat(words(_apaTidyVariableNames(base, variables, function (x) { return x; }, true)));
+		// said already: at least half its words ("Standardized quantile residuals" in "Q-Q Plot of Standardized
+		// Residuals"), as written or with its variable names tidied ("CriticalRecall" in "... for Critical Recall")
+		let covered = function (t) {
+			return [words(t), words(_apaTidyVariableNames(t, variables, function (x) { return x; }, true))].some(function (own) {
+				return own.filter(function (w) { return said.indexOf(w) !== -1; }).length * 2 >= own.length;
+			});
+		};
+		let tidy = function (t) { return _apaTidyVariableNames(t, variables, function (x) { return _apaTTest(apaTitleCase(apaTidyLabel(x, true).text)); }); };
+		let extra = [], subsets = [];
+		pieces.forEach(function (p) {
+			if (p.kind === "level") {
+				// a level with its name ("Gender: Female"): the part of the data the figure shows
+				let subset = tidy(p.group[p.at - 1] + ": " + p.text);
+				if (!covered(p.text) && subsets.indexOf(subset) === -1)
+					subsets.push(subset);
+				return;
+			}
+			if (p.kind === "name" && p.at + 1 < p.group.length && !isName(p.group[p.at + 1]))
+				return;  // said with its level
+			// a name for the kind of plot ("Funnel Plot", "Histogram of Counts") is what the suggestion replaces, and the
+			// containers' other words are headings over several plots ("Fit Assessment", "Diagnostics")
+			if (p.container || /(^|\s)(plots?|graphs?|charts?|diagrams?|histograms?|scatterplots?|boxplots?)(\s|$)/i.test(p.text))
+				return;
+			if (!covered(p.text) && extra.indexOf(tidy(p.text)) === -1)
+				extra.push(tidy(p.text));
+		});
+		return base + (subsets.length ? " " + i18n("for") + " " + subsets.join(", ") : "") + (extra.length ? ": " + extra.join(", ") : "");
+	};
+	// A title of JASP's section names around a variable says little ("Boxplots: Score", "Gender: Male"), and a
+	// kind's own title ("Prior and Posterior Distributions of δ for Mood") says more than section names around it do
+	let useSuggested = !!suggested && (!namesVariable || raw.trim() === "" || onlyNames || (sectionTitle && !!fromKind));
+	let plainTitle = title;
+	if (useSuggested) {
 		// A title from what the plot draws ("Heart Rate by Group and Gender"), for the student to check
-		if (suggested) {
-			titleHtml = _apaTodo(suggested).replace(/>\[|\]</g, function (m) { return m[0] === ">" ? ">" : "<"; });
-			todo.push(i18n("check the suggested title"));
-		}
-		else {
-			titleHtml += (titleHtml ? " " : "") + _apaTodo(i18n("say what the figure shows"));
-			todo.push(i18n("make the title say what the figure shows"));
-		}
+		plainTitle = keepOwnWords(suggested);
+		titleHtml = _apaTodo(plainTitle).replace(/>\[|\]</g, function (m) { return m[0] === ">" ? ">" : "<"; });
+		todo.push(i18n("check the suggested title"));
+	}
+	else if (!namesVariable || raw.trim() === "" || onlyNames) {
+		// no variable, or only names and section names: the title doesn't say what the figure shows
+		titleHtml += (titleHtml ? " " : "") + _apaTodo(i18n("say what the figure shows"));
+		todo.push(i18n("make the title say what the figure shows"));
+	}
+	// Two figures with the same title can't be told apart: each title says what its own figure shows (APA 7, 7.25).
+	// `earlierTitles` are the titles of the figures before this one ({ number, title }).
+	let same = function (e) { return e && typeof e.title === "string" && plainTitle.trim() !== "" && e.title.trim().toLowerCase() === plainTitle.trim().toLowerCase(); };
+	// (not for a title that already asks for one)
+	let twin = todo.indexOf(i18n("make the title say what the figure shows")) === -1 ? _apaAsList(info.earlierTitles).filter(same)[0] : undefined;
+	if (twin) {
+		titleHtml += " " + _apaTodo(i18n("say how it differs from Figure") + " " + twin.number);
+		todo.push(i18n("make the title differ from Figure %1's").replace("%1", twin.number));
 	}
 	log.add(i18n("Title"), i18n("Figure number in bold, then the title in italic title case on the next line, both above the figure. APA wants the title to say what the figure shows (APA 7, 7.24)."), [{ from: _apaEscape(raw), to: titleHtml }]);
 
@@ -3697,7 +3788,7 @@ function buildAPAFigure(info, figureNumber) {
 	let sample = info.dataSampleSize;
 	let count = function (n) { return n >= 1000 ? n.toLocaleString("en") : String(n); };
 	if (sample && sample.n !== undefined)
-		notes.push("<i>N</i> = " + count(sample.n) + ".");
+		notes.push(_apaSampleSizeText(sample, count));
 	else if (sample && sample.range)
 		notes.push("<i>N</i>s range from " + count(sample.range.min) + " to " + count(sample.range.max) + " because of missing values.");
 	// Abbreviations in the figure (axis titles, legends, text in the plot) written out, as for tables (APA 7, 7.28), last in the general note (7.14),
@@ -3773,5 +3864,5 @@ function buildAPAFigure(info, figureNumber) {
 			example.from = clean(example.from);
 			example.to = clean(example.to);
 		}
-	return { html: html, text: lines.join("\n"), todo: todo, changes: log.changes };
+	return { html: html, text: lines.join("\n"), title: plainTitle, todo: todo, changes: log.changes };
 }
