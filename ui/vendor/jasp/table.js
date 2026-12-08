@@ -1191,6 +1191,14 @@ function apaSentenceCase(text, startsHeading) {
 	});
 }
 
+// Unit symbols, which keep their case in brackets ("(ms)", "(kg/m²)"; APA 7, 6.27), and math functions, which keep
+// their lower case before a bracket ("log(Income)")
+var apaUnitSymbols = ["ms", "s", "sec", "min", "h", "hr", "hrs", "d", "wk", "mo", "yr", "yrs", "kg", "g", "mg", "µg", "μg", "ng", "lb", "lbs",
+	"oz", "km", "m", "cm", "mm", "nm", "µm", "μm", "ft", "L", "l", "mL", "ml", "dL", "dl", "µL", "μL", "Hz", "hz", "kHz", "khz", "MHz", "dB", "db",
+	"bpm", "rpm", "mmHg", "mol", "mmol", "µmol", "μmol", "cal", "kcal", "kJ", "J", "ppm", "ppb", "mV", "µV", "μV", "V", "W", "kW", "Pa", "kPa",
+	"px", "pt", "°C", "°F", "%"];
+var apaMathFunctions = /^([(\[]*(?:sin|cos|tan|asin|acos|atan|arcsin|arccos|arctan|sinh|cosh|tanh|log|ln|lg|exp|sqrt|logit|probit|cloglog)[(^_])(.*)$/;
+
 function apaTitleCase(text) {
 	// APA title case: major words capitalised, short minor words in lower case unless they start the title or follow a colon or dash
 	let words = text.split(" ");
@@ -1203,6 +1211,13 @@ function apaTitleCase(text) {
 		let core = word.replace(/^[("'\[]+|[)"'\].,:;]+$/g, "");
 		if (apaItalicSymbols.indexOf(core) !== -1 && core.length <= 2 && core === core.toLowerCase())
 			return word;
+		// units in brackets: "(ms)", "(mg/L)", "(cm²)"
+		if (/^[(\[]|[)\]][.,:;]*$/.test(word) && core && core.split("/").every(function (part) { return apaUnitSymbols.indexOf(part.replace(/[²³⁻¹^0-9]/g, "")) !== -1; }))
+			return word;
+		// log(income): the function stays, its argument is a word of its own
+		let math = apaMathFunctions.exec(word);
+		if (math)
+			return math[1] + (math[2] ? apaTitleCase("x " + math[2]).slice(2) : "");
 		// plain lower-case words only, also after an opening bracket ("(group 1)" -> "(Group 1)"): leaves symbols, codes and names alone
 		if (/^[("'\u2018\u201C[]*[a-zà-ÿ]+([-'\u2019][a-zà-ÿ]+)*[.,:;)\]"'\u2019\u201D]*$/.test(word))
 			return word.replace(/^([("'\u2018\u201C[]*)([a-zà-ÿ])|(-)([a-zà-ÿ])/g, function (all, open, letter, dash, after) {
@@ -1407,6 +1422,10 @@ function _apaStripMarkup(text) {
 		.replace(/\*\*([^*]+)\*\*|\*([^*\s][^*]*)\*/g, function (all, bold, italic) { return bold || italic; }).replace(/\s{2,}/g, " ");
 }
 
+// Units an identifier can end in ("height_cm"): only symbols that can't be a word or an abbreviation ("min", "hr",
+// "pt" can), case-sensitive ("ml" and "db" are often something else); hz and khz are written Hz and kHz
+var apaNameUnit = /(^|[^\p{L}\p{N}_.])(\p{L}[\p{L}\p{N}]*(?:[_.][\p{L}\p{N}]+)*)[_.](ms|cm|mm|km|kg|mg|µg|μg|ng|mL|dL|µL|Hz|kHz|dB|bpm|rpm|mmHg|mmol|µmol|ppm|ppb|kcal|kJ|mV|µV|kPa|hz|khz)(?![\p{L}\p{N}_])/gu;
+
 function apaTidyLabel(text, isFirst, keep) {
 	/**
 	 * Turns a variable-name style label into APA wording, one text piece at a time:
@@ -1443,9 +1462,11 @@ function apaTidyLabel(text, isFirst, keep) {
 		prefix = numbered[1];
 		text = numbered[2];
 	}
-	// Interaction terms written with a colon, and identifiers with underscores or dots
+	// Interaction terms written with a colon, and identifiers with underscores or dots; a unit at the end of an
+	// identifier goes in brackets, as APA writes units (6.27): "height_cm" -> "height (cm)"
 	text = text.replace(/([A-Za-z][\w.]*):(?=[A-Za-z])/g, "$1 × ");
-	text = text.replace(/\b([A-Za-z][A-Za-z0-9]*)([_.][A-Za-z0-9]+)+\b/g, function (word) { return /^[A-Za-z]\.$|\.\d/.test(word) ? word : word.replace(/[_.]+/g, " "); });
+	text = text.replace(apaNameUnit, function (all, before, stem, unit) { return before + stem + " (" + (unit === "hz" ? "Hz" : unit === "khz" ? "kHz" : unit) + ")"; });
+	text = text.replace(/(?<![\p{L}\p{N}_])\p{L}[\p{L}\p{N}]*(?:[_.][\p{L}\p{N}]+)+(?![\p{L}\p{N}_])/gu, function (word) { return /\.\d/.test(word) ? word : word.replace(/[_.]+/g, " "); });
 	// camelCase and PascalCase identifiers, but not names such as McDonald
 	text = text.replace(/\b[A-Za-z][a-z]+(?:[A-Z][a-z]+)+\b/g, function (word) {
 		if (apaProperNouns.indexOf(word) !== -1 || /^Mc|^Mac/.test(word))
@@ -1454,7 +1475,8 @@ function apaTidyLabel(text, isFirst, keep) {
 	});
 	text = apaSentenceCase(text, isFirst);
 	if (isFirst !== false)
-		text = text.replace(/^(\s*)([a-zà-ÿ][a-zà-ÿ'-]*)/, function (all, space, word) {
+		// (the whole first word: not the "i" of "iPhone", not a math function before its bracket, "log(x)")
+		text = text.replace(/^(\s*)([a-zà-ÿ][a-zà-ÿ'-]*)(?![a-zà-ÿ'\-A-Z(^])/, function (all, space, word) {
 			let lead = word.split("-")[0];
 			if (apaItalicSymbols.indexOf(lead) !== -1 || apaItalicSymbols.indexOf(word) !== -1)  // statistics stay as they are: t, df, z-value
 				return all;
@@ -1472,21 +1494,46 @@ function _apaUnclearName(name) {
 	return /^[a-zà-ÿ][a-zà-ÿ'-]*$/.test(name) && !/[aeiouyà-ÿ]/.test(name) && name.length <= 5;
 }
 
-function _apaTidyVariableNames(text, variables) {
+function _apaTidyVariableNames(text, variables, finish, sentence) {
 	/**
-	 * The data's variable names in a figure title written as the tables write them, in title case, so the title uses
-	 * the same words as the axes (APA 7, 7.28): "Mean TimeOfDay" -> "Mean Time of Day", "exam_score" -> "Exam Score".
-	 * Short names without vowels ("drp") stay as written.
+	 * The data's variable names in a figure title written as the tables write them, so the title uses the same words
+	 * as the axes (APA 7, 7.28): "Mean TimeOfDay" -> "Mean Time of Day", "exam_score" -> "Exam Score", "height_cm" ->
+	 * "Height (cm)". Short names without vowels ("drp", also "rt" in "rt_ms") and names tidying leaves as they are that
+	 * aren't plain words ("Box Office ($M)") stay as written. Each name waits behind a stand-in while `finish` (title
+	 * case, say) runs on the rest, so it can't touch them ("iPhone" stays "iPhone"). `sentence`: in sentence case, for
+	 * note text ("exam score").
 	 */
-	let names = (variables || []).filter(function (v) { return typeof v === "string" && v.length >= 2 && !_apaUnclearName(v); })
+	let names = (variables || []).filter(function (v) { return typeof v === "string" && v.length >= 2; })
 		.sort(function (a, b) { return b.length - a.length; });
 	let held = [];
+	let render = function (name) {
+		if (_apaUnclearName(name) || /^[\p{L}\p{N}]*\p{N}[\p{L}\p{N}]*$/u.test(name))  // "drp"; codes with digits ("y1") as titles leave them
+			return name;
+		let tidy = apaTidyLabel(name, !sentence);
+		// a name tidying doesn't split that isn't plain lower-case words ("iPhone", "BMI (kg/m²)") stays as written
+		if (apaTidyLabel(name, false).text === name && !/^[a-zà-ÿ]+( [a-zà-ÿ]+)*$/.test(name))
+			return name;
+		let out = sentence ? tidy.text : apaTitleCase(tidy.text);
+		for (let word of tidy.unclear)  // the first word when only the student can write it out ("rt (ms)")
+			if (out.indexOf(word.charAt(0).toUpperCase() + word.slice(1)) === 0)
+				out = word + out.slice(word.length);
+		return out;
+	};
 	for (let name of names)
-		text = text.replace(new RegExp("(^|[^\\p{L}\\p{N}_\uE000])" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=$|[^\\p{L}\\p{N}_\uE001])", "gu"), function (all, before) {
-			held.push(apaTitleCase(apaTidyLabel(name, false).text));
-			return before + "\uE000" + (held.length - 1) + "\uE001";
+		text = text.replace(new RegExp("(^|[^\\p{L}\\p{N}_\uE010])" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=$|[^\\p{L}\\p{N}_\uE011])", "gu"), function (all, before) {
+			held.push(render(name));
+			return before + "\uE010" + (held.length - 1) + "\uE011";
 		});
-	return text.replace(/\uE000(\d+)\uE001/g, function (all, i) { return held[+i]; });
+	text = text.replace(/\uE011:(?=\uE010)/g, "\uE011 × ");  // an interaction of two variables, as apaTidyLabel writes it
+	if (finish)
+		text = finish(text);
+	return text.replace(/\uE010(\d+)\uE011/g, function (all, i) { return held[+i]; });
+}
+
+function _apaTTest(title) {
+	// "T-Test" as APA writes it (Table 6.1): a noun loses the hyphen ("Results of t Tests", "t Test (One-Sided)");
+	// before another word it is an adjective and keeps it ("t-Test Results")
+	return title.replace(/\bT-Test\b(?= *$|[ ]*[(:,.;]| (?:for|of|in|on|and|or|with|vs\.?|by|to)\b)/g, "t Test").replace(/\bT-Test\b/g, "t-Test");
 }
 
 function _apaHighlightWords(cell, words) {
@@ -2654,7 +2701,7 @@ function buildAPATable(tableElement, info, tableNumber) {
 		log.add(i18n("Sample size"), i18n("The note gives the sample size, worked out from the analysis's own tables or the data, unless the table shows it."), [{ from: "", to: notes.general[0] }]);
 
 	// Titles: APA wants a descriptive title; JASP's name the analysis but often not the variables
-	let title = apaTitleCase(apaTidyLabel(_apaPlain(info.title), true).text).replace(/\bT-Test\b/g, "t Test");
+	let title = _apaTTest(apaTitleCase(apaTidyLabel(_apaPlain(info.title), true).text));
 	let titleHtml = _apaEscape(title);
 	if (!/ [-\u2013\u2014] /.test(title)) {
 		titleHtml += " " + _apaTodo(i18n("describe what was measured"));
@@ -3238,7 +3285,7 @@ function _apaFigureIntervalNote(info) {
 	if (/residualsVsHist/i.test(plotName))
 		sentences.push(i18n("The curve is a smoothed estimate of the distribution."));
 	if (/marginalPlotsContainer_/.test(plotName) && dependent)
-		sentences.push(i18n("The line shows predicted values of") + " " + dependent + i18n(", with the other predictors held at their means."));
+		sentences.push(i18n("The line shows predicted values of") + " " + _apaTidyVariableNames(dependent, (info.variables || []).concat([dependent]), null, true) + i18n(", with the other predictors held at their means."));
 	if (/^TTestPaired/.test(info.analysisName || "") && /rain/i.test(plotName) && !/Difference/i.test(plotName) && geoms.some(function (g) { return /Line|Path|Segment/.test(g); }))
 		sentences.push(i18n("Lines join each participant's two scores."));
 	// rug marks (regression marginal plots): one tick per observed value along the axis
@@ -3470,7 +3517,7 @@ function _apaPanelSentenceCase(h, jasp) {
 	}).join("");
 }
 
-function _apaFigurePanelNote(facts) {
+function _apaFigurePanelNote(facts, variables) {
 	/**
 	 * @returns { html, todo, inline } for a figure with 2 or more panel letters, or null for a figure without letters.
 	 * html: "Panel A: ... Panel B: ..." in letter order, a to-do in place of each panel whose heading doesn't describe
@@ -3489,7 +3536,8 @@ function _apaFigurePanelNote(facts) {
 	let jasp = _apaAsList(facts.panelHeadingsJasp);
 	if (jasp.length !== letters.length)
 		jasp = [];
-	headings = headings.map(function (h) { return typeof h === "string" ? _apaStripMarkup(h).replace(/^\(?[a-z]\)\s+/, "").replace(/\s+/g, " ").trim() : ""; });
+	// (the data's variable names written as in titles and axes: "exam_score" -> "Exam Score")
+	headings = headings.map(function (h) { return typeof h === "string" ? _apaTidyVariableNames(_apaStripMarkup(h).replace(/^\(?[a-z]\)\s+/, "").replace(/\s+/g, " ").trim(), variables) : ""; });
 	let parts = [], unknown = [];
 	letters.forEach(function (l, k) {
 		let h = headings[k] || "";
@@ -3540,9 +3588,7 @@ function buildAPAFigure(info, figureNumber) {
 		parts.push(lastName);
 	let raw = parts.join(": ");
 	// variable names tidied like the axes (keeping only the names that can't be guessed as written)
-	let title = apaTitleCase(apaTidyLabel(_apaTidyVariableNames(raw, variables), true, variables.filter(_apaUnclearName)).text).replace(/\bT-Test\b/g, "t Test");
-	for (let name of variables.filter(_apaUnclearName))  // title case gave them a capital: they stay as written
-		title = title.replace(new RegExp("(^|[^\\p{L}\\p{N}_])" + name.charAt(0).toUpperCase() + name.slice(1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=$|[^\\p{L}\\p{N}_])", "gu"), "$1" + name);
+	let title = _apaTidyVariableNames(raw, variables, function (t) { return _apaTTest(apaTitleCase(apaTidyLabel(t, true).text)); });
 	let titleHtml = _apaEscape(title);
 	let namesVariable = variables.some(function (v) { return v && new RegExp("(^|\\W)" + v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\W|$)", "i").test(raw); });
 	// Titles made of JASP's section names around a variable ("Descriptives: Descriptives Plots: Mischief") say little:
@@ -3570,7 +3616,7 @@ function buildAPAFigure(info, figureNumber) {
 
 	// Note: what each panel shows, what the error bars, bands, lines and dots show, then the sample size, and the
 	// abbreviations last (APA 7, 7.28)
-	let panels = _apaFigurePanelNote(info.facts);
+	let panels = _apaFigurePanelNote(info.facts, variables);
 	if (panels && panels.html) {
 		notes.push(panels.html);
 		log.add(i18n("Panels"), i18n("The note describes each panel by its letter, as APA asks for figures of several panels (APA 7, 7.26 and 7.28)."), [{ from: "", to: panels.html }]);
