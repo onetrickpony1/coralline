@@ -109,7 +109,7 @@ sameDecimals <- function(l) {
 # it (isBoundedPlot): one list for both. Words that can also name unbounded values stay out: theta (IRT abilities),
 # "cumulative" (cumulative hazards and counts), tau alone (a meta-analysis's heterogeneity). Statistical power stays.
 # (perl: "Log(Power)" is no power, a log can exceed 1)
-boundedTitle <- paste0("probabilit|proportion|correlation|\\bcor\\b|\\brho\\b|\u03c1|kendall|cronbach|(?<!log\\()\\bpower\\b|p-value|\\bp value|",
+boundedTitle <- paste0("probabilit|proportion|\\bPr?\\s*\\(|correlation|\\bcor\\b|\\brho\\b|\u03c1|kendall|cronbach|(?<!log\\()\\bpower\\b|p-value|\\bp value|",
   "(?<!decrease in )\\baccuracy\\b|guttman|\u03bb[2-6\u2082-\u2086]|\\blambda\\W*[2-6]|\\bomega\\b|\u03c9|split-half|\\bacf\\b|",
   "\\bcdf\\b|\\bP-P\\b|\\bR\\^2|R\u00b2|R-squared|(positive|negative|error|hit|false alarm|success|failure|acceptance|rejection|",
   "misclassification|classification) rate|sensitivity|specificity|\\bauc\\b|outgoing quality|misstatement|relative frequenc|true positive|false positive")
@@ -137,6 +137,8 @@ boundedScale <- function(built, a, title, ecdf = FALSE) {
   brs <- as.numeric(brs[is.finite(brs)])
   if (!length(v) || any(abs(brs) > 1 + 1e-9) || any(abs(v) > 1.15 + 1e-9)) return(FALSE)
   if (ecdf || grepl(boundedTitle, titleText(title), ignore.case = TRUE, perl = TRUE)) return(TRUE)
+  # the binomial test's descriptives plot: its untitled y axis is the proportion of the tested level
+  if (a == "y" && !nzchar(trimws(titleText(title))) && identical(apaAnalysisName, "BinomialTest") && grepl("^containerPlots_", apaPlotName)) return(TRUE)
   # a P-P plot's axes ("Theoretical", "Sample") are cumulative probabilities, with ticks from 0 to 1
   grepl("^\\s*(theoretical|sample)( cumulative)?( probabilit(y|ies))?\\s*$", titleText(title), ignore.case = TRUE) &&
     length(brs) >= 3 && isTRUE(all.equal(range(brs), c(0, 1)))
@@ -736,6 +738,7 @@ stepRestore <- function(snap) {
     for (n in setdiff(names(snap$attrs), c("class", "names"))) attr(snap$r6, n) <- snap$attrs[[n]]
   }
 }
+apaAnalysisName <- ""; apaPlotName <- ""   # the analysis and plot being restyled, set by figures.R
 apaKeyPanel <- FALSE   # set by apaPlot while it restyles a figure with a hand-drawn legend panel
 # A panel that is a hand-drawn legend: point or line keys beside their names, nothing else
 keyPanel <- function(q) {

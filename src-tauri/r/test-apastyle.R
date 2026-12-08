@@ -76,6 +76,14 @@ check(labelsOf(apaScales(p + labs(y = "Density")), "y"), c("0.00", "0.25", "0.50
 p2 <- ggplot(data.frame(x = 1:3, y = c(0, 1, 2.5)), aes(x, y)) + geom_point() + labs(y = "Probability")
 check(any(grepl("^\\.", labelsOf(apaScales(p2), "y"))), FALSE, "values past 1: zeros stay, whatever the title")
 check(labelsOf(apaScales(p + scale_y_continuous("Proportion", breaks = c(0, .5, 1))), "y"), c(".0", ".5", "1.0"), "a title set on the scale")
+# #46: P(...) titles, plain and in plotmath, and the binomial test's untitled proportion axis
+check(labelsOf(apaScales(p + labs(y = "P(Survived = 1)")), "y")[1:2], c(".00", ".25"), "#46: a P(...) axis")
+check(labelsOf(apaScales(p + labs(y = quote("P(" * "Survived" ~ "=" ~ "1" * ")"))), "y")[1:2], c(".00", ".25"), "#46: a P(...) axis in plotmath")
+check(labelsOf(apaScales(p + labs(y = "exp(x)")), "y")[1:2], c("0.00", "0.25"), "#46: exp( is no probability")
+apaAnalysisName <- "BinomialTest"; apaPlotName <- "containerPlots_x_a"
+check(labelsOf(apaScales(p + labs(y = NULL)), "y")[1:2], c(".00", ".25"), "#46: the binomial test's untitled proportion axis")
+apaAnalysisName <- ""; apaPlotName <- ""
+check(labelsOf(apaScales(p + labs(y = NULL)), "y")[1:2], c("0.00", "0.25"), "#46: other untitled axes keep their zeros")
 pe <- ggplot(data.frame(x = c(-1, 0, 3)), aes(x)) + stat_ecdf()
 check(labelsOf(apaScales(pe), "y")[1:2], c(".00", ".25"), "an empirical CDF's y axis")
 check(labelsOf(apaScales(ggplot(data.frame(x = 1:2, y = c(-.5, .5)), aes(x, y)) + geom_point() + labs(y = expression("Pearson's" ~ rho))), "y")[1],

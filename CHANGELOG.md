@@ -96,6 +96,7 @@
 - **Leaving a table out, putting it back or changing the first table number is quick on big files.** Only the table numbers change; before, every table after it was built again (about 12 seconds for a file of 470 tables on a slow laptop).
 - **Clicks no longer get slower over a long session.** Every redraw of the cards (each reload) left a listener for its card menus behind, which kept the old cards in memory.
 - **Box plots drawn in one colour stay that way.** Groups JASP drew all in one grey, or coloured only where the x axis already names them, no longer get a ramp of greys down to near white.
+- **Probability axes titled P(...) lose their leading zeros** (.25, not 0.25), as do the binomial test's proportion plots, whose y axis has no title.
 
 ## 0.3.0 - 2026-11-23
 
