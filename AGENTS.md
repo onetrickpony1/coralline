@@ -35,6 +35,7 @@ General rules are in the owner's dev-conventions. This file holds only this proj
 ## Tests
 
 - `cd src-tauri && cargo test --no-default-features`
+- `cargo clippy --all-targets -- -D warnings`, with and without `--no-default-features` (CI runs both on Linux with stable Rust). The project doesn't use rustfmt: don't reformat files.
 - `tests/ui/run.sh` (needs fixtures and Chrome); it ends with `tests/ui/contrast.py`, the WCAG AA contrast check, which must pass after any change to `ui/app.css` or theme colours
 - `tests/corpus/dump.sh` then `tests/corpus/run.sh`: all of JASP's Data Library (472 tables). Must report 0 problems and 0 missing numbers before a change is done. Quality-control wide-format data gets no N from the data rows on purpose.
 - `tests/apa/run.sh`: the APA rules (JASP's tests, needs Chrome). CI runs this and the Rust tests on Linux, macOS and Windows with Rust 1.90 and stable.

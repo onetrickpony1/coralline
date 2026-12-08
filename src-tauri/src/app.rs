@@ -31,7 +31,7 @@ fn open_in_window(app: &tauri::AppHandle, path: PathBuf) {
 /// Reads a file off the window's thread, so a large one doesn't freeze the window
 #[tauri::command]
 async fn open_jasp(path: String, names: State<'_, PageNames>) -> Result<jasp::JaspFile, String> {
-    let path = names.from_page(&path);
+    let path = names.real_path(&path);
     tauri::async_runtime::spawn_blocking(move || jasp::read_path(&path).map_err(|e| e.to_string()))
         .await
         .map_err(|e| e.to_string())?
@@ -47,7 +47,7 @@ fn figures_available() -> bool {
 /// seconds to minutes, so it runs off the window's thread.
 #[tauri::command]
 async fn make_figures(path: String, names: State<'_, PageNames>) -> Result<serde_json::Value, String> {
-    let path = names.from_page(&path);
+    let path = names.real_path(&path);
     tauri::async_runtime::spawn_blocking(move || crate::figures::render(&path).map_err(|e| e.to_string()))
         .await
         .map_err(|e| e.to_string())?
@@ -145,7 +145,7 @@ fn dropped(webview: &tauri::Webview, event: &tauri::WebviewEvent) {
 /// None when the file is gone or unreadable.
 #[tauri::command]
 fn file_stamp(path: String, names: State<PageNames>) -> Option<u64> {
-    let modified = std::fs::metadata(names.from_page(&path)).ok()?.modified().ok()?;
+    let modified = std::fs::metadata(names.real_path(&path)).ok()?.modified().ok()?;
     Some(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
 }
 
@@ -535,46 +535,6 @@ fn nvidia_major(text: &str) -> Option<u32> {
         .ok()
 }
 
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn only_the_apps_own_links_open() {
-        assert!(super::allowed_link("https://github.com/onetrickpony1"));
-        assert!(super::allowed_link("https://github.com/onetrickpony1/coralline/issues/new?template=feedback.yml&version=0.1.0&system=Linux+%28x86_64%29"));
-        assert!(!super::allowed_link("https://github.com/onetrickpony1/other"));
-        assert!(!super::allowed_link("https://evil.example/?https://github.com/onetrickpony1"));
-        assert!(!super::allowed_link("https://github.com/onetrickpony1/coralline/issues/new?x=\" a\""));
-        assert!(!super::allowed_link("file:///etc/passwd"));
-    }
-
-    #[test]
-    fn the_window_stays_on_the_apps_own_page() {
-        let page = |s: &str| super::own_page(&s.parse().unwrap());
-        assert!(page("tauri://localhost/index.html"));
-        assert!(page("tauri://localhost/"));
-        assert!(page("http://tauri.localhost/index.html"));
-        assert!(!page("file:///tmp/landed.html"));
-        assert!(!page("https://example.com/"));
-        assert!(!page("http://tauri.localhost.example.com/"));
-        assert!(!page("http://tauri.localhost:8080/"));
-        assert!(!page("tauri://localhost:1234/"));
-        assert!(!page("http://user@tauri.localhost/"));
-        assert!(!page("tauri://example.com/"));
-        assert!(!page("data:text/html,hi"));
-        assert!(!page("about:blank"));
-        assert!(!page("javascript:alert(1)"));
-    }
-
-    #[test]
-    fn reads_the_nvidia_driver_version() {
-        let open = "NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  620.70.06  Release Build  (root@)  Tue";
-        assert_eq!(super::nvidia_major(open), Some(620));
-        let old = "NVRM version: NVIDIA UNIX x86_64 Kernel Module  535.183.01  Sun May 12 19:39:15 UTC 2024";
-        assert_eq!(super::nvidia_major(old), Some(535));
-        assert_eq!(super::nvidia_major("garbage"), None);
-    }
-}
-
 /// The app was called japasp-tool up to 0.1.0 and jAPAsp (command `japasp`) after that; it is now Coralline. Its
 /// settings (theme, recent files) live in WebKit's storage, in a folder named after the app identifier, so the newest
 /// old folder is moved to the new name once. On Linux the launcher entries and icons written under the old names
@@ -679,4 +639,44 @@ pub fn run(file: Option<PathBuf>) {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_the_apps_own_links_open() {
+        assert!(super::allowed_link("https://github.com/onetrickpony1"));
+        assert!(super::allowed_link("https://github.com/onetrickpony1/coralline/issues/new?template=feedback.yml&version=0.1.0&system=Linux+%28x86_64%29"));
+        assert!(!super::allowed_link("https://github.com/onetrickpony1/other"));
+        assert!(!super::allowed_link("https://evil.example/?https://github.com/onetrickpony1"));
+        assert!(!super::allowed_link("https://github.com/onetrickpony1/coralline/issues/new?x=\" a\""));
+        assert!(!super::allowed_link("file:///etc/passwd"));
+    }
+
+    #[test]
+    fn the_window_stays_on_the_apps_own_page() {
+        let page = |s: &str| super::own_page(&s.parse().unwrap());
+        assert!(page("tauri://localhost/index.html"));
+        assert!(page("tauri://localhost/"));
+        assert!(page("http://tauri.localhost/index.html"));
+        assert!(!page("file:///tmp/landed.html"));
+        assert!(!page("https://example.com/"));
+        assert!(!page("http://tauri.localhost.example.com/"));
+        assert!(!page("http://tauri.localhost:8080/"));
+        assert!(!page("tauri://localhost:1234/"));
+        assert!(!page("http://user@tauri.localhost/"));
+        assert!(!page("tauri://example.com/"));
+        assert!(!page("data:text/html,hi"));
+        assert!(!page("about:blank"));
+        assert!(!page("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn reads_the_nvidia_driver_version() {
+        let open = "NVRM version: NVIDIA UNIX Open Kernel Module for x86_64  620.70.06  Release Build  (root@)  Tue";
+        assert_eq!(super::nvidia_major(open), Some(620));
+        let old = "NVRM version: NVIDIA UNIX x86_64 Kernel Module  535.183.01  Sun May 12 19:39:15 UTC 2024";
+        assert_eq!(super::nvidia_major(old), Some(535));
+        assert_eq!(super::nvidia_major("garbage"), None);
+    }
 }

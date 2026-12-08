@@ -638,7 +638,7 @@ impl Data {
 
         let complete = self.count(&stored).ok()?;
         let rows = self.count(&[]).ok()?;
-        let any_missing = stored.iter().any(|c| self.count(&[c]).map_or(true, |n| n != rows));
+        let any_missing = stored.iter().any(|c| !matches!(self.count(&[c]), Ok(n) if n == rows));
         let na_action = options.get("naAction").and_then(Value::as_str);
         if !any_missing || na_action.is_none_or(|a| a == "listwise") {
             return Some(SampleSize::N(complete));

@@ -523,6 +523,7 @@ fn same_value(a: &serde_json::Value, b: &serde_json::Value, column: Column) -> b
     }
 }
 
+#[cfg(test)]
 fn same_tables(saved: &serde_json::Value, rerun: &serde_json::Value) -> Result<(), String> {
     same_tables_except(saved, rerun, &|_| false)
 }

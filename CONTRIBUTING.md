@@ -6,6 +6,7 @@ Bug reports and fixes are welcome, especially for macOS and Windows. Please read
 - **Figures:** need Linux and JASP from [Flathub](https://flathub.org/apps/org.jaspstats.JASP). Coralline reruns the analyses in that JASP's own R. Without it you get tables only. `coralline --figures FILE.jasp` prints the figures as JSON.
 - **Tests:** all of these must pass before a change is done.
   - `cd src-tauri && cargo test --no-default-features`: the `.jasp` reader and the sample size.
+  - `cargo clippy --all-targets -- -D warnings`, with and without `--no-default-features`: no warnings.
   - `tests/apa/run.sh`: the APA rules (JASP's own tests), in headless Chrome.
   - `tests/ui/run.sh`: the interface with real tables, in headless Chrome, and the contrast of its text and controls in every theme (`tests/ui/contrast.py`, WCAG AA). It needs JSON dumps in `tests/ui/fixtures/`, made with `coralline --json`. They aren't in the repo.
   - `test-apastyle.R`, `test-engine.R` and `test-readjasp.R`: the figure helpers, the stand-in for JASP's engine and the data reader. Run them from `src-tauri/r` with JASP's R; the command is at the top of each file.

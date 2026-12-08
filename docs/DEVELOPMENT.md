@@ -56,6 +56,7 @@ The APA rules are JASP code (`table.js` and its tests in `utils-test.js`). They 
 CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request, and the Release workflow runs it again before it releases:
 
 - the Rust tests and a debug build on Linux, macOS and Windows, with Rust 1.90 and stable;
+- clippy with warnings as errors (`cargo clippy --all-targets -- -D warnings`, with and without `--no-default-features`), on Linux with stable Rust;
 - `tests/apa/run.sh`;
 - `tools/check-release.sh`: the version is the same in `Cargo.toml`, `tauri.conf.json` and `Cargo.lock`, and the files the release workflow builds are the ones the installers and the README download;
 - shellcheck on `install.sh`, `install.command` and `tools/check-release.sh`, and PSScriptAnalyzer on `install.ps1`;

@@ -20,6 +20,9 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("the file's {name} unpacks to more than {} MB, more than Coralline reads (is the file damaged?)", limit >> 20)]
     TooLarge { name: String, limit: u64 },
+    /// what is kept of analyses.json (its tables and text, without the plots' interactive data) is over the limit
+    #[error("the file's results hold more than {} MB of tables and text, more than Coralline reads (is the file damaged?)", .0 >> 20)]
+    ResultsTooLarge(u64),
     #[error("the file's results hold more than {0} values, more than Coralline reads (is the file damaged?)")]
     TooManyValues(usize),
     #[error("JASP's R can't safely rerun this file: {0}")]
@@ -295,7 +298,7 @@ pub fn read_results<R: Read>(entry: &mut zip::read::ZipFile<'_, R>, limits: Limi
             return Err(if strip.too_deep {
                 Error::Json(serde::de::Error::custom("the results are nested too deeply"))
             } else {
-                Error::TooLarge { name, limit: limits.results }
+                Error::ResultsTooLarge(limits.results)
             });
         }
     }
@@ -934,7 +937,9 @@ mod tests {
             z.finish().unwrap();
         }
         buffer.set_position(0);
-        assert!(matches!(read_within(buffer, SMALL), Err(Error::TooLarge { name, .. }) if name == "analyses.json"));
+        let result = read_within(buffer, SMALL);
+        assert!(matches!(result, Err(Error::ResultsTooLarge(limit)) if limit == 1 << 20), "{result:?}");
+        assert!(result.unwrap_err().to_string().contains("more than 1 MB of tables and text"));
     }
 
     #[test]
@@ -1013,8 +1018,8 @@ mod tests {
     #[test]
     fn the_real_limits_leave_room_for_large_files() {
         // JASP's Data Library: analyses.json up to 20 MB, internal.sqlite up to 4 MB, a picture up to 12 MB
-        assert!(LIMITS.results >= 40 << 20 && LIMITS.data >= 1 << 30 && LIMITS.picture >= 60 << 20);
-        assert!(LIMITS.total >= LIMITS.results + LIMITS.data);
+        const _: () = assert!(LIMITS.results >= 40 << 20 && LIMITS.data >= 1 << 30 && LIMITS.picture >= 60 << 20);
+        const _: () = assert!(LIMITS.total >= LIMITS.results + LIMITS.data);
         assert!(read(Cursor::new(bomb("internal.sqlite", 1 << 20))).is_ok());
     }
 

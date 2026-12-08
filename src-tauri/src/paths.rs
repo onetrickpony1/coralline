@@ -51,7 +51,7 @@ impl PageNames {
     }
 
     /// The real path for text the page sends
-    pub fn from_page(&self, text: &str) -> PathBuf {
+    pub fn real_path(&self, text: &str) -> PathBuf {
         if let Some(path) = self.names.lock().ok().and_then(|names| names.get(text).cloned()) {
             return path;
         }
@@ -205,19 +205,19 @@ mod tests {
         let odd = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/caf\xe9.jasp"));
         let text = names.to_page(odd);
         assert_eq!(text, "/tmp/caf\u{fffd}.jasp");
-        assert_eq!(names.from_page(&text), odd);
-        assert_eq!(names.from_page("/tmp/plain.jasp"), PathBuf::from("/tmp/plain.jasp"));
+        assert_eq!(names.real_path(&text), odd);
+        assert_eq!(names.real_path("/tmp/plain.jasp"), PathBuf::from("/tmp/plain.jasp"));
         assert_eq!(names.to_page(Path::new("/tmp/plain.jasp")), "/tmp/plain.jasp");
         // after a restart (a new map), from the kept file; a newer file with the same text wins
-        assert_eq!(PageNames::kept_in(Some(kept.clone())).from_page(&text), odd);
+        assert_eq!(PageNames::kept_in(Some(kept.clone())).real_path(&text), odd);
         let other = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/caf\xe8.jasp"));
         names.to_page(other);
-        assert_eq!(PageNames::kept_in(Some(kept.clone())).from_page(&text), other);
+        assert_eq!(PageNames::kept_in(Some(kept.clone())).real_path(&text), other);
         for i in 0..60u8 {
             names.to_page(Path::new(std::ffi::OsStr::from_bytes(&[b'/', 0xff, i])));
         }
         assert_eq!(read_kept(&kept).len(), KEPT_NAMES);
         std::fs::write(&kept, b"damaged").unwrap();
-        assert_eq!(PageNames::kept_in(Some(kept)).from_page(&text), PathBuf::from(&text), "a damaged file is ignored");
+        assert_eq!(PageNames::kept_in(Some(kept)).real_path(&text), PathBuf::from(&text), "a damaged file is ignored");
     }
 }
