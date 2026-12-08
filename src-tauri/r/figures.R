@@ -6,7 +6,8 @@ args <- commandArgs(trailingOnly = TRUE)
 if (length(args) < 3) stop("usage: figures.R <file.jasp> <out folder> <work folder> [modules folder]")
 jaspFile <- args[1]; outDir <- args[2]; workDir <- args[3]
 modulesRoot <- if (length(args) >= 4) args[4] else "/app/Modules/module_libs"
-here <- dirname(normalizePath(sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])))
+# Rscript passes this script's path as --file=, with each space written as "~+~"
+here <- dirname(normalizePath(gsub("~+~", " ", sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]), fixed = TRUE)))
 dir.create(outDir, showWarnings = FALSE, recursive = TRUE); dir.create(workDir, showWarnings = FALSE, recursive = TRUE)
 
 # jaspTools writes its set-up into its own folder, which is read-only inside JASP: use a copy in the work folder

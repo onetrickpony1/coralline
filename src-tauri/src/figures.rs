@@ -17,6 +17,10 @@ pub enum Error {
     NoJasp,
     #[error("{0}")]
     Io(#[from] std::io::Error),
+    #[error("{0}: {1}")]
+    Work(&'static str, std::io::Error),
+    #[error("couldn't start JASP's R ({0}): {1}")]
+    Start(String, std::io::Error),
     #[error("JASP's R stopped: {0}")]
     R(String),
     #[error("{0}")]
@@ -57,25 +61,31 @@ fn runner() -> Option<Vec<String>> {
 pub fn render(jasp: &Path) -> Result<serde_json::Value, Error> {
     crate::jasp::read_path(jasp)?; // the same check as opening a file: a .jasp with results, else a clear message
     let start = runner().ok_or(Error::NoJasp)?;
-    let work = work_dir();
-    clear_leftovers(&work);
+    render_with(jasp, &start, &work_dir())
+}
+
+/// `render` with a given command for JASP's Rscript and work folder (the tests pass a stand-in)
+fn render_with(jasp: &Path, start: &[String], work: &Path) -> Result<serde_json::Value, Error> {
+    clear_leftovers(work);
     let scripts = work.join("r");
     // one output folder per run, so runs at the same time (two windows, two files) don't clear each other's pictures
     static RUNS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let run = format!("{}-{}", std::process::id(), RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
     let out = work.join(format!("out-{run}"));
-    std::fs::create_dir_all(&scripts)?;
+    let workplace = "couldn't write Coralline's work folder for figures";
+    std::fs::create_dir_all(&scripts).map_err(|e| Error::Work(workplace, e))?;
     for (name, text) in SCRIPTS {
         let path = scripts.join(name);
         if std::fs::read_to_string(&path).map(|old| old != text).unwrap_or(true) {
-            std::fs::write(&path, text)?;
+            std::fs::write(&path, text).map_err(|e| Error::Work(workplace, e))?;
         }
     }
     // a copy of the file inside the work folder, so JASP's sandbox only needs access to that one folder
     let input = work.join(format!("input-{run}.jasp"));
     let log = work.join(format!("log-{run}.txt"));
-    let result = run_r(&start, &work, &scripts, &input, &log, jasp, &out);
-    let figures = result.and_then(|()| collect(jasp, &out));
+    let result = run_r(start, work, &scripts, &input, &log, jasp, &out);
+    // checked against the copy that was rerun, not the file as it is now: JASP may have saved it during the run
+    let figures = result.and_then(|()| collect(&input, &out));
     let _ = std::fs::remove_dir_all(&out);
     let _ = std::fs::remove_file(&input);
     let _ = std::fs::remove_file(&log);
@@ -103,15 +113,16 @@ fn clear_leftovers(work: &Path) {
 const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 fn run_r(start: &[String], work: &Path, scripts: &Path, input: &Path, log: &Path, jasp: &Path, out: &Path) -> Result<(), Error> {
-    std::fs::copy(jasp, input)?;
+    std::fs::copy(jasp, input).map_err(|e| Error::Work("couldn't copy the file into Coralline's work folder", e))?;
     let mut command = Command::new(&start[0]);
     command.args(&start[1..]);
-    command.arg(format!("--filesystem={}", work.display()));
+    command.arg(filesystem_arg(work));
     command.arg("org.jaspstats.JASP");
     command.arg(scripts.join("figures.R")).arg(input).arg(out).arg(work);
     // R's messages go to a file: a pipe nobody reads while we wait could fill up and stall R
-    command.stdout(std::process::Stdio::null()).stderr(std::fs::File::create(log)?);
-    let mut child = command.spawn()?;
+    let messages = std::fs::File::create(log).map_err(|e| Error::Work("couldn't write Coralline's work folder for figures", e))?;
+    command.stdout(std::process::Stdio::null()).stderr(messages);
+    let mut child = command.spawn().map_err(|e| Error::Start(start[0].clone(), e))?;
     let began = std::time::Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait()? {
@@ -124,25 +135,115 @@ fn run_r(start: &[String], work: &Path, scripts: &Path, input: &Path, log: &Path
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     };
+    let read_log = || String::from_utf8_lossy(&std::fs::read(log).unwrap_or_default()).into_owned();
     if !status.success() {
-        let text = std::fs::read_to_string(log).unwrap_or_default();
-        let tail: Vec<&str> = text.lines().filter(|l| !l.contains("LC_")).rev().take(6).collect();
-        return Err(Error::R(tail.into_iter().rev().collect::<Vec<_>>().join("\n")));
+        #[cfg(unix)]
+        let signal = std::os::unix::process::ExitStatusExt::signal(&status);
+        #[cfg(not(unix))]
+        let signal = None;
+        return Err(Error::R(failure(status.code(), signal, &read_log())));
+    }
+    if !out.join("figures.json").is_file() {
+        let detail = messages_shown(&read_log());
+        let detail = if detail.is_empty() { String::new() } else { format!("\n{detail}") };
+        return Err(Error::R(format!("R finished without writing its results (figures.json){detail}")));
     }
     Ok(())
 }
 
+/// The `--filesystem` option that shares the work folder with JASP's sandbox. Flatpak reads anything after a `:` as
+/// a mode (`:ro`, `:create`) and takes `\` as an escape, so both are escaped; the path is passed as bytes, so a
+/// folder name that isn't UTF-8 still arrives as it is.
+fn filesystem_arg(work: &Path) -> std::ffi::OsString {
+    let mut arg = std::ffi::OsString::from("--filesystem=");
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let mut bytes = arg.into_vec();
+        for &b in work.as_os_str().as_bytes() {
+            if b == b'\\' || b == b':' {
+                bytes.push(b'\\');
+            }
+            bytes.push(b);
+        }
+        arg = std::ffi::OsString::from_vec(bytes);
+    }
+    #[cfg(not(unix))]
+    arg.push(work.to_string_lossy().replace('\\', "\\\\").replace(':', "\\:"));
+    arg
+}
+
+/// At most this many of R's last message lines are shown, each cut at `LINE_LIMIT` characters: enough for R's error,
+/// not a whole log in the window.
+const SHOWN_LINES: usize = 8;
+const LINE_LIMIT: usize = 300;
+
+/// Why a run that ended badly ended, in words: R's own error when it wrote one, else what the exit status says
+/// (a signal, or exit code 137 from Flatpak's sandbox for a killed R, usually means the computer ran out of memory).
+fn failure(code: Option<i32>, signal: Option<i32>, log: &str) -> String {
+    let lower = log.to_lowercase();
+    let detail = messages_shown(log);
+    let killed = signal == Some(9) || code == Some(137);
+    let cause = if lower.contains("cannot allocate") || lower.contains("out of memory") {
+        Some("R ran out of memory. Close other programs and try again.".to_string())
+    } else if lower.contains("org.jaspstats.jasp") && lower.contains("not installed") {
+        Some("JASP's Flatpak isn't installed for this user or system.".to_string())
+    } else if killed {
+        Some("R was killed (signal 9), most often because the computer ran out of memory. Close other programs and try again.".to_string())
+    } else if let Some(s) = signal {
+        Some(format!("R was stopped by signal {s}."))
+    } else if detail.is_empty() {
+        Some(match code {
+            Some(c) => format!("R ended with exit code {c} and no message."),
+            None => "R ended with no exit code and no message.".to_string(),
+        })
+    } else {
+        None
+    };
+    match (cause, detail.is_empty()) {
+        (Some(c), true) => c,
+        (Some(c), false) => format!("{c}\n{detail}"),
+        (None, _) => detail,
+    }
+}
+
+/// The part of R's messages worth showing: from R's last error on (or the last lines when there is none), without
+/// the locale warnings JASP's R prints at every start and R's closing "Execution halted"; at most `SHOWN_LINES`
+/// lines of at most `LINE_LIMIT` characters.
+fn messages_shown(log: &str) -> String {
+    let noise = |l: &str| {
+        let t = l.trim();
+        t.is_empty()
+            || t.starts_with("During startup - Warning message")
+            || (t.contains("Setting LC_") && t.contains("failed"))
+            || t.contains("setlocale")
+            || t == "Execution halted"
+    };
+    let lines: Vec<&str> = log.lines().filter(|l| !noise(l)).collect();
+    let from = lines.iter().rposition(|l| l.starts_with("Error")).unwrap_or(lines.len().saturating_sub(SHOWN_LINES));
+    let mut shown: Vec<String> = lines[from..]
+        .iter()
+        .take(SHOWN_LINES)
+        .map(|l| if l.chars().count() > LINE_LIMIT { format!("{}...", l.chars().take(LINE_LIMIT).collect::<String>()) } else { l.to_string() })
+        .collect();
+    if lines.len() - from > SHOWN_LINES {
+        shown.push("...".into());
+    }
+    shown.join("\n")
+}
+
 fn collect(jasp: &Path, out: &Path) -> Result<serde_json::Value, Error> {
-    let mut figures: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(out.join("figures.json"))?)?;
+    let read = |name: &str| std::fs::read_to_string(out.join(name)).map_err(|e| Error::Work("couldn't read what JASP's R wrote", e));
+    let mut figures: serde_json::Value = serde_json::from_str(&read("figures.json")?)?;
     if let Some(list) = figures.get_mut("figures").and_then(|f| f.as_array_mut()) {
         for figure in list {
             if let Some(png) = figure.get("png").and_then(|p| p.as_str()).map(String::from) {
-                let bytes = std::fs::read(out.join(&png))?;
+                let bytes = std::fs::read(out.join(&png)).map_err(|e| Error::Work("couldn't read a picture JASP's R drew", e))?;
                 figure["src"] = serde_json::Value::String(format!("data:image/png;base64,{}", base64(&bytes)));
             }
         }
     }
-    figures["rerun"] = serde_json::from_str(&std::fs::read_to_string(out.join("rerun.json"))?)?;
+    figures["rerun"] = serde_json::from_str(&read("rerun.json")?)?;
     add_originals(jasp, &mut figures);
     add_trust(jasp, &mut figures);
     Ok(figures)
@@ -243,16 +344,101 @@ fn number(value: &serde_json::Value) -> Option<f64> {
     }
 }
 
-fn same_value(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+/// How closely a rerun must reproduce a saved number.
+///
+/// Analyses fitted by a numerical optimiser (mixed models, SEM, logistic regression and others) stop when the fit
+/// improves by less than a small tolerance, so a rerun with another BLAS or R build lands on a slightly different
+/// point: derived numbers agree to 5 or 6 significant digits (JASP's Larks and Owls example: a p value of
+/// .0017687595 saved and .0017687699 rerun, 5.9e-6 apart relative to its size). The check therefore allows a
+/// relative difference of `RELATIVE` (1e-4): over 10 times the noise seen, yet at most one unit in the fourth
+/// significant digit (`sf:4`, JASP's most common format) and usually a tenth of one, so an accepted difference can
+/// at most tip the rounding of the last digit shown. A real mismatch moves numbers by far more: one changed value in
+/// 100 cases shifts a mean or a test statistic by around 1e-2, and a different analysis or option changes them
+/// outright.
+///
+/// Relative differences mean nothing near zero (an estimate of 1e-12 saved and -3e-12 rerun are both zero), so a
+/// difference below a hundredth of the last decimal JASP shows (`dp:3` gives 1e-5) is also accepted; without a
+/// `dp` format the floor is `ABSOLUTE` (1e-6).
+///
+/// p values: a statistic that differs by a relative `e` moves ln p by about `2 e |ln p|` (for normal and chi-squared
+/// tails, ln p falls with the square of the statistic), so tiny p values differ by much more than `RELATIVE` when
+/// the statistic itself agrees well. They are compared on that log scale as well: |ln a - ln b| at most
+/// `2 RELATIVE |ln p|`. p values that differ by less than the floor are both shown as < .001 and pass as near zero.
+///
+/// Counts (columns of JASP's type `integer` holding whole numbers: df, N, frequencies) must match exactly.
+const RELATIVE: f64 = 1e-4;
+const ABSOLUTE: f64 = 1e-6;
+
+/// What a table column says about comparing its numbers: JASP's `type` and `format` for it (from the schema)
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+struct Column {
+    integer: bool,
+    pvalue: bool,
+    /// the last decimal JASP shows (`dp:3` gives 0.001)
+    unit: Option<f64>,
+}
+
+impl Column {
+    fn of(field: Option<&serde_json::Value>) -> Column {
+        let Some(field) = field else { return Column::default() };
+        let kind = field.get("type").and_then(|t| t.as_str()).unwrap_or("");
+        let format = field.get("format").and_then(|f| f.as_str()).unwrap_or("");
+        Column::from_format(format, kind)
+    }
+
+    fn from_format(format: &str, kind: &str) -> Column {
+        let unit = format
+            .split(';')
+            .find_map(|part| part.trim().strip_prefix("dp:"))
+            .and_then(|n| n.trim().parse::<i32>().ok())
+            .filter(|n| (0..=15).contains(n))
+            .map(|n| 10f64.powi(-n));
+        let pvalue = kind == "pvalue" || format.split(';').any(|part| part.trim().starts_with("p:"));
+        Column { integer: kind == "integer", pvalue, unit }
+    }
+
+    fn same(&self, x: f64, y: f64) -> bool {
+        if x.is_nan() || y.is_nan() {
+            return x.is_nan() && y.is_nan();
+        }
+        if x == y {
+            return true;
+        }
+        if x.is_infinite() || y.is_infinite() {
+            return false;
+        }
+        if self.integer && x.fract() == 0.0 && y.fract() == 0.0 {
+            return false;
+        }
+        let floor = self.unit.map_or(ABSOLUTE, |u| u / 100.0);
+        let size = x.abs().max(y.abs());
+        if (x - y).abs() <= floor.max(RELATIVE * size) {
+            return true;
+        }
+        if self.pvalue && x > 0.0 && y > 0.0 {
+            let (lx, ly) = (x.ln(), y.ln());
+            return (lx - ly).abs() <= 2.0 * RELATIVE * lx.abs().max(ly.abs());
+        }
+        false
+    }
+}
+
+fn same_value(a: &serde_json::Value, b: &serde_json::Value, column: Column) -> bool {
     match (number(a), number(b)) {
-        (Some(x), Some(y)) if x.is_nan() || y.is_nan() => x.is_nan() && y.is_nan(),
-        (Some(x), Some(y)) => x == y || (x - y).abs() <= 1e-9_f64.max(1e-6 * x.abs().max(y.abs())),
+        (Some(x), Some(y)) => column.same(x, y),
         _ => match (a, b) {
-            // cells like { format, type, value }: field by field, so 360.0 and 360 are the same number
+            // cells like { format, type, value }: field by field, so 360.0 and 360 are the same number, with the
+            // cell's own format for its value
             (serde_json::Value::Object(x), serde_json::Value::Object(y)) => {
-                x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same_value(v, w)))
+                let own = match (x.get("format").and_then(|f| f.as_str()), x.get("type").and_then(|t| t.as_str())) {
+                    (None, None) => column,
+                    (format, kind) => Column::from_format(format.unwrap_or(""), kind.unwrap_or("")),
+                };
+                x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same_value(v, w, own)))
             }
-            (serde_json::Value::Array(x), serde_json::Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(v, w)| same_value(v, w)),
+            (serde_json::Value::Array(x), serde_json::Value::Array(y)) => {
+                x.len() == y.len() && x.iter().zip(y).all(|(v, w)| same_value(v, w, column))
+            }
             // an empty cell: older JASP saved null, JASP 0.99 writes "" (both show as a blank cell)
             (serde_json::Value::Null, serde_json::Value::String(t)) | (serde_json::Value::String(t), serde_json::Value::Null) => t.is_empty(),
             _ => a == b,
@@ -277,13 +463,15 @@ fn same_tables(saved: &serde_json::Value, rerun: &serde_json::Value) -> Result<(
         if rows.len() != others.len() {
             return Err(format!("{path}: {} rows saved, {} in the rerun", rows.len(), others.len()));
         }
+        let fields = table["schema"]["fields"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let column = |key: &str| Column::of(fields.iter().find(|f| f.get("name").and_then(|n| n.as_str()) == Some(key)));
         for (i, (row, again)) in rows.iter().zip(others).enumerate() {
             let (Some(row), Some(again)) = (row.as_object(), again.as_object()) else { continue };
             // "error": the estimated error of a Bayes factor's numerical integration, which varies a little
             // between runs and isn't plotted (the Bayes factors themselves are still compared)
             for key in row.keys().chain(again.keys()).filter(|k| !k.starts_with('.') && *k != "error") {
                 let (a, b) = (row.get(key).unwrap_or(&missing), again.get(key).unwrap_or(&missing));
-                if !same_value(a, b) {
+                if !same_value(a, b, column(key)) {
                     return Err(format!("{path}: row {} {key}: {a} saved, {b} in the rerun", i + 1));
                 }
             }
@@ -466,6 +654,175 @@ mod tests {
         let blank = table(json!([{ "v": "Residuals", "eta": null }]));
         assert!(super::same_tables(&blank, &table(json!([{ "v": "Residuals", "eta": "" }]))).is_ok(), "an empty cell: null saved, \"\" in JASP 0.99");
         assert!(super::same_tables(&blank, &table(json!([{ "v": "Residuals", "eta": "x" }]))).is_err(), "text where the file had nothing");
+    }
+
+    #[test]
+    fn optimiser_noise_passes_but_real_differences_fail() {
+        use super::Column;
+        let p = Column::from_format("dp:3;p:.001", "pvalue");
+        let stat = Column::from_format("sf:4;dp:3", "number");
+        let count = Column::from_format("", "integer");
+        let plain = Column::default();
+        assert_eq!(p, Column { integer: false, pvalue: true, unit: Some(0.001) });
+        // Larks and Owls (MixedModelsGLMM): the saved p and the rerun's, 5.9e-6 apart relative to their size
+        assert!(p.same(0.0017687594858039433, 0.00176876985131035), "Larks and Owls p value");
+        assert!(plain.same(0.0017687594858039433, 0.00176876985131035), "the same without a format");
+        assert!(stat.same(4.323369862662308, 4.32338), "a z statistic agreeing to 6 digits");
+        assert!(stat.same(14.05099750699958, 14.0510), "an estimate agreeing to 6 digits");
+        assert!(plain.same(1e-12, -3e-12), "both zero");
+        assert!(stat.same(0.0, 4e-6), "below a hundredth of the last decimal shown");
+        assert!(p.same(1.0e-20, 3.0e-20), "tiny p values, both shown as < .001");
+        // a statistic 1.5e-4 apart moves p = .02 by about 6e-4 relative: allowed for p values only
+        assert!(p.same(0.02, 0.020012) && !stat.same(0.02, 0.020012), "p values on the log scale");
+        assert!(count.same(10.0, 10.0) && count.same(1.0, 1.0000001), "counts, and a count that isn't whole");
+        assert!(plain.same(f64::NAN, f64::NAN) && plain.same(f64::INFINITY, f64::INFINITY));
+        // real mismatches: other data, another analysis
+        assert!(!stat.same(4.3234, 4.3301), "a statistic 1.5e-3 apart");
+        assert!(!stat.same(14.051, 14.06), "an estimate 6e-4 apart");
+        assert!(!p.same(0.0177, 0.0180), "p values .018 and .018 that differ in the third digit");
+        assert!(!p.same(0.0002, 0.00025), "small p values a quarter apart");
+        assert!(!stat.same(0.0, 0.001), "zero and the last decimal shown");
+        assert!(!count.same(10.0, 11.0) && !count.same(100000.0, 100001.0), "counts must match exactly");
+        assert!(!plain.same(f64::NAN, 1.0) && !plain.same(f64::INFINITY, 1e300));
+    }
+
+    #[test]
+    fn tables_compare_with_their_columns_formats() {
+        let schema = json!({ "fields": [
+            { "name": "df", "type": "integer" },
+            { "name": "stat", "type": "number", "format": "sf:4;dp:3" },
+            { "name": "pval", "type": "pvalue", "format": "dp:3;p:.001" } ] });
+        let t = |df: f64, stat: f64, p: f64| json!({ "c": { "schema": schema, "data": [{ "df": df, "stat": stat, "pval": p }] } });
+        let saved = t(12.0, 4.323369862662308, 0.0017687594858039433);
+        assert!(super::same_tables(&saved, &t(12.0, 4.32337, 0.00176876985131035)).is_ok(), "Larks and Owls");
+        assert!(super::same_tables(&saved, &t(13.0, 4.323369862662308, 0.0017687594858039433)).is_err(), "another df");
+        assert!(super::same_tables(&saved, &t(12.0, 4.41, 0.0015)).is_err(), "other data");
+        // a cell's own format wins
+        let cell = |v: f64| json!({ "c": { "schema": { "fields": [] }, "data": [{ "m": { "format": "dp:3", "value": v } }] } });
+        assert!(super::same_tables(&cell(0.0), &cell(5e-6)).is_ok());
+        assert!(super::same_tables(&cell(0.0), &cell(2e-4)).is_err());
+    }
+
+    #[test]
+    fn failures_say_why() {
+        let oom = super::failure(None, Some(9), "");
+        assert!(oom.contains("signal 9") && oom.contains("memory"), "{oom}");
+        let oom = super::failure(Some(137), None, "");
+        assert!(oom.contains("memory"), "{oom}");
+        let r = super::failure(Some(1), None, "Error in loadNamespace: package LC_foo missing\nExecution halted\n");
+        assert_eq!(r, "Error in loadNamespace: package LC_foo missing");
+        let quiet = super::failure(Some(1), None, "");
+        assert!(quiet.contains("exit code 1"), "{quiet}");
+        let locale = "During startup - Warning messages:\n1: Setting LC_CTYPE failed, using \"C\"\n2: Setting LC_COLLATE failed\n";
+        assert!(super::failure(Some(2), None, locale).contains("exit code 2"), "only locale warnings count as no message");
+        let alloc = super::failure(Some(1), None, "Error: cannot allocate vector of size 2.3 Gb\nExecution halted");
+        assert!(alloc.starts_with("R ran out of memory") && alloc.contains("2.3 Gb"), "{alloc}");
+        let missing = super::failure(Some(1), None, "error: app/org.jaspstats.JASP/x86_64/master not installed");
+        assert!(missing.contains("isn't installed"), "{missing}");
+        // a huge log: only the end from R's last error, a few short lines
+        let mut log: String = (0..5000).map(|i| format!("chatter {i}\n")).collect();
+        log.push_str(&format!("Error in f(): {}\n", "x".repeat(5000)));
+        log.push_str(&(0..50).map(|i| format!("traceback {i}\n")).collect::<String>());
+        let shown = super::failure(Some(1), None, &log);
+        assert!(shown.starts_with("Error in f()") && !shown.contains("chatter"), "{}", &shown[..80]);
+        assert!(shown.len() < 3000 && shown.lines().count() <= super::SHOWN_LINES + 1, "{} chars", shown.len());
+        let tail = super::failure(Some(1), None, &(0..100).map(|i| format!("line {i}\n")).collect::<String>());
+        assert!(tail.starts_with("line 92") && tail.ends_with("line 99"), "{tail}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_sandbox_gets_the_work_folder_whatever_its_name() {
+        use std::os::unix::ffi::{OsStrExt, OsStringExt};
+        let arg = |p: &[u8]| super::filesystem_arg(std::path::Path::new(std::ffi::OsStr::from_bytes(p))).into_vec();
+        assert_eq!(arg(b"/home/a b/.cache/coralline"), b"--filesystem=/home/a b/.cache/coralline");
+        assert_eq!(arg(b"/tmp/c:ache/x"), b"--filesystem=/tmp/c\\:ache/x");
+        assert_eq!(arg(b"/tmp/back\\slash"), b"--filesystem=/tmp/back\\\\slash");
+        assert_eq!(arg("/tmp/Ħarsa 'q\"/é".as_bytes()), "--filesystem=/tmp/Ħarsa 'q\"/é".as_bytes());
+        assert_eq!(arg(b"/tmp/\xff\xfe"), b"--filesystem=/tmp/\xff\xfe", "not UTF-8");
+    }
+
+    /// A .jasp holding one analysis with one table (`v`) and one saved plot
+    #[cfg(unix)]
+    fn write_jasp(path: &std::path::Path, v: i64) {
+        use std::io::Write;
+        let analyses = json!({ "analyses": [{ "name": "Descriptives", "title": "Descriptives", "options": {}, "results": {
+            "t": { "title": "T", "schema": { "fields": [{ "name": "v", "type": "integer" }] }, "data": [{ "v": v }], "status": "complete" },
+            "p": { "title": "P", "data": "p.png", "width": 480, "height": 320 } } }] });
+        let mut z = zip::ZipWriter::new(std::fs::File::create(path).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        z.start_file("analyses.json", options).unwrap();
+        z.write_all(analyses.to_string().as_bytes()).unwrap();
+        z.start_file("p.png", options).unwrap();
+        z.write_all(format!("saved {v}").as_bytes()).unwrap();
+        z.finish().unwrap();
+    }
+
+    /// Runs `render_with` with a shell script in place of JASP's R: it gets the same arguments (after
+    /// `--filesystem` and the app id: figures.R, the input copy, the out folder, the work folder)
+    #[cfg(unix)]
+    fn fake_run(name: &str, script: &str, jasp_v: i64) -> (Result<serde_json::Value, super::Error>, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("coralline-fake-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let work = dir.join("c:ache 'é\\x");
+        std::fs::create_dir_all(&work).unwrap();
+        let jasp = dir.join("file.jasp");
+        write_jasp(&jasp, jasp_v);
+        let fake = dir.join("fake-r.sh");
+        std::fs::write(&fake, format!("#!/bin/sh\nshift 2\ninput=\"$2\"; out=\"$3\"; jasp='{}'\n{script}\n", jasp.display())).unwrap();
+        std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let result = super::render_with(&jasp, &[fake.to_string_lossy().into_owned()], &work);
+        (result, dir)
+    }
+
+    /// figures.json and rerun.json as figures.R writes them, with the rerun's table holding `v`
+    #[cfg(unix)]
+    const WRITE_RESULTS: &str = r#"mkdir -p "$out"; printf 'png' > "$out/a1.png"
+printf '{"analyses":[{"analysis":1,"status":"complete"}],"figures":[{"analysis":1,"name":"p","title":"P","png":"a1.png"}]}' > "$out/figures.json"
+printf '[{"t":{"schema":{"fields":[{"name":"v","type":"integer"}]},"data":[{"v":1}]}}]' > "$out/rerun.json""#;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_trust_check_uses_the_copy_that_was_rerun() {
+        // JASP saves a new version (v: 2) while R reruns the old one (v: 1), and the rerun reproduces v: 1
+        let next = std::env::temp_dir().join(format!("coralline-next-{}.jasp", std::process::id()));
+        write_jasp(&next, 2);
+        let (result, dir) = fake_run("saved", &format!("{WRITE_RESULTS}\ncp '{}' \"$jasp\"", next.display()), 1);
+        assert_eq!(std::fs::read(dir.join("file.jasp")).unwrap(), std::fs::read(&next).unwrap(), "the file was saved during the run");
+        let figures = result.unwrap();
+        let figure = &figures["figures"][0];
+        assert_eq!(figure["trusted"], json!(true), "{figure}");
+        assert_eq!(super::data_uri_bytes(figure["original"].as_str().unwrap()).unwrap(), b"saved 1", "the rerun version's picture");
+        // and a rerun that doesn't match the file it ran on still fails
+        let (result, _) = fake_run("saved", &WRITE_RESULTS.replace("\"v\":1", "\"v\":3"), 1);
+        let figure = &result.unwrap()["figures"][0];
+        assert_eq!(figure["trusted"], json!(false));
+        assert!(figure["why"].as_str().unwrap().contains("v: 1 saved, 3 in the rerun"), "{figure}");
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::remove_file(&next).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn failed_runs_say_why() {
+        let message = |name: &str, script: &str| {
+            let (result, dir) = fake_run(name, script, 1);
+            std::fs::remove_dir_all(dir).unwrap();
+            result.unwrap_err().to_string()
+        };
+        let killed = message("killed", "kill -9 $$");
+        assert!(killed.contains("signal 9") && killed.contains("memory"), "{killed}");
+        let error = message("error", "echo 'Setting LC_CTYPE failed' >&2; echo 'Error in loadNamespace: package LC_foo missing' >&2; echo 'Execution halted' >&2; exit 1");
+        assert_eq!(error, "JASP's R stopped: Error in loadNamespace: package LC_foo missing");
+        let nothing = message("nothing", "exit 0");
+        assert!(nothing.contains("without writing its results"), "{nothing}");
+        let quiet = message("quiet", "exit 3");
+        assert!(quiet.contains("exit code 3"), "{quiet}");
+        // the work folder's odd name reached the script intact
+        let (result, dir) = fake_run("path", &format!("case \"$out\" in *\"c:ache 'é\\\\x\"*) ;; *) exit 5;; esac\n{WRITE_RESULTS}"), 1);
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(result.is_ok(), "{:?}", result.err().map(|e| e.to_string()));
     }
 
     #[test]

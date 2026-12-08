@@ -8,6 +8,10 @@
 - **C and T no longer copy a left-out table** as "Table " with no number. Coralline asks you to put it in your report first.
 - **Figures work like tables in the list:** the list follows them while you scroll, search and the To copy and Copied filters include them, J and K reach them, and C and T copy the current figure. Copied figures get a tick.
 - **A file opened from the command line with a relative path** (`coralline data.jasp`) is remembered by its full path, so it opens again from recent files and keeps its own settings.
+- **Figures of optimised models are redrawn.** Mixed models and other analyses fitted by an optimiser rerun to 5 or 6 matching digits, which the check took for a mismatch, so they kept JASP's picture (for example the Larks and Owls example). Numbers now match when they agree to within 1 part in 10,000, or differ by less than a hundredth of the last decimal JASP shows; p values are compared on a log scale and counts must match exactly. A rerun of other data or another analysis still keeps JASP's picture.
+- **Failed figure runs say why.** Instead of an empty message or "No such file or directory", you see R's own error, that R ran out of memory or was stopped, that the run took too long, or that JASP's Flatpak isn't installed, in a few short lines.
+- **Figures work when the cache folder's path has a colon, a space or a quote** in it.
+- **Figures are checked against the version of the file that was rerun.** If JASP saved the file during a run, the check used the new version's tables and pictures.
 
 ## 0.3.0 - 2026-11-23
 

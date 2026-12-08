@@ -956,7 +956,7 @@ body.dragging .dropping { opacity: 1; }
 /* Figures: plots as APA figures, below the tables */
 .figures { margin-top: 8px; }
 .figure-status { margin: 4px 6px 14px; color: var(--ink-2); font-size: 14px; }
-.figure-status.bad { color: var(--danger); }
+.figure-status.bad { color: var(--danger); white-space: pre-line; overflow-wrap: anywhere; }  /* R's error comes as a few lines */
 .figure-source { margin: 0 18px 8px; font-size: 13px; color: var(--ink-2); }
 .figure-source.redrawn { color: var(--ok); }
 .paper img { display: block; max-width: 100%; height: auto; }
