@@ -107,7 +107,9 @@ for (i in seq_along(opts)) {
     # and the figure asks for a landscape page. Only beyond that is a plot drawn smaller than JASP's size.
     cols <- if (inherits(fig$obj, "jaspGraphsPlot") && dataPanels(fig$obj) >= 4) ceiling(sqrt(length(fig$obj$subplots))) else 1
     if (cols > 1 && w * k < min(cols * 1.5, landscapew)) { f <- min(cols * 1.5, landscapew) / (w * k); w <- w * f; h <- h * f }
-    if (w * k > landscapew) { h <- h * landscapew / (w * k); w <- landscapew / k }
+    # (the height keeps at least its own size up to 3 in, or a wide plot (ML's cluster means, 13 panels in a row)
+    # becomes too short for its legend and y axis title, #55)
+    if (w * k > landscapew) { h <- max(h * landscapew / (w * k), min(h, 3 / k)); w <- landscapew / k }
     landscape <- w * k > portraitw + 0.01
     maxh <- if (landscape) landscapeh else portraith
     if (h * k > maxh) { w <- w * maxh / (h * k); h <- maxh / k }   # too tall for a page with its title and note

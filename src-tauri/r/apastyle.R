@@ -556,6 +556,14 @@ groupMarks <- function(p, built, a, bs, uses, n, changes) {
   if ("linetype" %in% added && is.null(p$scales$get_scales("linetype")))
     p <- p + ggplot2::scale_linetype_discrete(name = if (is.null(title)) ggplot2::waiver() else title, labels = discreteLabels(bs$labels, caseLabels))
   if (length(added)) changes$add(sprintf("%d groups: %s added beside colour (owner decision 2)", n, paste(added, collapse = " and ")))
+  # bars and other filled areas have no second cue that ggplot draws (#55): the figure's to-do says so
+  areas <- Filter(function(l) grepl("Bar|Col|Rect|Tile|Area|Boxplot|Violin|Polygon|Ribbon|Density", class(l$geom)[1]) && !is.null(layerMapping(l)[[a]]), uses)
+  if (length(areas)) {
+    todo <- sprintf("the %d %s are told apart by colour alone (their fills can't all be 3:1 apart): label them in the figure or add patterns", n,
+      if (is.character(title) && length(title) == 1 && nzchar(title)) paste0(tolower(title), " groups") else "groups")
+    attr(p, "apaTodos") <- unique(c(attr(p, "apaTodos"), todo))
+    changes$add(paste("to-do:", todo))
+  }
   p
 }
 layerMapping <- function(l) if (is.null(l$computed_mapping)) l$mapping else l$computed_mapping
@@ -2011,6 +2019,10 @@ crowdedXTicks <- function(p, panelIn) {
   pt <- if (is.numeric(el$size)) el$size * apaScaleK else 9
   lab <- tryCatch(sc$get_labels(sc$breaks), error = function(e) NULL)
   if (!is.character(lab)) lab <- format(sc$breaks, trim = TRUE, scientific = FALSE)
+  # only numbers are thinned: named ticks on a continuous axis (ML's cluster means: one per predictor) would lose
+  # their names, and angled labels (the same plot) take less room than they are long
+  if (!all(grepl("^[\u2212+-]?[0-9.,]+(e[+-]?[0-9]+)?%?$", lab[nzchar(lab)], perl = TRUE))) return(p)
+  if (is.numeric(el$angle) && abs(el$angle %% 180) > 1e-6) return(p)
   em <- pt / 72
   w <- sum(nchar(gsub(",", "", lab)) * 0.56 * em + nchar(gsub("[^,]", "", lab)) * 0.28 * em) + (length(lab) - 1) * 0.5 * em
   if (w <= panelIn - 0.45) return(p)

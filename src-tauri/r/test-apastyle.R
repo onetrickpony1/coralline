@@ -747,7 +747,13 @@ check(labelsOf(apaScales(big), "x"), c("0", "500", "1,000", "1,500", "2,000", "2
 apaPanelIn <- 1.6
 check(length(crowdedXTicks(apaScales(big), 1.6)$scales$get_scales("x")$breaks) < 6, TRUE, "#53: crowded on a narrow panel: thinned")
 check(length(crowdedXTicks(apaScales(big), 6)$scales$get_scales("x")$breaks), 6L, "#53: a wide panel keeps its ticks")
+named <- ggplot(data.frame(x = 1:13, y = 1:13), aes(x, y)) + geom_point() + scale_x_continuous(breaks = 1:13, labels = paste0("Predictor", 1:13))
+check(length(crowdedXTicks(named, 1.6)$scales$get_scales("x")$breaks), 13L, "#53: named ticks are never thinned")
+check(length(crowdedXTicks(apaScales(big) + theme(axis.text.x = element_text(angle = 30)), 1.6)$scales$get_scales("x")$breaks), 6L, "#53: angled labels are not thinned")
 apaPanelIn <- Inf
+# #55: 5 bar fills can't all be 3:1 apart: a to-do says colour alone tells them apart
+bars5 <- ggplot(data.frame(x = letters[1:5], y = 1:5, g = factor(1:5)), aes(x, y, fill = g)) + geom_col() + labs(fill = "Cluster")
+check(any(grepl("5 cluster groups are told apart by colour alone", plotFacts(apaPlot(bars5))$todos)), TRUE, "#55: bars of 5 groups: a to-do")
 # #60: reference lines drawn as plain line layers in one dashed or dotted style are in the facts
 refl <- ggplot(data.frame(x = 1:3, y = 1:3), aes(x, y)) + geom_line() + geom_line(aes(y = 2), linetype = "dotted") + geom_vline(xintercept = 2, linetype = 2)
 check(plotFacts(refl)$plots[[1]]$dashedLines, c("GeomLine", "GeomVline"), "#60: dashed and dotted line layers")
