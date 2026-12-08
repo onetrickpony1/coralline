@@ -72,7 +72,9 @@
 				var text = apa.text;
 
 				// The sanitiser keeps everything the builder makes: the copy goes to the clipboard unchanged
-				if (window.coralline.cleanHTML(apa.html, "page") !== apa.html)
+				var parsed = document.createElement("template");
+				parsed.innerHTML = apa.html;  // the same markup written out again, without cleaning ("&" becomes "&amp;")
+				if (window.coralline.cleanHTML(apa.html, "page") !== parsed.innerHTML)
 					entry.problems.push("the markup check changed the APA copy");
 
 				// The change list: present, every entry with a reason, no rule with nothing to show, no markup leaking in

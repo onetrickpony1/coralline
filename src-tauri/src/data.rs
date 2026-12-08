@@ -89,14 +89,32 @@ fn label_number(json: Option<&str>) -> f64 {
     }
 }
 
+/// The longest the data may take to read and count: far more than real files need (JASP's Data Library: well under
+/// a second each). A file that takes longer just gets no sample size from its data.
+const QUERY_LIMIT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// JASP's integer code for a missing value in nominal and ordinal columns
 const MISSING_INT: i64 = i32::MIN as i64;
 
 impl Data {
     pub fn open(path: &std::path::Path) -> rusqlite::Result<Data> {
+        Self::open_within(path, QUERY_LIMIT)
+    }
+
+    /// `open`, with all of the reading (opening and every count after it) stopped after `limit`. The file's data is
+    /// a database from the file: a view in place of a table can make a query run for ever.
+    fn open_within(path: &std::path::Path, limit: std::time::Duration) -> rusqlite::Result<Data> {
         let connection = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let deadline = std::time::Instant::now() + limit;
+        connection.progress_handler(10_000, Some(move || std::time::Instant::now() > deadline));
+        connection.pragma_update(None, "trusted_schema", "OFF")?;
         let data_set: i64 = connection.query_row("SELECT id FROM DataSets ORDER BY id LIMIT 1", [], |r| r.get(0))?;
         let table = format!("DataSet_{data_set}");
+        // JASP writes the data set as a table; anything else (a view) isn't read
+        let is_table: bool = connection.query_row("SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)", [&table], |r| r.get(0))?;
+        if !is_table {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
         let stored: BTreeSet<String> = {
             let mut statement = connection.prepare(&format!("PRAGMA table_info(\"{table}\")"))?;
             let names = statement.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<_, _>>()?;
@@ -720,6 +738,30 @@ pub(crate) mod tests {
              INSERT INTO DataSet_1 VALUES (1, 1, 1.0, 2.0, 0, 'nan', 0, -1, 0), (2, 1, NULL, 3.0, 1, 1.5, 2, -1, -1), (3, 1, 2.0, 4.0, 0, 2.5, 1, 2, 1), (4, 1, 3.0, 5.0, -2147483648, 3.5, 0, 3, 0), (5, 0, 4.0, 6.0, 1, 4.5, 1, 4, 1);",
         )
         .unwrap();
+    }
+
+    #[test]
+    fn views_and_endless_queries_give_no_data() {
+        let dir = tempfile::tempdir().unwrap();
+        // a recursive view in place of the data set
+        let view = dir.path().join("view.sqlite");
+        Connection::open(&view).unwrap().execute_batch(
+            "CREATE TABLE DataSets (id INTEGER PRIMARY KEY); INSERT INTO DataSets VALUES (1);
+             CREATE VIEW DataSet_1 AS WITH RECURSIVE r(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM r) SELECT x AS Column_1 FROM r;",
+        ).unwrap();
+        assert!(Data::open(&view).is_err());
+        // a query that never ends stops at the limit
+        let endless = dir.path().join("endless.sqlite");
+        Connection::open(&endless).unwrap().execute_batch(
+            "CREATE VIEW DataSets AS WITH RECURSIVE r(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM r) SELECT id FROM r ORDER BY id DESC;",
+        ).unwrap();
+        let began = std::time::Instant::now();
+        assert!(Data::open_within(&endless, std::time::Duration::from_millis(300)).is_err());
+        assert!(began.elapsed() < std::time::Duration::from_secs(5), "{:?}", began.elapsed());
+        // and a real data set still opens
+        let db = dir.path().join("ok.sqlite");
+        sample_db(&db);
+        assert!(Data::open(&db).is_ok());
     }
 
     fn options(vars: Value, na: Option<&str>) -> Value {

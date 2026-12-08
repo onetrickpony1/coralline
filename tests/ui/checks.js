@@ -318,7 +318,17 @@
 	var clean = window.coralline.cleanHTML;
 	[
 		["<i>t</i><sub>2</sub> <em>Note.</em> p<sup>a</sup><br>", "file", null],
-		["p < .001 & 2 > 1", "file", null],
+		["p < .001 & 2 > 1", "file", "p &lt; .001 &amp; 2 &gt; 1"],
+		// table parts in file text: the renderer puts the text in a table, where they would become real cells
+		["Face<i></i><caption class=\"dropping\" style=\"opacity:1;pointer-events:auto;background:#b00020\">fake app text</caption>", "file", "Face<i></i>fake app text"],
+		["<i>x</i><td onclick=\"window.__hostile=1\" background=\"https://example.com/x.png\" style=\"background:url(https://example.com/x.png)\">y", "file", "<i>x</i>y"],
+		["<table><tr><td class=\"over-title\">c</td></tr></table>", "file", "c"],
+		["<span style=\"position/**/:fixed\">s</span>", "page", "<span>s</span>"],
+		["<span style=\"margin: -500px\">s</span>", "page", "<span>s</span>"],
+		["<span style=\"transform: translate(10px)\">s</span>", "page", "<span>s</span>"],
+		["<span style=\"inset: 0\">s</span>", "page", "<span>s</span>"],
+		["<span class=\"dropping glass\">s</span>", "page", "<span>s</span>"],
+		["<tr class=\"over-title\"><td style=\"font-size: 12pt; font-style: italic; border-top: 1pt solid black\">c</td></tr>", "page", null],
 		["Study variation <b>x</b> <mark>y</mark>", "file", null],
 		["<a href=\"https://example.com/\">link</a>", "file", "link"],
 		["<a href=\"javascript:window.__hostile=1\">x</a>", "page", "x"],
@@ -333,10 +343,12 @@
 		["<img src=\"data:image/png;base64,AAAA\" onload=\"window.__hostile=1\" alt=\"a\">", "page", "<img src=\"data:image/png;base64,AAAA\" alt=\"a\">"],
 		["<img src=\"data:image/png;base64,AAAA\">", "file", ""],
 		["<span style=\"color: red\" class=\"glass\" id=\"tables\" onclick=\"x\">s</span>", "file", "<span>s</span>"],
+		["<span style=\"color: red\">s</span>", "page", "<span>s</span>"],
 		["<span style=\"position: fixed; inset: 0\">s</span>", "page", "<span>s</span>"],
 		["<span style=\"background: url(https://example.com/x.png)\">s</span>", "page", "<span>s</span>"],
 		["<sub style=\"position: relative; left: -1ex;\">p</sub>", "page", null],
 		["<td colspan=\"2\" onmouseover=\"x\">c</td>", "page", "<td colspan=\"2\">c</td>"],
+		["<td colspan=\"2\">c</td>", "file", "c"],
 		["<svg onload=\"window.__hostile=1\"><a xlink:href=\"javascript:1\"><text>x</text></a></svg>y", "page", "y"],
 		["<math><mi xlink:href=\"javascript:1\">x</mi></math>y", "page", "y"],
 		["<noscript><p title=\"</noscript><img src=x onerror=window.__hostile=1>\">", "file", ""],
@@ -348,11 +360,11 @@
 	var hostile = { analyses: [{ id: 1, name: "TTestOneSample", title: "One Sample<img src=x onerror=\"window.__hostile=1\">", variables: ["y"], tables: [{
 		title: "One Sample T-Test<meta http-equiv=\"refresh\" content=\"0;url=file:///tmp/landed.html\">", status: "complete",
 		schema: { fields: [
-			{ name: "v", title: "Variable<style>body{background:red}</style>", type: "string" },
+			{ name: "v", title: "Variable<i></i><caption class=\"dropping\">fake</caption><style>body{background:red}</style>", type: "string" },
 			{ name: "t", title: "<i>t</i><a href=\"javascript:window.__hostile=1\">x</a>", type: "number", format: "dp:3" }
 		] },
-		data: [{ v: "y<iframe src=\"https://example.com/\"></iframe><img src=x onerror=\"window.__hostile=1\">", t: 2.5 }],
-		footnotes: [{ symbol: "<em>Note.</em>", cols: null, rows: null, text: "Footnote<base href=\"https://example.com/\"><form action=\"https://example.com/\"><button>go</button></form>"
+		data: [{ v: "y<i></i><caption class=\"dropping\" style=\"opacity:1;pointer-events:auto;background:#b00020\">fake app text</caption><iframe src=\"https://example.com/\"></iframe><img src=x onerror=\"window.__hostile=1\">", t: 2.5 }],
+		footnotes: [{ symbol: "<em>Note.</em>", cols: null, rows: null, text: "<i>x</i><td onclick=\"window.__hostile=1\" background=\"https://example.com/x.png\" style=\"background:url(https://example.com/x.png)\">Footnote<base href=\"https://example.com/\"><form action=\"https://example.com/\"><button>go</button></form>"
 			+ "<svg onload=\"window.__hostile=1\"></svg><span style=\"position:fixed;inset:0\" onclick=\"window.__hostile=1\">s</span><!-- c --><a href=\"https://example.com/\">link</a> p<sub>bonf</sub>" }]
 	}] }] };
 	window.coralline.show(hostile, "hostile.jasp");
@@ -360,6 +372,7 @@
 	expect(papers.length === 1, "hostile file: one table shown");
 	var bad = "meta, style, link, base, iframe, frame, object, embed, form, input, button, svg, math, a, script, img, template, noscript";
 	expect(papers.every(function (p) { return p.querySelectorAll(bad).length === 0; }), "hostile file: no navigating, loading or styling elements in the table");
+	expect(document.querySelectorAll("#main .dropping, #main [background], .paper caption").length === 0, "hostile file: no table parts or app classes from the file's text");
 	expect(document.querySelectorAll("meta[http-equiv], base, style, iframe").length === 0, "hostile file: no meta refresh, base, style or frame on the page");
 	expect(Array.from(document.querySelectorAll("#main *")).every(function (n) { return !Array.from(n.attributes).some(function (a) { return /^on/i.test(a.name); }); }), "hostile file: no event handlers on the page");
 	expect(papers.every(function (p) { return /Footnote/.test(p.textContent) && /link/.test(p.textContent) && /bonf/.test(p.textContent); }), "hostile file: the footnote's text is kept");

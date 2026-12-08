@@ -20,6 +20,8 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("the file's {name} unpacks to more than {} MB, more than Coralline reads (is the file damaged?)", limit >> 20)]
     TooLarge { name: String, limit: u64 },
+    #[error("the file's results hold more than {0} values, more than Coralline reads (is the file damaged?)")]
+    TooManyValues(usize),
 }
 
 /// The most Coralline unpacks from a `.jasp` file. A zip entry can claim any size, and zeros pack about 1000 to 1,
@@ -37,7 +39,79 @@ pub struct Limits {
     pub total: u64,
 }
 
-pub const LIMITS: Limits = Limits { results: 256 << 20, data: 1 << 30, picture: 64 << 20, total: 2 << 30 };
+pub const LIMITS: Limits = Limits { results: 48 << 20, data: 1 << 30, picture: 64 << 20, total: 2 << 30 };
+
+/// The most values (numbers, strings, lists, ...) analyses.json may hold. Each read value takes memory, and with
+/// short values that is up to 30 times the file's size, so the limit is on their number: JASP's Data Library holds
+/// at most 454,334 (Grand Point Average, 20 MB).
+pub const MAX_VALUES: usize = 2_000_000;
+
+/// Roughly how many values the JSON holds (commas and opening brackets outside strings): an upper bound, quick
+fn value_count(json: &[u8]) -> usize {
+    let (mut count, mut in_string, mut escaped) = (1usize, false, false);
+    for &b in json {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if b == b'\\' {
+                escaped = true;
+            } else if b == b'"' {
+                in_string = false;
+            }
+        } else {
+            match b {
+                b'"' => in_string = true,
+                b',' | b'[' | b'{' => count += 1,
+                _ => {}
+            }
+        }
+    }
+    count
+}
+
+/// analyses.json read as JSON, refused when it holds more than MAX_VALUES values
+pub fn parse_results(json: &[u8]) -> Result<Value, Error> {
+    check_values(json)?;
+    Ok(serde_json::from_slice(json)?)
+}
+
+fn check_values(json: &[u8]) -> Result<(), Error> {
+    if value_count(json) > MAX_VALUES {
+        return Err(Error::TooManyValues(MAX_VALUES));
+    }
+    Ok(())
+}
+
+/// What the app reads of each analysis; anything else in the file is skipped while reading, without being kept
+#[derive(serde::Deserialize)]
+struct Saved {
+    analyses: Option<Vec<SavedAnalysis>>,
+}
+
+#[derive(serde::Deserialize)]
+struct SavedAnalysis {
+    #[serde(default)]
+    id: Value,
+    #[serde(default)]
+    name: Value,
+    #[serde(default)]
+    title: Value,
+    #[serde(default)]
+    results: Value,
+    #[serde(default)]
+    options: Value,
+}
+
+fn parse_saved(json: &[u8]) -> Result<JaspFile, Error> {
+    check_values(json)?;
+    let saved: Saved = serde_json::from_slice(json)?;
+    let analyses = saved.analyses.ok_or(Error::NoResults)?;
+    let list = analyses
+        .into_iter()
+        .map(|a| serde_json::json!({ "id": a.id, "name": a.name, "title": a.title, "results": a.results, "options": a.options }))
+        .collect();
+    parse_analyses(&serde_json::json!({ "analyses": Value::Array(list) }))
+}
 
 impl Limits {
     /// The limit for one entry of the zip, by its name
@@ -205,7 +279,7 @@ fn read_within<R: Read + Seek>(reader: R, limits: Limits) -> Result<JaspFile, Er
             String::from_utf8_lossy(e.as_bytes()).into_owned()
         }
     };
-    let mut file = parse_analyses(&serde_json::from_str(&text)?)?;
+    let mut file = parse_saved(text.as_bytes())?;
     drop(text);
     count_samples(&mut archive, &mut file, limits.data)?;
     Ok(file)
@@ -544,7 +618,7 @@ mod tests {
     #[test]
     fn the_real_limits_leave_room_for_large_files() {
         // JASP's Data Library: analyses.json up to 20 MB, internal.sqlite up to 4 MB, a picture up to 12 MB
-        assert!(LIMITS.results >= 200 << 20 && LIMITS.data >= 1 << 30 && LIMITS.picture >= 60 << 20);
+        assert!(LIMITS.results >= 40 << 20 && LIMITS.data >= 1 << 30 && LIMITS.picture >= 60 << 20);
         assert!(LIMITS.total >= LIMITS.results + LIMITS.data);
         assert!(read(Cursor::new(bomb("internal.sqlite", 1 << 20))).is_ok());
     }
@@ -566,6 +640,20 @@ mod tests {
         let file = read(buffer).unwrap();
         assert_eq!(file.analyses[0].title, "Caf\u{fffd}");
         assert_eq!(file.analyses[0].tables.len(), 1);
+    }
+
+    #[test]
+    fn results_with_too_many_values_are_refused() {
+        // 2 bytes per value: within the size limit, but read into memory it would take about 30 times that
+        let mut text = br#"{ "analyses": [{ "id": 1, "name": "X", "title": "X", "results": {}, "userData": ["#.to_vec();
+        text.extend(std::iter::repeat_n(b"0,".as_slice(), MAX_VALUES).flatten());
+        text.extend_from_slice(b"0] }] }");
+        assert!(matches!(parse_saved(&text), Err(Error::TooManyValues(_))));
+        assert!(matches!(parse_results(&text), Err(Error::TooManyValues(_))));
+        // strings with commas and brackets in them aren't counted, and other keys are skipped
+        let text = br#"{ "analyses": [{ "id": 1, "name": "X", "title": "a, [b] {c} \", d", "progress": [1, 2], "results": {} }] }"#;
+        assert_eq!(value_count(text), 11);
+        assert_eq!(parse_saved(text).unwrap().analyses[0].title, "a, [b] {c} \", d");
     }
 
     #[test]

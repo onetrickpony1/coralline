@@ -13,9 +13,13 @@ struct Clipboard(Mutex<Option<arboard::Clipboard>>);
 /// A file given on the command line, opened once the window is ready
 struct InitialFile(Mutex<Option<PathBuf>>);
 
+/// Reads a file off the window's thread, so a large one doesn't freeze the window
 #[tauri::command]
-fn open_jasp(path: String, names: State<PageNames>) -> Result<jasp::JaspFile, String> {
-    jasp::read_path(&names.from_page(&path)).map_err(|e| e.to_string())
+async fn open_jasp(path: String, names: State<'_, PageNames>) -> Result<jasp::JaspFile, String> {
+    let path = names.from_page(&path);
+    tauri::async_runtime::spawn_blocking(move || jasp::read_path(&path).map_err(|e| e.to_string()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Whether plots can be redrawn as APA figures here (JASP installed in a way Coralline can use)
@@ -350,11 +354,13 @@ fn open_link(url: String) -> Result<(), String> {
 /// The window only ever shows the app's own page. Markup from a file is cleaned before it is shown, but should a
 /// link, form or meta refresh get through anyway, this stops the window from leaving the app.
 fn own_page(url: &tauri::Url) -> bool {
-    match url.scheme() {
-        "tauri" => url.host_str() == Some("localhost"),               // Linux and macOS
-        "http" | "https" => url.host_str() == Some("tauri.localhost"), // Windows
-        _ => false,
-    }
+    let host = match url.scheme() {
+        "tauri" => "localhost",                // Linux and macOS
+        "http" | "https" => "tauri.localhost", // Windows
+        _ => return false,
+    };
+    // no port and no user name: only the address the app itself is served from
+    url.host_str() == Some(host) && url.port().is_none() && url.username().is_empty() && url.password().is_none()
 }
 
 fn allowed_link(url: &str) -> bool {
@@ -433,6 +439,9 @@ mod tests {
         assert!(!page("file:///tmp/landed.html"));
         assert!(!page("https://example.com/"));
         assert!(!page("http://tauri.localhost.example.com/"));
+        assert!(!page("http://tauri.localhost:8080/"));
+        assert!(!page("tauri://localhost:1234/"));
+        assert!(!page("http://user@tauri.localhost/"));
         assert!(!page("tauri://example.com/"));
         assert!(!page("data:text/html,hi"));
         assert!(!page("about:blank"));

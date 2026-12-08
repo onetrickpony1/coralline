@@ -59,97 +59,120 @@
 	// Titles, notes, footnotes and cells in a .jasp file are HTML, and they reach the page and the clipboard as HTML.
 	// A file can hold any markup, so only the formatting JASP and the APA builder use is kept: anything that could
 	// leave the app (links, forms, meta refresh, base), load something (frames, objects, images from the file) or
-	// restyle the window (style, link, style attributes from the file) is removed, and so is every event handler.
-	// "file" is for strings read from the file (before JASP's renderer and the APA builder see them): text formatting
-	// only, no attributes but colspan and rowspan. "page" is for what the builder made from them, which also carries
-	// its own classes, inline styles and the figure's picture (a data URI).
+	// restyle the window (style, link, style attributes and classes from the file) is removed, and so is every event
+	// handler. "file" is for strings read from the file, before JASP's renderer and the APA builder see them: text
+	// formatting only, without attributes. Table parts are unwrapped too: the renderer puts the text inside a table,
+	// where a <td> or <caption> would become a real cell. "page" is for what the builder made from them: tables, its
+	// own classes and inline styles (only the properties it writes), and the figure's picture (a data URI).
 	const markup = (function () {
-		const text = ["b", "i", "em", "strong", "u", "s", "sub", "sup", "small", "br", "span", "p", "div", "mark",
-			"table", "caption", "colgroup", "col", "thead", "tbody", "tfoot", "tr", "td", "th"];
-		const kept = { file: new Set(text), page: new Set(text.concat(["img"])) };
-		// Removed with everything inside them; other tags (a, font, unknown ones) are unwrapped, keeping their text
+		const inline = ["b", "i", "em", "strong", "u", "s", "sub", "sup", "small", "br", "span", "p", "div", "mark"];
+		const tables = ["table", "caption", "colgroup", "col", "thead", "tbody", "tfoot", "tr", "td", "th"];
+		const kept = { file: new Set(inline), page: new Set(inline.concat(tables, ["img"])) };
+		// Removed with everything inside them; other tags (a, font, table parts in file text, unknown ones) are
+		// unwrapped, keeping their text
 		const dropped = new Set(["script", "style", "link", "meta", "base", "title", "head", "iframe", "frame", "frameset",
 			"object", "embed", "applet", "param", "portal", "form", "input", "button", "select", "option", "optgroup",
 			"textarea", "datalist", "dialog", "svg", "math", "template", "slot",
 			"noscript", "noembed", "noframes", "xmp", "plaintext", "listing", "audio", "video", "source", "track",
 			"picture", "canvas", "map", "area", "img", "image"]);
 		const xhtml = "http://www.w3.org/1999/xhtml";
-		// CSS that could load something, run something or move text over the window
-		const badStyle = /url\s*\(|image-set|image\s*\(|expression|javascript|@import|behaviou?r|binding|\\|<|position\s*:(?!\s*(relative|static)\s*(;|$))|z-index/i;
-		const keepAttribute = function (profile, tag, name, value) {
-			if (name === "colspan" || name === "rowspan")
-				return /^\s*\d{1,4}\s*$/.test(value);
+		// The CSS the builder writes (tables/corpus: every property in its copies), each with the values it uses:
+		// lengths that are never negative, colours, keywords and font names. Nothing can load, move or cover anything.
+		const value = /^[\w\s.,#%'"-]*$/;
+		const length = /^(\s*(\d+(\.\d+)?(pt|px|in|em|ex|%)?|0|auto|transparent|none|solid|black|#[0-9a-f]{3,6})\s*)+$/i;
+		const properties = {
+			"width": length, "height": length, "padding": length, "margin": length, "line-height": length,
+			"font-family": value, "font-size": length, "font-weight": /^(normal|bold|\d{3})$/, "font-style": /^(normal|italic)$/,
+			"background": /^(transparent|#[0-9a-f]{3,6}|none)$/i, "background-color": /^(transparent|#[0-9a-f]{3,6})$/i,
+			"mso-highlight": /^[a-z]+$/i, "border-collapse": /^collapse$/,
+			"border-top": length, "border-bottom": length, "border-left": length, "border-right": length,
+			"vertical-align": /^(top|middle|bottom|baseline)$/, "text-align": /^(left|center|right|justify)$/,
+			"white-space": /^(normal|nowrap)$/, "display": /^(block|inline|inline-block)$/,
+			"position": /^relative$/, "left": /^-?[01](\.\d+)?ex$/   // JASP's ηp: a subscript nudged left by 1ex
+		};
+		const classes = new Set(["over-title", "over-title-space", "text"]);
+		const cleanStyle = function (style) {
+			const kept = [];
+			for (const part of style.replace(/\/\*[\s\S]*?(\*\/|$)/g, " ").split(";")) {
+				const colon = part.indexOf(":");
+				if (colon === -1) {
+					if (part.trim() !== "")
+						return null;
+					continue;
+				}
+				const name = part.slice(0, colon).trim().toLowerCase(), v = part.slice(colon + 1).trim();
+				if (!Object.prototype.hasOwnProperty.call(properties, name) || !value.test(v) || !properties[name].test(v))
+					return null;
+				kept.push(name);
+			}
+			return kept;
+		};
+		const keepAttribute = function (profile, tag, name, v) {
 			if (profile !== "page")
 				return false;
-			if (name === "class" || name === "width" || name === "height" || name === "alt" || name === "title" || name === "align" || name === "valign" || /^data-apa-[a-z-]+$/.test(name))
+			if (name === "colspan" || name === "rowspan")
+				return /^\s*\d{1,4}\s*$/.test(v);
+			if (name === "width" || name === "height")
+				return /^\s*\d+(\.\d+)?\s*$/.test(v);
+			if (name === "alt" || name === "title" || name === "data-apa-todo")
 				return true;
+			if (name === "class")
+				return v.split(/\s+/).every(function (c) { return c === "" || classes.has(c); });
 			if (name === "style")
-				return !badStyle.test(value);
+				return cleanStyle(v) !== null;
 			if (name === "src")
-				return tag === "img" && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=\s]*$/.test(value);
+				return tag === "img" && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=\s]*$/.test(v);
 			return false;
 		};
-		// Cleans the children of node in place; true when something was taken out
+		// Cleans the children of node in place
 		const cleanChildren = function (node, profile) {
-			let changed = false;
 			for (let child = node.firstChild; child; ) {
 				const next = child.nextSibling;
 				if (child.nodeType === 1) {
 					const tag = child.localName;
-					if (child.namespaceURI !== xhtml || (dropped.has(tag) && !kept[profile].has(tag))) {
+					if (child.namespaceURI !== xhtml || (dropped.has(tag) && !kept[profile].has(tag)))
 						child.remove();
-						changed = true;
-					}
 					else {
-						if (cleanChildren(child, profile))
-							changed = true;
+						cleanChildren(child, profile);
 						if (kept[profile].has(tag)) {
 							for (const attribute of Array.from(child.attributes)) {
-								if (!keepAttribute(profile, tag, attribute.name.toLowerCase(), attribute.value)) {
+								if (!keepAttribute(profile, tag, attribute.name.toLowerCase(), attribute.value))
 									child.removeAttribute(attribute.name);
-									changed = true;
-								}
 							}
-							if (tag === "img" && !child.hasAttribute("src")) {
+							if (tag === "img" && !child.hasAttribute("src"))
 								child.remove();
-								changed = true;
-							}
 						}
 						else {
 							while (child.firstChild)
 								node.insertBefore(child.firstChild, child);
 							child.remove();
-							changed = true;
 						}
 					}
 				}
-				else if (child.nodeType !== 3) {  // comments and the like
+				else if (child.nodeType !== 3)  // comments and the like
 					child.remove();
-					changed = true;
-				}
 				child = next;
 			}
-			return changed;
 		};
-		// The markup parsed without running or loading anything (a template's content is inert), then cleaned
+		// The markup parsed without running or loading anything (a template's content is inert), then cleaned.
+		// The template's parse is what counts: a string is never used as it came, since another parse (in a table,
+		// say) can read the same text differently.
 		const parse = function (html, profile) {
 			const template = document.createElement("template");
 			template.innerHTML = html === undefined || html === null ? "" : String(html);
-			const changed = cleanChildren(template.content, profile);
-			return { template: template, changed: changed };
+			cleanChildren(template.content, profile);
+			return template;
 		};
-		// A clean string. Markup with nothing to remove comes back exactly as it was, so files without hostile markup
-		// give the same tables, byte for byte.
+		// A clean string: what is left, written out again
 		const clean = function (html, profile) {
 			const s = html === undefined || html === null ? "" : String(html);
 			if (s.indexOf("<") === -1)
 				return s;
-			const parsed = parse(s, profile || "page");
-			return parsed.changed ? parsed.template.innerHTML : s;
+			return parse(s, profile || "page").innerHTML;
 		};
 		// Puts clean markup into node, as nodes (never parsed a second time)
 		const fill = function (node, html) {
-			node.replaceChildren(parse(html, "page").template.content);
+			node.replaceChildren(parse(html, "page").content);
 		};
 		// Every string in a file's data (titles, notes, footnotes, cells, options) cleaned in place; done once per object
 		const done = new WeakSet();

@@ -267,7 +267,7 @@ fn add_trust(jasp: &Path, figures: &mut serde_json::Value) {
         .ok()
         .and_then(|f| zip::ZipArchive::new(f).ok())
         .and_then(|mut a| crate::jasp::read_entry(&mut a, "analyses.json").ok().flatten())
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .and_then(|bytes| crate::jasp::parse_results(&bytes).ok())
         .unwrap_or_default();
     let rerun = figures.get("rerun").cloned().unwrap_or_default();
     let analyses = figures.get("analyses").cloned().unwrap_or_default();
@@ -498,11 +498,12 @@ fn add_originals(jasp: &Path, figures: &mut serde_json::Value) {
     let Ok(file) = std::fs::File::open(jasp) else { return };
     let Ok(mut archive) = zip::ZipArchive::new(file) else { return };
     let analyses: serde_json::Value = match crate::jasp::read_entry(&mut archive, "analyses.json") {
-        Ok(Some(bytes)) => serde_json::from_slice(&bytes).unwrap_or_default(),
+        Ok(Some(bytes)) => crate::jasp::parse_results(&bytes).unwrap_or_default(),
         _ => return,
     };
-    // JASP's pictures go to the window as data URIs: each within the picture limit, all of them within MAX_PICTURES
-    let mut budget = MAX_PICTURES;
+    // JASP's pictures go to the window as data URIs: each within the picture limit, all of them within MAX_PICTURES.
+    // Every use counts, also of an entry several plots point at: each use is another copy sent to the window.
+    let mut budget = Pictures { left: MAX_PICTURES, read: std::collections::HashMap::new() };
     let Some(list) = figures.get_mut("figures").and_then(|f| f.as_array_mut()) else { return };
     let saved = analyses.get("analyses").and_then(|a| a.as_array()).map(Vec::as_slice).unwrap_or_default();
     let of = |f: &serde_json::Value| f.get("analysis").and_then(|a| a.as_u64()).unwrap_or(0) as usize;
@@ -562,17 +563,33 @@ fn same_letters(a: &str, b: &str) -> bool {
 }
 
 /// The most picture data one file's figures may bring back from JASP's saved plots
-const MAX_PICTURES: u64 = 512 << 20;
+const MAX_PICTURES: u64 = 128 << 20;
 
-fn attach<R: std::io::Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>, figure: &mut serde_json::Value, image: &serde_json::Value, budget: &mut u64) {
+/// What is left of MAX_PICTURES, and the pictures already read (each entry is unpacked once)
+struct Pictures {
+    left: u64,
+    read: std::collections::HashMap<String, Option<(u64, std::rc::Rc<str>)>>,
+}
+
+fn attach<R: std::io::Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>, figure: &mut serde_json::Value, image: &serde_json::Value, budget: &mut Pictures) {
     let Some(path) = image.get("data").and_then(|d| d.as_str()) else { return };
-    let Ok(mut entry) = archive.by_name(path) else { return };
-    let mut bytes = Vec::new();
-    match crate::jasp::copy_capped(&mut entry, crate::jasp::LIMITS.picture.min(*budget), &mut bytes) {
-        Ok(n) if n > 0 => *budget -= n,
-        _ => return,  // too large or unreadable: the figure is left without JASP's picture
+    if !budget.read.contains_key(path) {
+        let mut bytes = Vec::new();
+        let read = archive
+            .by_name(path)
+            .ok()
+            .and_then(|mut entry| crate::jasp::copy_capped(&mut entry, crate::jasp::LIMITS.picture.min(budget.left), &mut bytes).ok())
+            .filter(|&n| n > 0)
+            .map(|n| (n, std::rc::Rc::from(format!("data:image/png;base64,{}", base64(&bytes)))));
+        budget.read.insert(path.to_string(), read);
     }
-    figure["original"] = serde_json::Value::String(format!("data:image/png;base64,{}", base64(&bytes)));
+    // too large, unreadable or over what is left: the figure is left without JASP's picture
+    let Some(Some((size, uri))) = budget.read.get(path).cloned() else { return };
+    if size > budget.left {
+        return;
+    }
+    budget.left -= size;
+    figure["original"] = serde_json::Value::String(uri.to_string());
     // JASP's size in CSS pixels (72 per inch), on the same scale as figures.R: a 530 px plot becomes 5 in
     let scale = 5.0 / (530.0 / 72.0);
     for (key, out) in [("width", "originalWidthIn"), ("height", "originalHeightIn")] {
@@ -757,6 +774,32 @@ mod tests {
         assert_eq!(arg(b"/tmp/back\\slash"), b"--filesystem=/tmp/back\\\\slash");
         assert_eq!(arg("/tmp/Ħarsa 'q\"/é".as_bytes()), "--filesystem=/tmp/Ħarsa 'q\"/é".as_bytes());
         assert_eq!(arg(b"/tmp/\xff\xfe"), b"--filesystem=/tmp/\xff\xfe", "not UTF-8");
+    }
+
+    #[test]
+    fn pictures_that_many_plots_share_count_for_each_plot() {
+        use std::io::Write;
+        // twenty plots all pointing at one 16 MB picture (zeros, a few kilobytes packed): only 128 MB of them come back
+        let mut results = serde_json::Map::new();
+        for i in 0..20 {
+            results.insert(format!("p{i}"), json!({ "title": "P", "data": "p.png" }));
+        }
+        let analyses = json!({ "analyses": [{ "name": "Descriptives", "results": results }] });
+        let path = std::env::temp_dir().join(format!("coralline-shared-picture-{}.jasp", std::process::id()));
+        {
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+            z.start_file("analyses.json", options).unwrap();
+            z.write_all(analyses.to_string().as_bytes()).unwrap();
+            z.start_file("p.png", options).unwrap();
+            z.write_all(&vec![0u8; 16 << 20]).unwrap();
+            z.finish().unwrap();
+        }
+        let mut figures = json!({ "figures": [] });
+        super::add_originals(&path, &mut figures);
+        std::fs::remove_file(&path).unwrap();
+        let with_picture = figures["figures"].as_array().unwrap().iter().filter(|f| f.get("original").is_some()).count();
+        assert_eq!(with_picture, (super::MAX_PICTURES / (16 << 20)) as usize);
     }
 
     /// A .jasp holding one analysis with one table (`v`) and one saved plot
