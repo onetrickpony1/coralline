@@ -30,7 +30,7 @@ General rules are in the owner's dev-conventions. This file holds only this proj
 - Licence is AGPL-3.0-or-later, not the usual GPL-3.0-or-later: the vendored code is JASP's (AGPL-3.0).
 - Don't commit `.jasp` files or their JSON dumps. Test fixtures stay local (`tests/ui/fixtures/`, ignored). Use JASP's example data, never the owner's own files.
 - The interface must keep working in a plain browser (no `window.__TAURI__`): that is how `tests/ui/run.sh` tests it.
-- The Content Security Policy allows only local scripts. Table titles and notes come from the file and are inserted as HTML, so don't loosen it.
+- The Content Security Policy allows only local scripts. Table titles and notes come from the file and are inserted as HTML, so don't loosen it. Every string from the file (and from the figures run) goes through `markup.cleanData` in `app.js` before the builder sees it, and HTML only reaches the page through `markup.fill` and the clipboard through `clipboardHTML`: never assign `innerHTML` directly. New formatting the builder emits must be on the allow-list there (the corpus check fails otherwise). `own_page` in app.rs keeps the window on the app's page.
 
 ## Tests
 

@@ -19,7 +19,7 @@ page.write_text(html, encoding="utf-8")
 PY
 chrome=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium)
 profile=$(mktemp -d)
-dom=$(timeout 120 "$chrome" --headless=new --disable-gpu --no-first-run --user-data-dir="$profile" --allow-file-access-from-files --dump-dom "file://$page" 2>/dev/null)
+dom=$(timeout 120 "$chrome" --headless=new --disable-gpu --no-first-run --user-data-dir="$profile" --allow-file-access-from-files --virtual-time-budget=10000 --dump-dom "file://$page" 2>/dev/null)
 rm -rf "$profile" "$page"
 printf '%s' "$dom" | python3 -I -c '
 import html, json, re, sys

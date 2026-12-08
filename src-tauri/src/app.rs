@@ -347,6 +347,16 @@ fn open_link(url: String) -> Result<(), String> {
     Ok(())
 }
 
+/// The window only ever shows the app's own page. Markup from a file is cleaned before it is shown, but should a
+/// link, form or meta refresh get through anyway, this stops the window from leaving the app.
+fn own_page(url: &tauri::Url) -> bool {
+    match url.scheme() {
+        "tauri" => url.host_str() == Some("localhost"),               // Linux and macOS
+        "http" | "https" => url.host_str() == Some("tauri.localhost"), // Windows
+        _ => false,
+    }
+}
+
 fn allowed_link(url: &str) -> bool {
     url == "https://github.com/onetrickpony1"
         || url == "https://github.com/onetrickpony1/coralline/issues/new"
@@ -412,6 +422,21 @@ mod tests {
         assert!(!super::allowed_link("https://evil.example/?https://github.com/onetrickpony1"));
         assert!(!super::allowed_link("https://github.com/onetrickpony1/coralline/issues/new?x=\" a\""));
         assert!(!super::allowed_link("file:///etc/passwd"));
+    }
+
+    #[test]
+    fn the_window_stays_on_the_apps_own_page() {
+        let page = |s: &str| super::own_page(&s.parse().unwrap());
+        assert!(page("tauri://localhost/index.html"));
+        assert!(page("tauri://localhost/"));
+        assert!(page("http://tauri.localhost/index.html"));
+        assert!(!page("file:///tmp/landed.html"));
+        assert!(!page("https://example.com/"));
+        assert!(!page("http://tauri.localhost.example.com/"));
+        assert!(!page("tauri://example.com/"));
+        assert!(!page("data:text/html,hi"));
+        assert!(!page("about:blank"));
+        assert!(!page("javascript:alert(1)"));
     }
 
     #[test]
@@ -491,6 +516,7 @@ pub fn run(file: Option<PathBuf>) {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri::plugin::Builder::<tauri::Wry>::new("stay-in-app").on_navigation(|_, url| own_page(url)).build())
         .manage(Clipboard(Mutex::new(None)))
         .manage(InitialFile(Mutex::new(file)))
         .manage(PageNames::default())

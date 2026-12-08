@@ -54,6 +54,125 @@
 		recent: settings.read("recent", []).filter(function (p) { return typeof p === "string"; })
 	};
 
+	// ---- Markup from the file ----
+
+	// Titles, notes, footnotes and cells in a .jasp file are HTML, and they reach the page and the clipboard as HTML.
+	// A file can hold any markup, so only the formatting JASP and the APA builder use is kept: anything that could
+	// leave the app (links, forms, meta refresh, base), load something (frames, objects, images from the file) or
+	// restyle the window (style, link, style attributes from the file) is removed, and so is every event handler.
+	// "file" is for strings read from the file (before JASP's renderer and the APA builder see them): text formatting
+	// only, no attributes but colspan and rowspan. "page" is for what the builder made from them, which also carries
+	// its own classes, inline styles and the figure's picture (a data URI).
+	const markup = (function () {
+		const text = ["b", "i", "em", "strong", "u", "s", "sub", "sup", "small", "br", "span", "p", "div", "mark",
+			"table", "caption", "colgroup", "col", "thead", "tbody", "tfoot", "tr", "td", "th"];
+		const kept = { file: new Set(text), page: new Set(text.concat(["img"])) };
+		// Removed with everything inside them; other tags (a, font, unknown ones) are unwrapped, keeping their text
+		const dropped = new Set(["script", "style", "link", "meta", "base", "title", "head", "iframe", "frame", "frameset",
+			"object", "embed", "applet", "param", "portal", "form", "input", "button", "select", "option", "optgroup",
+			"textarea", "datalist", "dialog", "svg", "math", "template", "slot",
+			"noscript", "noembed", "noframes", "xmp", "plaintext", "listing", "audio", "video", "source", "track",
+			"picture", "canvas", "map", "area", "img", "image"]);
+		const xhtml = "http://www.w3.org/1999/xhtml";
+		// CSS that could load something, run something or move text over the window
+		const badStyle = /url\s*\(|image-set|image\s*\(|expression|javascript|@import|behaviou?r|binding|\\|<|position\s*:(?!\s*(relative|static)\s*(;|$))|z-index/i;
+		const keepAttribute = function (profile, tag, name, value) {
+			if (name === "colspan" || name === "rowspan")
+				return /^\s*\d{1,4}\s*$/.test(value);
+			if (profile !== "page")
+				return false;
+			if (name === "class" || name === "width" || name === "height" || name === "alt" || name === "title" || name === "align" || name === "valign" || /^data-apa-[a-z-]+$/.test(name))
+				return true;
+			if (name === "style")
+				return !badStyle.test(value);
+			if (name === "src")
+				return tag === "img" && /^data:image\/(png|jpeg|gif|webp);base64,[A-Za-z0-9+/=\s]*$/.test(value);
+			return false;
+		};
+		// Cleans the children of node in place; true when something was taken out
+		const cleanChildren = function (node, profile) {
+			let changed = false;
+			for (let child = node.firstChild; child; ) {
+				const next = child.nextSibling;
+				if (child.nodeType === 1) {
+					const tag = child.localName;
+					if (child.namespaceURI !== xhtml || (dropped.has(tag) && !kept[profile].has(tag))) {
+						child.remove();
+						changed = true;
+					}
+					else {
+						if (cleanChildren(child, profile))
+							changed = true;
+						if (kept[profile].has(tag)) {
+							for (const attribute of Array.from(child.attributes)) {
+								if (!keepAttribute(profile, tag, attribute.name.toLowerCase(), attribute.value)) {
+									child.removeAttribute(attribute.name);
+									changed = true;
+								}
+							}
+							if (tag === "img" && !child.hasAttribute("src")) {
+								child.remove();
+								changed = true;
+							}
+						}
+						else {
+							while (child.firstChild)
+								node.insertBefore(child.firstChild, child);
+							child.remove();
+							changed = true;
+						}
+					}
+				}
+				else if (child.nodeType !== 3) {  // comments and the like
+					child.remove();
+					changed = true;
+				}
+				child = next;
+			}
+			return changed;
+		};
+		// The markup parsed without running or loading anything (a template's content is inert), then cleaned
+		const parse = function (html, profile) {
+			const template = document.createElement("template");
+			template.innerHTML = html === undefined || html === null ? "" : String(html);
+			const changed = cleanChildren(template.content, profile);
+			return { template: template, changed: changed };
+		};
+		// A clean string. Markup with nothing to remove comes back exactly as it was, so files without hostile markup
+		// give the same tables, byte for byte.
+		const clean = function (html, profile) {
+			const s = html === undefined || html === null ? "" : String(html);
+			if (s.indexOf("<") === -1)
+				return s;
+			const parsed = parse(s, profile || "page");
+			return parsed.changed ? parsed.template.innerHTML : s;
+		};
+		// Puts clean markup into node, as nodes (never parsed a second time)
+		const fill = function (node, html) {
+			node.replaceChildren(parse(html, "page").template.content);
+		};
+		// Every string in a file's data (titles, notes, footnotes, cells, options) cleaned in place; done once per object
+		const done = new WeakSet();
+		const cleanData = function (value) {
+			if (Array.isArray(value)) {
+				for (let i = 0; i < value.length; i++)
+					value[i] = typeof value[i] === "string" ? clean(value[i], "file") : cleanData(value[i]);
+			}
+			else if (value && typeof value === "object" && !done.has(value)) {
+				done.add(value);
+				for (const key of Object.keys(value))
+					value[key] = typeof value[key] === "string" ? clean(value[key], "file") : cleanData(value[key]);
+			}
+			return value;
+		};
+		return { clean: clean, fill: fill, cleanData: cleanData };
+	})();
+
+	// HTML for the clipboard: the builder's markup, cleaned again so nothing from the file reaches Word
+	function clipboardHTML(html) {
+		return apaClipboardHTML(markup.clean(html, "page"));
+	}
+
 	// ---- Building the APA tables ----
 
 	function usable(t) { return !!(t && t.schema && t.data && t.data.length > 0 && t.status !== "error"); }
@@ -202,6 +321,7 @@
 	// Returns [{ title, items: [{ key, number, title, apa | error | failed, left, check }] }]. Tables are numbered across
 	// the whole file, from the first number set for this file, skipping tables left out of the report.
 	function build(file, firstNumber) {
+		markup.cleanData(file);
 		const prefs = fileSettings();
 		let number = (firstNumber || prefs.start) - 1;
 		const seen = {};
@@ -803,7 +923,7 @@
 		}
 
 		const paper = el("div", { class: "paper" });
-		paper.innerHTML = item.apa.html;
+		markup.fill(paper, item.apa.html);
 		node.appendChild(el("div", { class: "tray" }, [paper]));
 
 		const changes = el("section", { class: "changes", id: id + "-changes", "aria-label": "What changed in " + numberText });
@@ -883,7 +1003,7 @@
 	// Help for a to-do, with an example from the table itself where possible
 	function todoHelp(kind, text, item) {
 		const parts = [];
-		const p = function (html) { const node = el("p"); node.innerHTML = html; parts.push(node); };
+		const p = function (html) { const node = el("p"); markup.fill(node, html); parts.push(node); };
 		const esc = function (t) { return _apaEscape(String(t)); };
 		// Variables in the table's order. Short names the table asks to write out ("drp") become a prompt for the
 		// words, so the example is never copied with the code in it.
@@ -995,10 +1115,10 @@
 			if (html === "")
 				span.textContent = empty;
 			else
-				span.innerHTML = html;  // table content, inserted like the preview itself
+				markup.fill(span, html);  // table content, inserted like the preview itself
 			return span;
 		};
-		const plainOf = function (html) { const d = document.createElement("div"); d.innerHTML = html; return d.textContent; };
+		const plainOf = function (html) { const d = document.createElement("div"); markup.fill(d, html); return d.textContent; };
 		const list = el("ol", { class: "rules" });
 		for (const change of changes) {
 			const facts = [];
@@ -1398,7 +1518,7 @@
 				if (token !== figures.token)
 					return;  // another file, or a newer save, took over
 				figures.status = "done";
-				figures.data = data;
+				figures.data = markup.cleanData(data);  // titles and notes from the file and from R
 				renderFigures();
 			}, function (e) {
 				if (token !== figures.token)
@@ -1503,12 +1623,12 @@
 		else
 			node.appendChild(el("div", { class: "todo ready", text: "Nothing to add. Ready to paste." }));
 		const paper = el("div", { class: "paper" });
-		paper.innerHTML = item.apa.html;
+		markup.fill(paper, item.apa.html);
 		node.appendChild(el("div", { class: "tray" }, [paper]));
 		// C copies the figure, T its text only (title, note and to-dos, without the picture)
 		item.copyFigure = function (asText) {
 			setCurrent(id);
-			copyRaw(asText ? null : apaClipboardHTML(item.apa.html), item.apa.text).then(function () {
+			copyRaw(asText ? null : clipboardHTML(item.apa.html), item.apa.text).then(function () {
 				markCopied(item);
 				if (!asText) {
 					swapLabel(button, [tick(), "Copied"], function () { button.classList.remove("primary"); button.classList.add("done"); });
@@ -1640,7 +1760,7 @@
 			return;
 		}
 		setCurrent(item.id);
-		copyRaw(asText ? null : apaClipboardHTML(item.apa.html), item.apa.text).then(function () {
+		copyRaw(asText ? null : clipboardHTML(item.apa.html), item.apa.text).then(function () {
 			markCopied(item);
 			const button = item.button;
 			if (!asText && button) {
@@ -1667,7 +1787,7 @@
 		}
 		const html = items.map(function (i) { return i.apa.html; }).join('<p style="' + apaTextStyle + '; margin: 0pt;">&nbsp;</p>');  // a blank line in the copy's font
 		const text = items.map(function (i) { return i.apa.text; }).join("\n\n");
-		copyRaw(asText ? null : apaClipboardHTML(html), text).then(function () {
+		copyRaw(asText ? null : clipboardHTML(html), text).then(function () {
 			items.forEach(markCopied);
 			const left = items.reduce(function (n, i) { return n + i.apa.todo.length; }, 0);
 			toast(plural(items.length, "table", "tables") + " copied" + (asText ? " as plain text" : "") + ". " + (left > 0 ? "Paste them, then finish the " + highlightedParts(left) + "." : "Paste them into your document."));
@@ -2220,9 +2340,9 @@
 		resetFigures();
 		if (data) {
 			figures.status = "done";
-			figures.data = data;
+			figures.data = markup.cleanData(data);
 		}
 		renderFigures();
 	};
-	window.coralline = { build: build, show: show, state: state, showFigures: showFigures };
+	window.coralline = { build: build, show: show, state: state, showFigures: showFigures, cleanHTML: markup.clean, cleanData: markup.cleanData };
 })();

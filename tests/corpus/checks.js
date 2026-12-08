@@ -71,6 +71,10 @@
 				entry.jasp = item.plain ? item.plain.outerHTML : "";
 				var text = apa.text;
 
+				// The sanitiser keeps everything the builder makes: the copy goes to the clipboard unchanged
+				if (window.coralline.cleanHTML(apa.html, "page") !== apa.html)
+					entry.problems.push("the markup check changed the APA copy");
+
 				// The change list: present, every entry with a reason, no rule with nothing to show, no markup leaking in
 				if (!Array.isArray(apa.changes) || apa.changes.length === 0)
 					entry.problems.push("no change list");

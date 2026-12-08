@@ -313,5 +313,60 @@
 	expect(document.querySelectorAll(".side a").length === document.querySelectorAll(".card").length, "one sidebar link per card");
 	out.missingN = [].concat.apply([], Object.keys(byName).map(function (f) { return [].concat.apply([], byName[f].map(function (g) { return g.items.filter(function (i) { return i.apa && /add sample size|sample sizes differ/.test(i.apa.text); }).map(function (i) { return f + " / " + g.title + " / " + i.title; }); })); }));
 	out.stubs = [].concat.apply([], Object.keys(byName).map(function (f) { return [].concat.apply([], byName[f].map(function (g) { return g.items.filter(function (i) { return i.apa; }).map(function (i) { var lines = i.apa.text.split("\n"); var head = lines.slice(2).find(function (l) { return !/^\t/.test(l); }) || ""; return f + " / " + i.title + ": " + head.split("\t").slice(0, 2).join(" | "); }); })); }));
-	document.getElementById("result").textContent = JSON.stringify(out);
+
+	// Hostile markup in a file: nothing may navigate, restyle the window, load anything or run a handler
+	var clean = window.coralline.cleanHTML;
+	[
+		["<i>t</i><sub>2</sub> <em>Note.</em> p<sup>a</sup><br>", "file", null],
+		["p < .001 & 2 > 1", "file", null],
+		["Study variation <b>x</b> <mark>y</mark>", "file", null],
+		["<a href=\"https://example.com/\">link</a>", "file", "link"],
+		["<a href=\"javascript:window.__hostile=1\">x</a>", "page", "x"],
+		["Type III<meta http-equiv=\"refresh\" content=\"1;url=file:///tmp/landed.html\">", "file", "Type III"],
+		["a<base href=\"https://example.com/\">b", "file", "ab"],
+		["<style>body{background:red}</style>x", "file", "x"],
+		["<link rel=\"stylesheet\" href=\"https://example.com/x.css\">x", "page", "x"],
+		["<iframe src=\"https://example.com/\"></iframe><object data=\"x\"></object><embed src=\"x\">x", "page", "x"],
+		["<form action=\"https://example.com/\"><button formaction=\"https://example.com/\">go</button><input></form>x", "page", "x"],
+		["<img src=x onerror=\"window.__hostile=1\">x", "file", "x"],
+		["<img src=x onerror=\"window.__hostile=1\">x", "page", "x"],
+		["<img src=\"data:image/png;base64,AAAA\" onload=\"window.__hostile=1\" alt=\"a\">", "page", "<img src=\"data:image/png;base64,AAAA\" alt=\"a\">"],
+		["<img src=\"data:image/png;base64,AAAA\">", "file", ""],
+		["<span style=\"color: red\" class=\"glass\" id=\"tables\" onclick=\"x\">s</span>", "file", "<span>s</span>"],
+		["<span style=\"position: fixed; inset: 0\">s</span>", "page", "<span>s</span>"],
+		["<span style=\"background: url(https://example.com/x.png)\">s</span>", "page", "<span>s</span>"],
+		["<sub style=\"position: relative; left: -1ex;\">p</sub>", "page", null],
+		["<td colspan=\"2\" onmouseover=\"x\">c</td>", "page", "<td colspan=\"2\">c</td>"],
+		["<svg onload=\"window.__hostile=1\"><a xlink:href=\"javascript:1\"><text>x</text></a></svg>y", "page", "y"],
+		["<math><mi xlink:href=\"javascript:1\">x</mi></math>y", "page", "y"],
+		["<noscript><p title=\"</noscript><img src=x onerror=window.__hostile=1>\">", "file", ""],
+		["<template><img src=x onerror=window.__hostile=1></template>z<!-- c -->", "file", "z"]
+	].forEach(function (c) {
+		var got = clean(c[0], c[1]);
+		expect(got === (c[2] === null ? c[0] : c[2]), "sanitiser (" + c[1] + "): " + c[0] + " gave " + got);
+	});
+	var hostile = { analyses: [{ id: 1, name: "TTestOneSample", title: "One Sample<img src=x onerror=\"window.__hostile=1\">", variables: ["y"], tables: [{
+		title: "One Sample T-Test<meta http-equiv=\"refresh\" content=\"0;url=file:///tmp/landed.html\">", status: "complete",
+		schema: { fields: [
+			{ name: "v", title: "Variable<style>body{background:red}</style>", type: "string" },
+			{ name: "t", title: "<i>t</i><a href=\"javascript:window.__hostile=1\">x</a>", type: "number", format: "dp:3" }
+		] },
+		data: [{ v: "y<iframe src=\"https://example.com/\"></iframe><img src=x onerror=\"window.__hostile=1\">", t: 2.5 }],
+		footnotes: [{ symbol: "<em>Note.</em>", cols: null, rows: null, text: "Footnote<base href=\"https://example.com/\"><form action=\"https://example.com/\"><button>go</button></form>"
+			+ "<svg onload=\"window.__hostile=1\"></svg><span style=\"position:fixed;inset:0\" onclick=\"window.__hostile=1\">s</span><!-- c --><a href=\"https://example.com/\">link</a> p<sub>bonf</sub>" }]
+	}] }] };
+	window.coralline.show(hostile, "hostile.jasp");
+	var papers = Array.from(document.querySelectorAll(".paper"));
+	expect(papers.length === 1, "hostile file: one table shown");
+	var bad = "meta, style, link, base, iframe, frame, object, embed, form, input, button, svg, math, a, script, img, template, noscript";
+	expect(papers.every(function (p) { return p.querySelectorAll(bad).length === 0; }), "hostile file: no navigating, loading or styling elements in the table");
+	expect(document.querySelectorAll("meta[http-equiv], base, style, iframe").length === 0, "hostile file: no meta refresh, base, style or frame on the page");
+	expect(Array.from(document.querySelectorAll("#main *")).every(function (n) { return !Array.from(n.attributes).some(function (a) { return /^on/i.test(a.name); }); }), "hostile file: no event handlers on the page");
+	expect(papers.every(function (p) { return /Footnote/.test(p.textContent) && /link/.test(p.textContent) && /bonf/.test(p.textContent); }), "hostile file: the footnote's text is kept");
+	expect(papers.every(function (p) { return p.querySelector("sub") !== null; }), "hostile file: legitimate formatting (sub) is kept");
+	// Handlers would run after a short while (image errors are reported later): the result is written after that
+	setTimeout(function () {
+		expect(!window.__hostile, "hostile file: no handler from the file ran");
+		document.getElementById("result").textContent = JSON.stringify(out);
+	}, 500);
 })();
