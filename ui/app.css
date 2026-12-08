@@ -601,7 +601,7 @@ main { flex: 1; min-height: 0; display: flex; }
 .side-list a .mark.ready::before { background: radial-gradient(circle closest-side, var(--ok) 0 70%, transparent 100%); }
 .side-list a .mark.error::before { background: radial-gradient(circle closest-side, var(--danger) 0 70%, transparent 100%); }
 /* JASP left the table empty or couldn't compute it: the same small "i" as the note on its card, not the red of a real problem */
-.side-list a .mark.jasp::before { content: "i"; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1.2px var(--ink-2); color: var(--ink-2); font: italic 700 9px/12px Georgia, serif; text-align: center; }
+.side-list a .mark.jasp::before { content: "i"; content: "i" / ""; width: 13px; height: 13px; border-radius: 50%; background: color-mix(in srgb, var(--ink-2) 12%, transparent); box-shadow: inset 0 0 0 1.2px var(--ink-2); color: var(--ink-2); font: italic 700 10px/13px Georgia, serif; text-align: center; }
 .side-list a .mark.left::before { width: 9px; height: 9px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
 .side-list a .mark.copied::before { display: none; }
 .side-list a .mark.copied svg { width: 14px; height: 14px; color: var(--ok); stroke-width: 2.4; }
@@ -907,7 +907,7 @@ html.reduced { --sheen: transparent; --lit: transparent; --well-shade: transpare
 .todo-hint p.after { margin-top: 6px; color: var(--ink-2); font-size: 12.5px; }
 .info { list-style: none; margin: -4px 16px 14px; padding: 0; display: grid; gap: 4px; font-size: 12.5px; color: var(--ink-2); }
 .info li { position: relative; padding-left: 16px; line-height: 1.4; }
-.info li::before { content: "i"; position: absolute; left: 0; top: 1px; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1.2px currentColor; font: 700 9px/12px Georgia, serif; text-align: center; font-style: italic; }
+.info li::before { content: "i"; content: "i" / ""; position: absolute; left: 0; top: 1px; width: 12px; height: 12px; border-radius: 50%; box-shadow: inset 0 0 0 1.2px currentColor; font: 700 9px/12px Georgia, serif; text-align: center; font-style: italic; }
 .no-match p { margin: 0 0 12px; }
 .no-match-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .search-clear { display: grid; place-items: center; width: 22px; height: 22px; border: 0; border-radius: 50%; background: var(--accent-soft); color: var(--ink-2); cursor: pointer; flex: none; padding: 0; }

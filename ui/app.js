@@ -364,7 +364,7 @@
 					const message = entry.t.error && entry.t.error.errorMessage ? _apaPlain(entry.t.error.errorMessage) : "";
 					item.jasp = entry.t.status === "error" ? "error" : "empty";   // JASP's own state: shown calmly, not as our error
 					item.failed = entry.t.status === "error"
-						? "JASP couldn't compute this table" + (message ? ": " + message : ".")
+						? "JASP couldn't compute this table" + (message ? ": " + message.replace(/[.\s]+$/, "") + ". There is nothing to copy." : ", so there is nothing to copy.")
 						: "This table is empty in JASP, so there is nothing to copy.";
 					return item;
 				}
@@ -823,7 +823,7 @@
 		if (kind === "stale")
 			mark.appendChild(svgIcon(["M15 8.5A5.5 5.5 0 1 0 14 13", "M15 4.5v4h-4"]));
 		mark.appendChild(el("span", { class: "sr", text: label }));
-		item.link.classList.toggle("left", kind === "left" || kind === "error" || kind === "jasp");
+		item.link.classList.toggle("left", kind === "left" || kind === "error");   // JASP's empty tables keep full ink: not left out by the reader
 	}
 
 	function staleCount() { return countable().filter(isStale).length; }

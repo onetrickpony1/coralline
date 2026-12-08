@@ -161,7 +161,8 @@
 		var calmItems = itemsOf(app.show(calm, "Calm.jasp"));
 		var calmCard = function (i) { return calmItems[i] && document.getElementById(calmItems[i].id); };
 		expect(calmItems[0].failed && calmCard(0) && calmCard(0).classList.contains("from-jasp") && !calmCard(0).querySelector(".error"), "JASP's error is shown as information, not as an error (" + (calmCard(0) && calmCard(0).className) + ")");
-		expect(calmCard(0) && /Not computed in JASP/.test(calmCard(0).textContent) && /No variance/.test(calmCard(0).textContent), "the card says JASP didn't compute it, with JASP's message");
+		expect(calmCard(0) && /Not computed in JASP/.test(calmCard(0).textContent) && /No variance\. There is nothing to copy\./.test(calmCard(0).textContent), "the card says JASP didn't compute it, with JASP's message, and that there is nothing to copy (" + (calmCard(0) && calmCard(0).textContent) + ")");
+		expect(!calmItems[0].link.classList.contains("left"), "a table JASP didn't compute isn't greyed like a left-out one in the list");
 		expect(calmCard(1) && /Empty in JASP/.test(calmCard(1).textContent) && /nothing to copy/.test(calmCard(1).textContent), "an empty table says it is empty in JASP");
 		expect(calmItems.slice(0, 2).every(function (i) { return i.link.querySelector(".mark.jasp") && !i.link.querySelector(".mark.error"); }), "their list marks are the calm kind");
 	}
