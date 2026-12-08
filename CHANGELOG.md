@@ -98,6 +98,7 @@
 - **Box plots drawn in one colour stay that way.** Groups JASP drew all in one grey, or coloured only where the x axis already names them, no longer get a ramp of greys down to near white.
 - **Probability axes titled P(...) lose their leading zeros** (.25, not 0.25), as do the binomial test's proportion plots, whose y axis has no title.
 - **Survival plots' risk tables print at 8 pt**, not 6.4 pt: text made smaller with a scale factor now counts at its real size.
+- **Path diagrams and networks drawn with qgraph print their labels at 8 pt or more.** The variable names and loadings of a CFA or SEM path diagram were about 6 pt.
 
 ## 0.3.0 - 2026-11-23
 

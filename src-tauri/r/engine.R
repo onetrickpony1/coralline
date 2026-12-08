@@ -243,6 +243,21 @@ keepHiddenGuides <- function(p) {
   })
   p
 }
+# Text in a qgraph picture (path diagrams, networks: node labels, edge weights) at `smallest` points or more, in the
+# drawing's own points (#48). qgraph sizes its labels itself while drawing (node labels shrunk to fit their nodes,
+# edge labels scaled with the plot region), so the floor goes into the drawing: plot.qgraph runs with a text() that
+# raises any smaller cex, and larger labels stay as qgraph made them.
+plotQgraph <- function(q, smallest) {
+  pq <- qgraph:::plot.qgraph
+  env <- new.env(parent = environment(pq))
+  env$text <- function(..., cex = 1) {
+    ps <- graphics::par("ps"); pc <- graphics::par("cex")
+    floorCex <- smallest / (ps * pc)
+    graphics::text(..., cex = pmax(if (is.null(cex)) 1 else cex, floorCex))
+  }
+  environment(pq) <- env
+  pq(q)
+}
 drawJasp <- function(p) {
   d <- jaspBase:::decodeplot(keepHiddenGuides(p))
   if (inherits(d, "patchwork")) {
@@ -250,7 +265,7 @@ drawJasp <- function(p) {
     if (!is.null(g)) { grid::grid.newpage(); grid::grid.draw(g); return(invisible()) }
   }
   if (inherits(d, "grob")) grid::grid.draw(d)
-  else if (inherits(d, "qgraph")) plot(d)                     # networks and path diagrams: base graphics
+  else if (inherits(d, "qgraph")) plotQgraph(d, 8 / apaScaleK)   # networks and path diagrams: base graphics
   else if (inherits(d, "recordedplot")) grDevices::replayPlot(d)
   else print(d)
 }

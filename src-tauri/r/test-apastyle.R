@@ -712,6 +712,17 @@ check(c(eff(fl, fl$children[[1]]), eff(fl, fl$children[[2]])), c(8, 8), "#47: 8 
 tg2 <- grid::gTree(children = grid::gList(grid::textGrob("11")), gp = grid::gpar(fontsize = 8, cex = 0.8))
 fl2 <- floorFonts(tg2, 8)
 check(isTRUE(eff(fl2, fl2$children[[1]]) >= 8 - 1e-9), TRUE, "#47: cex on the parent")
+# #48: qgraph labels at the floor or more (plotQgraph, engine.R)
+for (e in parse("engine.R")) if (is.call(e) && identical(e[[1]], as.name("<-")) && identical(e[[2]], as.name("plotQgraph"))) eval(e)
+if (requireNamespace("qgraph", quietly = TRUE)) {
+  m <- matrix(c(0, .5, .3, .5, 0, .2, .3, .2, 0), 3, dimnames = list(c("Neuroticism", "b", "c"), c("Neuroticism", "b", "c")))
+  q <- qgraph::qgraph(m, DoNotPlot = TRUE, edge.labels = TRUE)
+  sizes <- numeric()
+  trace("text.default", tracer = quote(sizes <<- c(sizes, (if (is.null(cex)) 1 else cex) * par("ps") * par("cex"))), where = asNamespace("graphics"), print = FALSE)
+  grDevices::pdf(NULL, width = 3, height = 3); plotQgraph(q, 12); grDevices::dev.off()
+  untrace("text.default", where = asNamespace("graphics"))
+  check(length(sizes) > 0 && min(sizes) >= 12 - 1e-6, TRUE, "#48: qgraph node and edge labels at 12 pt or more")
+}
 devBefore <- list(grDevices::dev.cur(), grDevices::dev.list())
 invisible(apaPlot(fw))
 check(list(grDevices::dev.cur(), grDevices::dev.list()), devBefore, "apaPlot keeps the caller's devices and current device")
