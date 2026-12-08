@@ -1,0 +1,190 @@
+// Contrast check, page side. Opens a scene (theme, Reduce effects, menu, hover...) from the settings in
+// location.hash, then either lists every visible piece of text with its colour (mode "measure", into #result)
+// or makes all text transparent (mode "hide") so a screenshot shows the real background under each text box.
+// contrast.py compares the two.
+(function () {
+	var opt = JSON.parse(decodeURIComponent(location.hash.slice(1)));
+	var $ = function (s) { return document.querySelector(s); };
+	var app = window.coralline;
+	if (opt.fixture)
+		app.show(window.FIXTURES[opt.fixture], opt.fixture + ".jasp");
+	var themeButton = $('[data-theme-choice="' + opt.theme + '"]');
+	if (themeButton)
+		themeButton.click();
+	var reduce = document.getElementById("reduceEffects");
+	if (reduce.checked !== !!opt.reduced)
+		reduce.click();
+
+	// The scene
+	if (opt.scene === "menu")
+		$("#menu").hidden = false;
+	if (opt.scene === "keys")
+		document.getElementById("keys").showModal();
+	if (opt.scene === "toast") {
+		var t = $("#toast");
+		t.textContent = "Table 1 copied. Paste it into your document.";
+		t.classList.add("show");
+	}
+	if (opt.scene === "open") {
+		// What changed and a to-do's help, opened on the first card that has them, scrolled to the top
+		var card = Array.from(document.querySelectorAll(".card")).find(function (c) { return c.querySelector(".todo button"); }) || $(".card");
+		var chip = card.querySelector(".todo button");
+		if (chip)
+			chip.click();
+		var changes = Array.from(card.querySelectorAll(".card-head .btn")).find(function (b) { return /What changed/.test(b.textContent); });
+		if (changes)
+			changes.click();
+		var rule = card.querySelector(".changes button.rule");
+		if (rule)
+			rule.click();
+		var more = card.querySelector(".card-menu");
+		if (more)
+			more.hidden = false;
+		card.scrollIntoView({ block: "start" });
+	}
+	if (opt.scene === "filter") {
+		var to = $('[data-filter="todo"]');
+		if (to)
+			to.click();
+	}
+	// Hover: every control at once (their hover backgrounds stay inside each control)
+	if (opt.hover)
+		document.querySelectorAll("button, a, li, summary, label, .bar-progress").forEach(function (e) { e.classList.add("f-hover"); });
+	document.querySelectorAll(".enter, .leaving").forEach(function (e) { e.classList.remove("enter", "leaving"); });
+
+	if (opt.mode === "hide") {
+		var style = document.createElement("style");
+		style.textContent = "*, *::before, *::after { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; caret-color: transparent !important; } ::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; }";
+		document.head.appendChild(style);
+		return;
+	}
+
+	// Measure, once the fonts are in (before that the text boxes have the fallback font's sizes)
+	(function wait() {
+		if (document.fonts.status === "loaded" && document.fonts.check("14px 'Inter Coralline'"))
+			measure();
+		else
+			setTimeout(wait, 50);
+	})();
+	function measure() {
+	// The toast lets clicks through but still covers what is under it
+	var through = document.createElement("style");
+	through.textContent = ".toast.show { pointer-events: auto !important; }";
+	document.head.appendChild(through);
+	var items = [];
+	var visibleIn = function (el, r) {
+		for (var a = el; a && a !== document.documentElement; a = a.parentElement) {
+			var cs = getComputedStyle(a);
+			if (cs.visibility === "hidden" || cs.display === "none" || cs.opacity === "0")
+				return null;
+			if (/(auto|scroll|hidden|clip)/.test(cs.overflowX + cs.overflowY) && a !== document.body) {
+				var c = a.getBoundingClientRect();
+				r = { left: Math.max(r.left, c.left), top: Math.max(r.top, c.top), right: Math.min(r.right, c.right), bottom: Math.min(r.bottom, c.bottom) };
+			}
+		}
+		r = { left: Math.max(r.left, 0), top: Math.max(r.top, 0), right: Math.min(r.right, innerWidth), bottom: Math.min(r.bottom, innerHeight) };
+		return r.right - r.left >= 3 && r.bottom - r.top >= 4 ? r : null;
+	};
+	var opacityOf = function (el) {
+		var o = 1;
+		for (var a = el; a; a = a.parentElement)
+			o *= parseFloat(getComputedStyle(a).opacity);
+		return o;
+	};
+	var on_top = function (el, r) {
+		var hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+		return hit && (hit === el || el.contains(hit) || hit.contains(el));
+	};
+	var label = function (el) {
+		var parts = [];
+		for (var a = el; a && a !== document.body && parts.length < 3; a = a.parentElement)
+			parts.unshift(a.tagName.toLowerCase() + (a.id ? "#" + a.id : "") + (a.classList.length ? "." + Array.from(a.classList).filter(function (c) { return c !== "f-hover"; }).join(".") : ""));
+		return parts.join(" > ");
+	};
+	var add = function (el, r, color, text, graphic) {
+		var cs = getComputedStyle(el);
+		var size = parseFloat(cs.fontSize), weight = parseInt(cs.fontWeight, 10);
+		items.push({
+			text: text.slice(0, 60), where: label(el), color: color, opacity: opacityOf(el),
+			large: graphic || size >= 24 || (size >= 18.66 && weight >= 700),   // icons need 3:1 (WCAG 1.4.11), like large text
+			box: [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]
+		});
+	};
+	var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+	for (var node = walker.nextNode(); node; node = walker.nextNode()) {
+		var text = node.textContent.trim();
+		var el = node.parentElement;
+		if (!text || !el || el.closest(".paper, script, style, #result, svg, .sr, [hidden]"))
+			continue;
+		var range = document.createRange();
+		range.selectNodeContents(node);
+		Array.from(range.getClientRects()).forEach(function (rect) {
+			var r = visibleIn(el, { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom });
+			if (r && on_top(el, r))
+				add(el, r, getComputedStyle(el).color, text);
+		});
+	}
+	// Text inside fields: values and placeholders
+	document.querySelectorAll("input:not([type=checkbox]):not([type=file])").forEach(function (input) {
+		var value = input.value, color = getComputedStyle(input).color;
+		if (!value) {
+			value = input.placeholder;
+			color = getComputedStyle(input, "::placeholder").color;
+		}
+		if (!value)
+			return;
+		var b = input.getBoundingClientRect(), cs = getComputedStyle(input);
+		var ctx = document.createElement("canvas").getContext("2d");
+		ctx.font = cs.font;
+		var w = ctx.measureText(value).width, size = parseFloat(cs.fontSize);
+		var left = cs.textAlign === "right" ? b.right - parseFloat(cs.paddingRight) - w : b.left + parseFloat(cs.paddingLeft);
+		var top = b.top + (b.height - size * 1.2) / 2;
+		var r = visibleIn(input, { left: left, top: top, right: left + w, bottom: top + size * 1.2 });
+		if (r && on_top(input, r))
+			add(input, r, color, (input.value ? "" : "placeholder: ") + value);
+	});
+	// Icons drawn in the text colour (WCAG 1.4.11: 3:1)
+	document.querySelectorAll("svg:not(.ring)").forEach(function (svg) {
+		if (svg.closest(".paper, [hidden]") || getComputedStyle(svg).stroke === "none" && getComputedStyle(svg).fill === "none")
+			return;
+		var b = svg.getBoundingClientRect();
+		var r = visibleIn(svg, { left: b.left, top: b.top, right: b.right, bottom: b.bottom });
+		var owner = svg.parentElement;
+		if (r && on_top(owner, r))
+			add(owner, r, getComputedStyle(svg).color, "icon: " + (owner.getAttribute("aria-label") || owner.title || owner.textContent.trim()), true);
+	});
+	// Outlines that mark a control or its state (WCAG 1.4.11: 3:1 against what is next to them): the off
+	// switch's outline and knob, and the outline of the chosen option in the table filter. Measured against
+	// thin strips just outside and inside the outline.
+	var edgeColour = function (el) {
+		var probe = document.createElement("span");
+		probe.style.color = "var(--control-edge)";
+		el.appendChild(probe);
+		var c = getComputedStyle(probe).color;
+		probe.remove();
+		return c;
+	};
+	var strip = function (el, box, colour, what) {
+		var r = visibleIn(el, box);
+		if (r && on_top(el, { left: r.left, top: r.top, right: r.right, bottom: r.bottom }) !== false)
+			add(el, r, colour, what, true);
+	};
+	document.querySelectorAll(".switch input:not(:checked) + i").forEach(function (track) {
+		var b = track.getBoundingClientRect(), mid = (b.top + b.bottom) / 2;
+		strip(track, { left: b.left - 4, top: mid - 4, right: b.left - 1, bottom: mid + 4 }, edgeColour(track), "outline: off switch (outside)");
+		strip(track, { left: b.right - 12, top: mid - 4, right: b.right - 3, bottom: mid + 4 }, getComputedStyle(track, "::after").backgroundColor, "knob: off switch (against its track)");
+	});
+	document.querySelectorAll('.filters [aria-checked="true"]').forEach(function (button) {
+		var b = button.getBoundingClientRect(), mid = (b.top + b.bottom) / 2;
+		var colour = edgeColour(button);
+		strip(button, { left: b.right + 1, top: mid - 4, right: b.right + 4, bottom: mid + 4 }, colour, "outline: chosen filter (outside)");
+		strip(button, { left: b.left + 2, top: mid - 4, right: b.left + 6, bottom: mid + 4 }, colour, "outline: chosen filter (inside)");
+	});
+	through.remove();
+	var out = document.createElement("pre");
+	out.id = "result";
+	out.hidden = true;
+	out.textContent = JSON.stringify({ items: items, dpr: devicePixelRatio, size: [innerWidth, innerHeight] });
+	document.body.appendChild(out);
+	}
+})();

@@ -35,7 +35,7 @@ General rules are in the owner's dev-conventions. This file holds only this proj
 ## Tests
 
 - `cd src-tauri && cargo test --no-default-features`
-- `tests/ui/run.sh` (needs fixtures and Chrome)
+- `tests/ui/run.sh` (needs fixtures and Chrome); it ends with `tests/ui/contrast.py`, the WCAG AA contrast check, which must pass after any change to `ui/app.css` or theme colours
 - `tests/corpus/dump.sh` then `tests/corpus/run.sh`: all of JASP's Data Library (472 tables). Must report 0 problems and 0 missing numbers before a change is done. Quality-control wide-format data gets no N from the data rows on purpose.
 - `tests/apa/run.sh`: the APA rules (JASP's tests, needs Chrome). CI runs this and the Rust tests on Linux, macOS and Windows with Rust 1.90 and stable.
 - Installers: `shellcheck -s sh install.sh install.command tools/check-release.sh`, `tools/check-release.sh`, and an install into a throwaway home (`HOME=$(mktemp -d) sh install.sh`, then `--uninstall`). Never run them against your real home folder. CI also runs PSScriptAnalyzer on `install.ps1` and installs and uninstalls with it on Windows; the Release workflow runs all of CI first.

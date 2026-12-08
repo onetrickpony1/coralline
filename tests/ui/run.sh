@@ -36,3 +36,5 @@ for line in r["errors"] + r["failures"]:
     print("  ", line)
 sys.exit(1 if r["errors"] or r["failures"] or r["tables"] == 0 else 0)
 '
+# Text and control contrast (WCAG AA) in every theme, with and without Reduce effects
+python3 -I "$here/contrast.py"
