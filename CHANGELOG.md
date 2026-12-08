@@ -25,6 +25,18 @@
 - A release can no longer come out under a version number different from the one the program reports, which is also the one filled into **Feedback and problems**.
 - **The installers check the download** against the release's SHA-256 checksums (`SHA256SUMS`, new in each release) and stop with a clear message, installing nothing, when it doesn't match.
 - A release only goes out after every test passes, and the installers themselves are now checked on every change.
+- **Updating Coralline no longer marks copied tables as "JASP's values changed".** Copy marks now remember JASP's own values, so a table whose numbers are the same but whose APA version changed in an update says so quietly and still counts as copied. Marks from earlier versions are checked once: those whose copy still matches carry over, and the rest say that either Coralline or JASP changed.
+- **A slow reload can no longer replace the file you just opened.** If JASP saved one file while you opened another, the first file's reload could finish last and bring it back. The newest open now always wins, and a save while a file is being read is no longer missed.
+- **Search and filter start fresh for each file.** Opening another file (or closing one) clears the search and sets the filter back to All, so the next file doesn't open with its tables hidden. Its figures and reload state start fresh too.
+- **With every table left out, the page says so** instead of "nothing to copy" or "Every table is copied", the filter goes back to All, and Copy all is off. Shift+C says why nothing was copied.
+- **The keyboard focus stays on the table** after Leave out of report (on Put in report), Put in report (on Copy APA table), closing What changed with W, a reload, and a table leaving the To copy view (on the next table).
+- **The table list button says what is shown** (Show or Hide the table list) in narrow windows, where the list is a drawer, and after resizing.
+- **Shift+C copies all tables with Caps Lock on.** It copied only the current table.
+- **The shortcuts window lists only shortcuts that work**: with single-key shortcuts off, K, J, C and the others are left out.
+- **A to-do's highlight button no longer turns Show highlights on for good** when highlights are hidden: they show again until Coralline is closed.
+- **What changed no longer says your results are the same as in JASP** when cells were taken out or merged (p values as stars, merged pairs); it names those changes.
+- **Coralline starts with damaged settings** (for example a recent-files list that isn't a list) instead of showing a blank window, and the 50 files whose settings are kept are the 50 opened last.
+- **Ctrl+R no longer says "Couldn't reload"** when the file was read but its save time couldn't be.
 
 ## 0.3.0 - 2026-11-23
 

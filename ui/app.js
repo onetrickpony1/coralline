@@ -14,10 +14,15 @@
 	// ---- Settings, kept in this browser profile (all optional: the app works without storage) ----
 
 	const settings = {
+		// A value of the wrong kind (null for the files, a number for the recent list) counts as not set
 		read: function (key, fallback) {
 			try {
 				const value = localStorage.getItem("coralline." + key) ?? localStorage.getItem("japasp." + key);  // saved before the rename
-				return value === null ? fallback : JSON.parse(value);
+				const parsed = value === null ? null : JSON.parse(value);
+				if (parsed === null || typeof parsed !== typeof fallback || Array.isArray(parsed) !== Array.isArray(fallback)
+					|| (typeof parsed === "number" && !Number.isFinite(parsed)))
+					return fallback;
+				return parsed;
 			} catch (e) { return fallback; }
 		},
 		write: function (key, value) {
@@ -46,7 +51,7 @@
 		reduced: root.classList.contains("reduced"),
 		appIcon: settings.read("appIcon", "theme"),   // "theme", or a fixed "blue", "dark", "pink" or "green"
 		shownIcon: null,   // set by theme-boot.js before the first paint
-		recent: settings.read("recent", [])
+		recent: settings.read("recent", []).filter(function (p) { return typeof p === "string"; })
 	};
 
 	// ---- Building the APA tables ----
@@ -66,8 +71,21 @@
 	// What the reader settings for the open file are (table numbering, left-out tables)
 	function fileKey() { return state.path || state.name || ""; }
 	function fileSettings() {
-		const saved = state.files[fileKey()] || {};
-		return { start: saved.start || 1, out: saved.out || [], in: saved.in || [], copied: saved.copied || {} };
+		const saved = state.files[fileKey()];
+		const ok = saved && typeof saved === "object" ? saved : {};
+		const list = function (v) { return Array.isArray(v) ? v : []; };
+		return { start: Number.isInteger(ok.start) && ok.start > 0 ? ok.start : 1, out: list(ok.out), in: list(ok.in),
+			copied: ok.copied && typeof ok.copied === "object" && !Array.isArray(ok.copied) ? ok.copied : {} };
+	}
+	// Opening a file counts as using its settings, so the 50 kept are the 50 most recently opened files
+	function touchFileSettings() {
+		const key = fileKey();
+		if (!key || !state.files[key] || Object.keys(state.files).pop() === key)
+			return;
+		const saved = state.files[key];
+		delete state.files[key];
+		state.files[key] = saved;
+		settings.write("files", state.files);
 	}
 	function saveFileSettings(change) {
 		const key = fileKey();
@@ -103,37 +121,69 @@
 	// once, through the file's tables as they are now.
 	function upgradeKeys(file) {
 		const saved = state.files[fileKey()];
-		if (!saved || saved.keys === 2)
+		if (!saved || typeof saved !== "object" || saved.keys === 2)
 			return;
+		const prefs = fileSettings();
 		const keys = tableKeys(file);
 		const map = function (old) {
 			const m = /^a(\d+)-t(\d+)$/.exec(old);
 			return m && keys[+m[1]] ? keys[+m[1]][+m[2]] || null : null;
 		};
 		const copied = {};
-		for (const old in saved.copied || {})
+		for (const old in prefs.copied)
 			if (map(old))
-				copied[map(old)] = saved.copied[old];
-		saveFileSettings({ out: (saved.out || []).map(map).filter(Boolean), in: (saved.in || []).map(map).filter(Boolean), copied: copied });
+				copied[map(old)] = prefs.copied[old];
+		saveFileSettings({ out: prefs.out.map(map).filter(Boolean), in: prefs.in.map(map).filter(Boolean), copied: copied });
 	}
 
-	// A short fingerprint of a table's copy, without its number: tells whether JASP's values changed since a copy
-	function contentHash(item) {
-		const text = item.apa.text.split("\n").slice(1).join("\n");
+	function hashText(text) {
 		let h = 0;
 		for (let i = 0; i < text.length; i++)
 			h = (h * 31 + text.charCodeAt(i)) | 0;
 		return (h >>> 0).toString(36);
 	}
+	// JSON with the keys sorted, so the same values always give the same text
+	function stableJSON(value) {
+		if (Array.isArray(value))
+			return "[" + value.map(stableJSON).join(",") + "]";
+		if (value && typeof value === "object")
+			return "{" + Object.keys(value).sort().map(function (k) { return JSON.stringify(k) + ":" + stableJSON(value[k]); }).join(",") + "}";
+		return JSON.stringify(value === undefined ? null : value);
+	}
 
-	// What became of a copied table: null (not copied), "ok", "renumbered" or "changed"
+	// A short fingerprint of a table's copy, without its number: tells whether Coralline's APA version changed
+	function contentHash(item) { return hashText(item.apa.text.split("\n").slice(1).join("\n")); }
+	// A fingerprint of JASP's own values for the table or figure (item.source): tells whether JASP's results changed
+	// since a copy. Coralline's output can change with an app update while JASP's values stay the same.
+	function jaspHash(item) {
+		if (item.jaspHash === undefined)
+			item.jaspHash = hashText(stableJSON(item.source || null));
+		return item.jaspHash;
+	}
+
+	// What became of a copied table: null (not copied), "ok", "renumbered", "changed" (JASP's values), "updated"
+	// (only Coralline's APA version, after an app update) or "unsure" (a mark saved before JASP's values were kept,
+	// whose copy differs: either could have changed)
 	function copyState(item) {
 		const copy = state.copied.get(item.key);
 		if (!copy || !item.apa || item.left)
 			return null;
-		if (copy.h !== contentHash(item))
-			return "changed";
-		return copy.n !== item.number ? "renumbered" : "ok";
+		if (copy.d ? copy.d !== jaspHash(item) : copy.h !== contentHash(item))
+			return copy.d ? "changed" : "unsure";
+		if (copy.n !== item.number)
+			return "renumbered";
+		return copy.h !== contentHash(item) ? "updated" : "ok";
+	}
+	function isCopied(item) { const c = copyState(item); return c === "ok" || c === "updated"; }
+	function isStale(item) { const c = copyState(item); return c === "renumbered" || c === "changed" || c === "unsure"; }
+	// Marks saved before JASP's values were kept hold only the copy's fingerprint. While that still matches, JASP's
+	// values can't have changed, so they are added now and later app updates aren't taken for changes in JASP.
+	function upgradeMark(item) {
+		const copy = item.apa && state.copied.get(item.key);
+		if (!copy || copy.d || copy.h !== contentHash(item))
+			return false;
+		state.copied.set(item.key, Object.assign({}, copy, { d: jaspHash(item) }));
+		return true;
 	}
 
 	function saveCopied() {
@@ -180,6 +230,7 @@
 					item.number = ++number;
 				item.model = model;
 				item.plain = plain[j];
+				item.source = { title: entry.t.title, subtitle: entry.t.subtitle, schema: entry.t.schema, data: entry.t.data, footnotes: entry.t.footnotes };
 				try {
 					item.apa = buildAPATable(apaRenderTable(model), {
 						title: model.get("title"),
@@ -333,10 +384,14 @@
 
 	// ---- Showing a file ----
 
-	function show(file, name) {
+	// `same`: the file shown is opened again, so the search, filter, place and figures stay
+	function show(file, name, same) {
+		if (!same)
+			resetView();
 		state.file = file;
 		state.name = name || "";
 		upgradeKeys(file);
+		touchFileSettings();
 		state.copied = new Map(Object.entries(fileSettings().copied));
 		$id("startNumber").value = String(fileSettings().start);
 		$id("startNumber").disabled = false;
@@ -359,9 +414,22 @@
 		return groups;
 	}
 
+	// What belongs to the file shown: cleared when another file is opened or the file is closed
+	function resetView() {
+		resetFigures();
+		state.query = "";
+		search.value = "";
+		state.filter = "all";
+		state.current = null;
+		state.groups = [];
+		state.stamp = null;
+		reloadFailures = 0;
+	}
+
 	// Draws the sidebar and the cards from state.file. Keeps the reader's place when the file is reloaded.
 	function render() {
 		const tables = $id("tables");
+		const focused = focusedControl();
 		const keep = state.current;
 		const keepTop = keep && $id(keep) ? $id(keep).getBoundingClientRect().top : null;
 
@@ -375,6 +443,12 @@
 		const all = build(state.file);
 		const groups = all.filter(function (g) { return !g.plotsOnly; });
 		state.groups = groups;
+		let upgraded = false;
+		for (const group of groups)
+			for (const item of group.items)
+				upgraded = upgradeMark(item) || upgraded;
+		if (upgraded)
+			saveCopied();
 		markDuplicates(groups);
 		shownCurrent = null;
 		const side = $id("side");
@@ -418,11 +492,14 @@
 		const count = countable().length;
 		$id("progress").hidden = count === 0;
 		if (count === 0) {
+			state.filter = "all";  // the filter buttons are hidden with the progress, and would only hide tables
 			const plotsOnly = all.filter(function (g) { return g.plotsOnly; }).length;
+			const leftOut = groups.some(function (g) { return g.items.some(function (i) { return i.apa && i.left; }); });
 			tables.appendChild(el("p", { class: "no-match", text: all.length === 0
 				? "This file has no analyses yet. Run them in JASP, save, and open the file again."
 				: plotsOnly === all.length
 					? "This file has " + plural(all.length, "analysis", "analyses") + ", but " + (all.length === 1 ? "it only makes" : "they only make") + " plots." + (figures.available ? " Its plots are below, as APA figures." : " Coralline turns results tables into APA tables.")
+					: leftOut ? "All tables are left out of your report. Use Put in report on a table to number it."
 					: "None of this file's tables has anything to copy." }));
 		}
 		updateProgress();
@@ -437,7 +514,68 @@
 		}
 		else
 			setCurrent(groups.length && groups[0].items.length ? groups[0].items[0].id : null);
+		if (focused && (!document.activeElement || document.activeElement === document.body))
+			restoreFocus(focused);
 		return groups;
+	}
+
+	// ---- Keyboard focus that survives rebuilding the cards ----
+	// A control is found again by its card's id and its role (data-ctl), so a reload or renumbering doesn't send the
+	// focus back to the top of the page
+
+	function focusedControl() {
+		const active = document.activeElement;
+		if (!active || active === document.body || !active.closest)
+			return null;
+		const link = active.closest("#side a[data-id]");
+		if (link)
+			return { id: link.dataset.id, link: true };
+		const card = active.closest("#tables .card");
+		if (!card)
+			return null;
+		return { id: card.id, ctl: active.dataset.ctl || (active.closest(".changes") ? "changes" : null) };
+	}
+	function restoreFocus(saved) {
+		if (saved.link) {
+			const link = Array.from(document.querySelectorAll("#side a[data-id]")).find(function (a) { return a.dataset.id === saved.id && !a.hidden; });
+			if (link) {
+				link.focus({ preventScroll: true });
+				return;
+			}
+		}
+		focusCard(saved.id, saved.ctl);
+	}
+	// Focuses a control of a card (the primary button when that control isn't there). When the card is hidden by the
+	// search or filter, the next card shown gets the focus instead (or the one before, or the search).
+	function focusCard(id, ctl) {
+		const all = [];
+		for (const group of state.groups)
+			for (const item of group.items)
+				all.push(item);
+		const items = all.concat(state.figureItems);
+		const at = items.findIndex(function (i) { return i.id === id; });
+		if (at === -1)
+			return;
+		let item = items[at];
+		if (item.card.hidden) {
+			ctl = null;
+			item = items.slice(at + 1).find(function (i) { return !i.card.hidden; })
+				|| items.slice(0, at).reverse().find(function (i) { return !i.card.hidden; });
+		}
+		if (!item) {
+			const other = document.querySelector("#noMatch button") || ($id("searchWrap").hidden ? null : search);
+			if (other)
+				other.focus({ preventScroll: true });
+			return;
+		}
+		const card = item.card;
+		const target = (ctl && card.querySelector("[data-ctl=\"" + ctl + "\"]")) || card.querySelector("button.primary") || card.querySelector("button");
+		if (target)
+			target.focus({ preventScroll: true });
+		else {
+			card.tabIndex = -1;
+			card.focus({ preventScroll: true });
+		}
 	}
 
 	// In the list, titles that share a start ("Post Hoc Comparisons - Charisma", "... - Looks") show only what tells
@@ -471,15 +609,15 @@
 	// know). It turns amber while copied tables still have yellow parts, and the line under it says what's left.
 	function updateProgress() {
 		const items = countable();
-		const copied = items.filter(function (i) { return copyState(i) === "ok"; });
-		const stale = items.filter(function (i) { const c = copyState(i); return c === "renumbered" || c === "changed"; });
+		const copied = items.filter(isCopied);
+		const stale = items.filter(isStale);
 		$id("readyCount").textContent = copied.length + " of " + items.length;
 		$id("readyLabel").textContent = items.length === 1 ? "table copied" : "tables copied";
 		const yellow = copied.reduce(function (n, i) { return n + i.apa.todo.length; }, 0);
 		const hint = $id("readyHint");
 		if (stale.length > 0) {
 			const them = stale.length === 1 ? "it" : "them";
-			const changed = stale.some(function (i) { return copyState(i) === "changed"; });
+			const changed = stale.some(function (i) { return copyState(i) !== "renumbered"; });
 			hint.textContent = plural(stale.length, "copied table has", "copied tables have") + (changed ? " changed" : " a new number") + " since you copied " + them + ": copy " + them + " again (" + (stale.length === 1 ? "Table " : "Tables ") + stale.map(function (i) { return i.number; }).join(", ") + ").";
 		}
 		else if (copied.length === 0)
@@ -527,13 +665,15 @@
 		else if (item.left) { kind = "left"; label = "Left out of your report"; }
 		else if (copy === "renumbered") { const noun = item.fig ? "Figure " : "Table "; kind = "stale"; label = "Now " + noun + item.number + ": copy it again (you copied it as " + noun + state.copied.get(item.key).n + ")"; }
 		else if (copy === "changed") { kind = "stale"; label = "JASP's values changed since you copied it: copy it again"; }
+		else if (copy === "unsure") { kind = "stale"; label = "Different from your copy (Coralline was updated, or JASP's values changed): copy it again to be sure"; }
+		else if (copy === "updated") { kind = "copied" + (extra > 0 ? " more" : ""); label = "Copied. Coralline's APA version changed since then (an app update): copy it again if you want the update"; }
 		else if (copy === "ok") { kind = "copied" + (extra > 0 ? " more" : ""); label = todo > 0 ? "Copied. Finish the " + highlightedParts(todo) + " in your document" : "Copied"; }
 		else if (extra > 0) { kind = "todo"; label = plural(todo, "highlighted part", "highlighted parts") + " to finish after pasting"; }
 		else if (todo > 0) { kind = "title"; label = "Add a title after pasting"; }
 		else { kind = "ready"; label = "Nothing to add: ready to paste"; }
 		mark.className = "mark " + kind;
 		mark.title = label;
-		if (copy === "ok")
+		if (copy === "ok" || copy === "updated")
 			mark.appendChild(tick());
 		if (kind === "stale")
 			mark.appendChild(svgIcon(["M15 8.5A5.5 5.5 0 1 0 14 13", "M15 4.5v4h-4"]));
@@ -541,7 +681,7 @@
 		item.link.classList.toggle("left", kind === "left" || kind === "error");
 	}
 
-	function staleCount() { return countable().filter(function (i) { const c = copyState(i); return c === "renumbered" || c === "changed"; }).length; }
+	function staleCount() { return countable().filter(isStale).length; }
 
 	function highlightedParts(n) { return n === 1 ? "highlighted part" : n + " highlighted parts"; }
 
@@ -560,6 +700,8 @@
 		const now = itemById(item.id);
 		if (now && now.card)
 			replay(now.card, "settle");
+		// The focus stays on the table: its Put in report button after leaving it out, its copy button after putting it back
+		focusCard(item.id, left ? "back" : "copy");
 		const stale = staleCount();
 		toast((left ? "Left out of your report. The tables after it are renumbered." : "Back in your report as Table " + (now ? now.number : "") + ".")
 			+ (stale > 0 ? " " + plural(stale, "copied table has", "copied tables have") + " a new number: copy " + (stale === 1 ? "it" : "them") + " again." : ""));
@@ -579,7 +721,7 @@
 		const safe = "Only changes this list: your JASP file stays the same.";
 
 		if (item.left) {
-			const back = el("button", { type: "button", class: "btn", title: "Give it a table number and include it in Copy all. " + safe, text: "Put in report" });
+			const back = el("button", { type: "button", class: "btn", "data-ctl": "back", title: "Give it a table number and include it in Copy all. " + safe, text: "Put in report" });
 			back.addEventListener("click", function () { setLeftOut(item, false); });
 			head.appendChild(el("div", { class: "actions" }, [back]));
 			node.appendChild(el("p", { class: "left-note", text: item.check
@@ -588,10 +730,10 @@
 			return node;
 		}
 
-		const changesButton = el("button", { type: "button", class: "btn quiet", title: "What was changed to match APA 7 (W)", "aria-expanded": "false", "aria-controls": id + "-changes", text: "What changed" });
-		const button = el("button", { type: "button", class: "btn primary", title: "Copy for Word or Google Docs (C)" }, [el("span", { class: "swap", text: "Copy APA table" })]);
+		const changesButton = el("button", { type: "button", class: "btn quiet", "data-ctl": "changes", title: "What was changed to match APA 7 (W)", "aria-expanded": "false", "aria-controls": id + "-changes", text: "What changed" });
+		const button = el("button", { type: "button", class: "btn primary", "data-ctl": "copy", title: "Copy for Word or Google Docs (C)" }, [el("span", { class: "swap", text: "Copy APA table" })]);
 		// The less used actions sit in a small menu on the card
-		const moreButton = el("button", { type: "button", class: "icon-btn card-more", "aria-haspopup": "true", "aria-expanded": "false", "aria-label": "More for " + numberText, title: "More" }, [svgIcon(["M4.5 10h.01", "M10 10h.01", "M15.5 10h.01"])]);
+		const moreButton = el("button", { type: "button", class: "icon-btn card-more", "data-ctl": "more", "aria-haspopup": "true", "aria-expanded": "false", "aria-label": "More for " + numberText, title: "More" }, [svgIcon(["M4.5 10h.01", "M10 10h.01", "M15.5 10h.01"])]);
 		const textItem = el("button", { type: "button", title: "For spreadsheets and plain text editors, or if pasting the table doesn't work (T)" }, [el("span", { text: "Copy as plain text" }), el("small", { text: "Only if pasting the table doesn't work" })]);
 		const leaveItem = el("button", { type: "button", title: safe }, [el("span", { text: "Leave out of report" }), el("small", { text: "No table number, not in Copy all" })]);
 		const cardMenu = el("div", { class: "card-menu glass", role: "group", "aria-label": "More for " + numberText }, [textItem, leaveItem]);
@@ -683,7 +825,10 @@
 		const copy = copyState(item);
 		const before = state.copied.get(item.key);
 		item.staleNote.textContent = copy === "renumbered" ? "You copied this as Table " + before.n + ". It's now Table " + item.number + ": copy it again."
-			: copy === "changed" ? "JASP's values changed since you copied this table: copy it again." : "";
+			: copy === "changed" ? "JASP's values changed since you copied this table: copy it again."
+			: copy === "unsure" ? "This table is different from your copy. Coralline was updated since, or JASP's values changed: copy it again to be sure."
+			: copy === "updated" ? "JASP's values are the same as when you copied this table, but an update of Coralline changed its APA version. Copy it again if you want the update." : "";
+		item.staleNote.className = copy === "updated" ? "left-note" : "stale-note";
 		item.staleNote.hidden = item.staleNote.textContent === "";
 	}
 
@@ -821,8 +966,11 @@
 			fillChanges(panel, item.apa.changes || [], item);
 		if (show)
 			reveal(panel);
-		else
+		else {
+			if (panel.contains(document.activeElement))
+				item.changesButton.focus();  // not left on a panel that is going away
 			conceal(panel);
+		}
 		item.changesButton.setAttribute("aria-expanded", String(show));
 		item.changesButton.classList.toggle("on", show);
 		if (show && fromKeyboard)
@@ -831,7 +979,14 @@
 
 	function fillChanges(panel, changes, item) {
 		const cells = changes.reduce(function (n, c) { return n + c.cells; }, 0);
-		panel.appendChild(el("p", { class: "lead", tabindex: "-1" }, [
+		// Changes that leave fewer cells (p values as stars, merged pairs, n rows moved to the note) are named, so the
+		// lead doesn't claim the table holds all of JASP's results. Turning a table round moves cells without losing any.
+		const fewer = changes.filter(function (c) { return (c.removed || 0) > (c.added || 0); });
+		const removed = fewer.reduce(function (n, c) { return n + c.removed - (c.added || 0); }, 0);
+		panel.appendChild(el("p", { class: "lead", tabindex: "-1" }, removed > 0 ? [
+			el("strong", { text: "Nothing was recalculated." }),
+			" Rounding, symbols, wording and layout changed to match APA 7, and " + plural(removed, "cell was", "cells were") + " taken out or merged into others (" + fewer.map(function (c) { return c.rule; }).join(", ") + "). Open a change to see what it did and why, with each value as JASP shows it → the APA version."
+		] : [
 			el("strong", { text: "Your results are the same as in JASP." }),
 			" Only rounding, symbols, wording and layout changed to match APA 7 (" + plural(changes.length, "change", "changes") + (cells > 0 ? ", " + plural(cells, "cell", "cells") : "") + "). Open a change to see each value as JASP shows it → the APA version."
 		]));
@@ -930,8 +1085,11 @@
 
 	// Moves to the next highlighted spot of one kind (or any kind) in a table
 	function flashHighlight(item, kind) {
-		if (!state.highlights)
-			setHighlights(true);
+		// Highlights hidden: shown again so the spot can be seen, for this session only (the saved choice stays)
+		if (!state.highlights) {
+			setHighlights(true, false);
+			toast("Highlights shown again in the preview, to point at this part. H hides them.");
+		}
 		const spots = Array.from(item.card.querySelectorAll(".paper [style*=\"#ffff00\"]"))
 			.filter(function (s) { return !kind || spotKind(s) === kind; });
 		if (spots.length === 0)
@@ -957,13 +1115,14 @@
 	const filterNames = { all: "All", todo: "To copy", done: "Copied" };
 
 	function applyFilter() {
+		const focused = focusedControl();
 		const query = state.query.trim().toLowerCase();
 		const numberQuery = /^(table\s*)?(\d+)$/.exec(query);  // "table 1" or "1" means Table 1, not 10 and 11
 		let shown = 0;
 		for (const group of state.groups) {
 			let groupShown = 0;
 			for (const item of group.items) {
-				const copied = copyState(item) === "ok";
+				const copied = isCopied(item);
 				const inFilter = state.filter === "all" || (item.apa && !item.left && (state.filter === "done") === copied);
 				// By number, by title, or (three letters or more) by a variable or label in the table ("adverts", "Welch")
 				const inQuery = !query || (numberQuery ? item.number === +numberQuery[2]
@@ -997,7 +1156,8 @@
 			none.textContent = "";
 			const where = state.filter !== "all" ? " in " + filterNames[state.filter] : "";
 			none.appendChild(el("p", { text: query ? "No table matches \u201c" + state.query.trim() + "\u201d" + where + "."
-				: state.filter === "todo" ? "Every table is copied." : "No table copied yet. Copy one with its Copy APA table button." }));
+				: state.filter === "todo" ? (countable().length > 0 && countable().every(isCopied) ? "Every table is copied." : "No table here is in your report.")
+				: "No table copied yet. Copy one with its Copy APA table button." }));
 			const buttons = [];
 			if (query) {
 				const clear = el("button", { type: "button", class: "btn", text: "Clear search" });
@@ -1026,6 +1186,9 @@
 		$id("searchClear").hidden = !state.query;
 		rove();
 		updateMenu();
+		// A card that leaves the view (copied in the To copy view, say) hands the focus on to the next one shown
+		if (focused && !focused.link && $id(focused.id) && $id(focused.id).hidden)
+			focusCard(focused.id, null);
 	}
 
 	// The same search and filter for the figures below the tables ("figure 2" or "2" finds Figure 2). Returns how many
@@ -1034,7 +1197,7 @@
 		const numberQuery = /^(figure\s*)?(\d+)$/.exec(query);
 		let shown = 0;
 		for (const item of state.figureItems) {
-			const inFilter = state.filter === "all" || (item.apa && (state.filter === "done") === (copyState(item) === "ok"));
+			const inFilter = state.filter === "all" || (item.apa && (state.filter === "done") === isCopied(item));
 			const inQuery = !query || (numberQuery ? item.number === +numberQuery[2]
 				: (item.title + " " + (item.fig.title || "")).toLowerCase().indexOf(query) !== -1
 				|| (query.length >= 3 && item.apa && item.apa.text.split("\n").slice(2).join(" ").toLowerCase().indexOf(query) !== -1));
@@ -1280,7 +1443,7 @@
 			// Keyed like tables, by the analysis's id and the plot's name, so a copy mark stays on its figure
 			const analysis = (state.file.analyses || [])[fig.analysis - 1];
 			const key = uniqueKey(used, "f" + (analysis ? analysis.id ?? fig.analysis : fig.analysis) + "-" + (fig.name || k));
-			const item = { key: key, fig: fig, number: ++number, redrawn: !!(fig.trusted && fig.src) };
+			const item = { key: key, fig: fig, number: ++number, redrawn: !!(fig.trusted && fig.src), source: { title: fig.title, picture: fig.original || null } };
 			try {
 				item.apa = buildAPAFigure(figureInfo(fig, data), item.number);
 				// the title for the list and card head, without the to-do placeholder the figure itself carries
@@ -1369,6 +1532,11 @@
 			section.appendChild(el("p", { class: "figure-status bad", role: "status", text: "Couldn't redraw the plots: " + figures.error }));
 		else {
 			const items = figureItems();
+			let upgraded = false;
+			for (const item of items)
+				upgraded = upgradeMark(item) || upgraded;
+			if (upgraded)
+				saveCopied();
 			if (items.length === 0)
 				section.appendChild(el("p", { class: "figure-status", text: "This file has no plots." }));
 			const list = el("details", { open: "", id: "figureList" }, [el("summary", { title: plural(items.length, "figure", "figures") }, [
@@ -1423,7 +1591,7 @@
 	}
 
 	function markCopied(item) {
-		state.copied.set(item.key, { n: item.number, h: contentHash(item) });
+		state.copied.set(item.key, { n: item.number, h: contentHash(item), d: jaspHash(item) });
 		saveCopied();
 		updateMark(item);
 		replay(item.link.querySelector(".mark"), "pop-in");
@@ -1481,8 +1649,11 @@
 
 	function copyAll(asText) {
 		const items = visibleItems().filter(function (i) { return i.apa && !i.left; });
-		if (items.length === 0)
+		if (items.length === 0) {
+			if (state.file)
+				toast("None of the tables shown is in your report, so there is nothing to copy.", true);
 			return;
+		}
 		const html = items.map(function (i) { return i.apa.html; }).join('<p style="' + apaTextStyle + '; margin: 0pt;">&nbsp;</p>');  // a blank line in the copy's font
 		const text = items.map(function (i) { return i.apa.text; }).join("\n\n");
 		copyRaw(asText ? null : apaClipboardHTML(html), text).then(function () {
@@ -1543,12 +1714,18 @@
 		if (open)
 			root.style.setProperty("--drawer-top", Math.round(document.querySelector(".titlebar").getBoundingClientRect().bottom + 10) + "px");
 		$id("layout").classList.toggle("drawer-open", open);
-		if (isNarrow()) {
-			$id("sidePanel").inert = !open;
-			$id("sideButton").setAttribute("aria-expanded", String(open));
-		}
-		else
-			$id("sidePanel").inert = !state.sidebar;
+		$id("sidePanel").inert = isNarrow() ? !open : !state.sidebar;
+		updateSideButton();
+	}
+	// The list button says what is shown: the drawer in a narrow window, the sidebar in a wide one
+	function updateSideButton() {
+		const on = isNarrow() ? $id("layout").classList.contains("drawer-open") : state.sidebar;
+		const button = $id("sideButton");
+		const label = on ? "Hide the table list" : "Show the table list";
+		button.setAttribute("aria-expanded", String(on));
+		button.setAttribute("aria-label", label);
+		button.title = label + " (B)";
+		button.classList.toggle("off", !on);
 	}
 	document.addEventListener("pointerdown", function (e) {
 		if (isNarrow() && $id("layout").classList.contains("drawer-open") && !e.target.closest("#sidePanel, #sideButton"))
@@ -1577,24 +1754,21 @@
 		settings.write("sidebar", on);
 		$id("layout").classList.toggle("side-hidden", !on);
 		$id("sidePanel").inert = isNarrow() ? !$id("layout").classList.contains("drawer-open") : !on;
-		const button = $id("sideButton");
-		const label = on ? "Hide the table list" : "Show the table list";
-		button.setAttribute("aria-expanded", String(on));
-		button.setAttribute("aria-label", label);
-		button.title = label + " (B)";
-		button.classList.toggle("off", !on);
+		updateSideButton();
 		showBarProgress();
 	}
 
-	function setHighlights(on) {
+	function setHighlights(on, save) {
 		state.highlights = on;
-		settings.write("highlights", on);
+		if (save !== false)
+			settings.write("highlights", on);
 		document.body.classList.toggle("hide-highlights", !on);
 		$id("showHighlights").checked = on;
 	}
 
 	function updateMenu() {
-		const any = !!state.file && visibleItems().length > 0;
+		// Copy all copies the tables shown that are in the report
+		const any = !!state.file && visibleItems().some(function (i) { return i.apa && !i.left; });
 		for (const button of document.querySelectorAll(".needs-file"))
 			button.disabled = !any;
 		const live = !!(state.autoReload && state.path);
@@ -1622,11 +1796,12 @@
 
 	// Back to the start screen
 	function closeFile() {
-		resetFigures();
+		opens.user++;  // an open or reload still running is dropped
+		opens.any++;
+		resetView();
 		state.file = null;
 		state.path = null;
 		state.name = "";
-		state.groups = [];
 		state.copied = new Map();
 		$id("tables").textContent = "";
 		$id("side").textContent = "";
@@ -1670,19 +1845,37 @@
 		}
 	}
 
+	// Each open and reload gets a token: a result that is no longer the newest is dropped (resolves to false), so a
+	// slow read of one file can't replace a file opened after it. Opens the student asks for count in `user`; a
+	// reload is also dropped when its file is no longer the one shown.
+	const opens = { user: 0, any: 0 };
 	function openPath(path, quiet) {
-		return tauri.core.invoke("open_jasp", { path: path }).then(function (file) {
-			const same = state.path === path;
+		const token = { user: quiet ? opens.user : ++opens.user, any: ++opens.any };
+		const current = function () {
+			return quiet ? token.user === opens.user && token.any === opens.any && state.path === path : token.user === opens.user;
+		};
+		// The stamp is taken before reading, so a save while the file is read is seen at the next check
+		const stamp = tauri.core.invoke("file_stamp", { path: path }).catch(function () { return null; });
+		return stamp.then(function (stamp) {
+			return tauri.core.invoke("open_jasp", { path: path }).then(function (file) { return { file: file, stamp: stamp }; });
+		}).then(function (got) {
+			if (!current())
+				return false;
+			const same = state.path === path && !!state.file;
 			state.path = path;
-			if (same && state.file && quiet) {
-				state.file = file;
+			if (same && quiet) {
+				state.file = got.file;
 				render();
 			}
 			else
-				show(file, baseName(path));
+				show(got.file, baseName(path), same);
+			state.stamp = got.stamp;
 			remember(path);
-			return tauri.core.invoke("file_stamp", { path: path }).then(function (stamp) { state.stamp = stamp; startFigures(); });
+			startFigures();
+			return true;
 		}, function (e) {
+			if (!current())
+				return false;
 			if (quiet)
 				throw e;  // reloads decide what to say, and must not report success
 			if (state.recent.indexOf(path) !== -1 && !state.file) {
@@ -1704,7 +1897,7 @@
 
 	function reload() {
 		if (tauri && state.path)
-			openPath(state.path, true).then(function () { spinSync(); toast("Reloaded " + state.name + "."); }, function (e) {
+			openPath(state.path, true).then(function (done) { if (done) { spinSync(); toast("Reloaded " + state.name + "."); } }, function (e) {
 				toast("Couldn't reload " + state.name + ": " + (e && e.message || e) + ". The tables shown are from before.", true);
 			});
 		else if (state.file)
@@ -1718,18 +1911,28 @@
 			return;
 		if (reloading)
 			return;
-		tauri.core.invoke("file_stamp", { path: state.path }).then(function (stamp) {
-			if (stamp && state.stamp && stamp !== state.stamp) {
+		const path = state.path;
+		tauri.core.invoke("file_stamp", { path: path }).then(function (stamp) {
+			// (No stamp when the file was opened: its saved state is unknown, so it is read again once.)
+			if (stamp && stamp !== state.stamp && path === state.path) {
 				// JASP writes the file in steps: wait a moment so the reload reads the finished file. The stamp only
 				// moves on after a good read (openPath sets it), so a failed read is tried again at the next check.
 				reloading = true;
 				setTimeout(function () {
-					openPath(state.path, true).then(function () {
+					if (path !== state.path) {
+						reloading = false;  // another file was opened meanwhile
+						return;
+					}
+					openPath(path, true).then(function (done) {
+						if (!done)
+							return;
 						reloadFailures = 0;
 						spinSync();
 						const stale = staleCount();
 						toast("JASP saved " + state.name + ". Tables updated." + (stale > 0 ? " " + plural(stale, "copied table has", "copied tables have") + " changed: copy " + (stale === 1 ? "it" : "them") + " again." : ""));
 					}, function (e) {
+						if (path !== state.path)
+							return;
 						reloadFailures++;
 						if (reloadFailures === 3)
 							toast("Couldn't read " + state.name + " after JASP saved it: " + (e && e.message || e) + ". The tables shown are from before. Still trying.", true);
@@ -1754,7 +1957,13 @@
 			toast("In a browser, open the JSON from `coralline --json FILE.jasp`. The app opens .jasp files directly.", true);
 			return;
 		}
-		file.text().then(function (text) { state.path = null; show(JSON.parse(text), file.name); }).catch(function (e) { toast(String(e), true); });
+		file.text().then(function (text) {
+			const data = JSON.parse(text);
+			opens.user++;  // a file still being opened is dropped
+			opens.any++;
+			state.path = null;
+			show(data, file.name, false);
+		}).catch(function (e) { toast(String(e), true); });
 	}
 
 	// ---- Menu ----
@@ -1790,6 +1999,13 @@
 		if (keysDialog.open)
 			return;
 		keysDialog.classList.remove("closing");
+		// With single-key shortcuts off, only the ones that work are listed
+		for (const node of keysDialog.querySelectorAll("[data-single]")) {
+			node.hidden = !state.singleKeys;
+			if (node.tagName === "DT")
+				node.nextElementSibling.hidden = !state.singleKeys;
+		}
+		$id("keysOff").hidden = state.singleKeys;
 		keysDialog.showModal();
 	}
 	function closeKeys() {
@@ -1923,7 +2139,7 @@
 		if (key === "/") { e.preventDefault(); search.focus(); }
 		else if (key === "j" || key === "J") step(-1);
 		else if (key === "k" || key === "K") step(1);
-		else if (key === "C" && e.shiftKey) copyAll(false);
+		else if ((key === "c" || key === "C") && e.shiftKey) copyAll(false);  // Shift with Caps Lock on gives "c"
 		else if (key === "c" || key === "C") copyItem(currentItem(), false);  // C without Shift is Caps Lock
 		else if (key === "t" || key === "T") copyItem(currentItem(), true);
 		else if (key === "w" || key === "W") toggleChanges(currentItem(), undefined, true);
@@ -1966,7 +2182,7 @@
 	$id("sideButton").addEventListener("click", toggleSidebar);
 	$id("searchClear").addEventListener("click", function () { clearSearch(); search.focus(); });
 	if (narrowQuery.addEventListener)
-		narrowQuery.addEventListener("change", function () { setDrawer(false); });
+		narrowQuery.addEventListener("change", function () { setDrawer(false); showBarProgress(); });
 	document.addEventListener("keydown", function (e) {
 		// Arrow keys move between the choices of a radio group (themes, filters, app icon)
 		const radio = e.target.closest && e.target.closest("[role=radio]");

@@ -146,6 +146,153 @@
 		app.showFigures(null);
 	}
 
+	var buttonOf = function (item, text) { return Array.from(document.getElementById(item.id).querySelectorAll("button")).find(function (b) { return b.textContent.indexOf(text) !== -1; }); };
+	var press = function (key, shift) { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: key, shiftKey: !!shift, bubbles: true })); };
+	var searchBox = document.getElementById("search");
+	var hashOf = function (item) { var t = item.apa.text.split("\n").slice(1).join("\n"), h = 0; for (var i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
+	var byKey = function (key) { return itemsOf(app.state.groups).find(function (i) { return i.key === key; }); };
+
+	// #27: search and filter don't carry over to another file
+	if (byName["Album Sales"] && byName["Beer Goggles"]) {
+		app.show(window.FIXTURES["Album Sales"], "Album 27.jasp");
+		searchBox.value = "coeff";
+		searchBox.dispatchEvent(new Event("input", { bubbles: true }));
+		document.querySelector("[data-filter=done]").click();
+		var beer27 = itemsOf(app.show(window.FIXTURES["Beer Goggles"], "Beer 27.jasp"));
+		expect(searchBox.value === "" && app.state.query === "" && app.state.filter === "all", "#27: opening another file clears the search and sets the filter to All");
+		expect(beer27.every(function (i) { return !i.card.hidden; }), "#27: the new file shows all its tables");
+	}
+
+	// #28: every table left out
+	if (byName["Beer Goggles"]) {
+		var beer28 = itemsOf(app.show(window.FIXTURES["Beer Goggles"], "Beer 28.jasp"));
+		document.querySelector("[data-filter=todo]").click();
+		beer28.filter(function (i) { return i.apa && !i.left; }).forEach(function (i) { buttonOf(byKey(i.key), "Leave out of report").click(); });
+		var text28 = document.getElementById("tables").textContent;
+		expect(/All tables are left out of your report/.test(text28) && !/None of this file's tables has anything to copy/.test(text28), "#28: with every table left out, the page says so");
+		expect(!/Every table is copied/.test(text28) && app.state.filter === "all", "#28: and doesn't say every table is copied; the filter goes back to All");
+		expect(document.querySelector("[data-action=copy-all]").disabled, "#28: Copy all is off when no table shown is in the report");
+		document.getElementById("toast").textContent = "";
+		press("C", true);
+		expect(/nothing to copy/.test(document.getElementById("toast").textContent), "#28: Shift+C says why nothing was copied");
+	}
+
+	// #29: keyboard focus stays on the table
+	if (byName["Beer Goggles"]) {
+		var anova29 = itemsOf(app.show(window.FIXTURES["Beer Goggles"], "Beer 29.jasp"))[0];
+		buttonOf(anova29, "Leave out of report").focus();
+		buttonOf(anova29, "Leave out of report").click();
+		var now29 = find(app.state.groups, anova29.rawTitle);
+		expect(document.activeElement === buttonOf(now29, "Put in report"), "#29: after Leave out, the focus is on the table's Put in report (" + document.activeElement.tagName + ")");
+		document.activeElement.click();
+		now29 = find(app.state.groups, anova29.rawTitle);
+		expect(document.activeElement === now29.button, "#29: after Put in report, the focus is on its Copy APA table button");
+		now29.changesButton.focus();
+		press("w");
+		expect(now29.changesPanel.contains(document.activeElement), "#29: W moves the focus into What changed");
+		press("w");
+		expect(document.activeElement === now29.changesButton, "#29: W again puts the focus back on the What changed button");
+		now29.button.focus();
+		document.getElementById("startNumber").value = "3";
+		document.getElementById("startNumber").dispatchEvent(new Event("change"));
+		now29 = find(app.state.groups, anova29.rawTitle);
+		expect(document.activeElement === now29.button, "#29: rebuilding the cards keeps the focus on the same control");
+		// A card that leaves the To copy view passes the focus on
+		document.querySelector("[data-filter=todo]").click();
+		now29.button.focus();
+		app.state.copied.set(now29.key, { n: now29.number, h: hashOf(now29) });  // stands in for a copy
+		document.querySelector("[data-filter=todo]").click();
+		expect(now29.card.hidden && document.activeElement !== document.body && document.activeElement.closest(".card") && !document.activeElement.closest(".card").hidden, "#29: a card leaving the view hands the focus to the next card shown");
+		document.querySelector("[data-filter=all]").click();
+		document.getElementById("startNumber").value = "1";
+		document.getElementById("startNumber").dispatchEvent(new Event("change"));
+	}
+
+	// #36: copy marks tell JASP's changes from Coralline's
+	if (byName["Beer Goggles"]) {
+		app.show(window.FIXTURES["Beer Goggles"], "Beer 36.jasp");
+		var t36 = itemsOf(app.state.groups).filter(function (i) { return i.apa && !i.left; });
+		// A mark saved before this version whose copy still matches gets JASP's values added
+		var same = hashOf(t36[0]);
+		app.state.files["Beer 36.jasp"] = { keys: 2, copied: {} };
+		app.state.files["Beer 36.jasp"].copied[t36[0].key] = { n: 1, h: same };
+		app.state.files["Beer 36.jasp"].copied[t36[1].key] = { n: 2, h: "old" };
+		app.show(window.FIXTURES["Beer Goggles"], "Beer 36.jasp");
+		var mark0 = app.state.copied.get(t36[0].key);
+		expect(mark0 && mark0.d && app.state.files["Beer 36.jasp"].copied[t36[0].key].d === mark0.d, "#36: an old mark whose copy matches gets JASP's values, and is saved");
+		var c0 = byKey(t36[0].key), c1 = byKey(t36[1].key);
+		expect(c0.link.querySelector(".mark").classList.contains("copied"), "#36: it shows as copied");
+		expect(c1.link.querySelector(".mark").classList.contains("stale") && /Coralline was updated since, or JASP's values changed/.test(c1.staleNote.textContent), "#36: an old mark whose copy differs can't tell which changed, and says so");
+		// New marks: only Coralline's output changed
+		app.state.files["Beer 36.jasp"].copied[t36[1].key] = { n: 2, h: "old", d: mark0.d };
+		app.state.files["Beer 36.jasp"].copied[t36[0].key] = { n: 1, h: "old", d: mark0.d };
+		app.show(window.FIXTURES["Beer Goggles"], "Beer 36.jasp");
+		c0 = byKey(t36[0].key);
+		c1 = byKey(t36[1].key);
+		expect(c0.link.querySelector(".mark").classList.contains("copied") && !/JASP's values changed/.test(c0.staleNote.textContent) && /update of Coralline/.test(c0.staleNote.textContent), "#36: a table whose APA version changed in an update isn't blamed on JASP (" + c0.staleNote.textContent + ")");
+		expect(/JASP's values changed/.test(c1.staleNote.textContent) && c1.link.querySelector(".mark").classList.contains("stale"), "#36: a table whose JASP values changed is still reported");
+		expect(document.getElementById("readyCount").textContent === "1 of " + t36.length && /Table 2\)/.test(document.getElementById("readyHint").textContent), "#36: the ring counts the updated table as copied, and the hint lists only the changed one (" + document.getElementById("readyHint").textContent + ")");
+	}
+
+	// Caps Lock with Shift gives "c": still Copy all
+	if (byName["Beer Goggles"]) {
+		app.show(window.FIXTURES["Beer Goggles"], "Beer caps.jasp");
+		var clip = [], exec = document.execCommand;
+		document.execCommand = function () { var dt = new DataTransfer(); document.dispatchEvent(new ClipboardEvent("copy", { clipboardData: dt, bubbles: true, cancelable: true })); clip.push(dt.getData("text/plain")); return true; };
+		press("c", true);
+		document.execCommand = exec;
+		expect(clip.length === 1 && /Table 1[\s\S]*Table 2/.test(clip[0]), "Shift+C with Caps Lock on copies all tables shown");
+	}
+
+	// The shortcuts window lists only the shortcuts that work
+	(function () {
+		var single = document.getElementById("singleKeys");
+		single.checked = false;
+		single.dispatchEvent(new Event("change"));
+		press("F1");
+		var keys = document.getElementById("keys");
+		var shown = Array.from(keys.querySelectorAll("dt")).filter(function (d) { return !d.hidden; }).map(function (d) { return d.textContent; });
+		expect(keys.open && shown.indexOf("C") === -1 && shown.indexOf("Shift C") === -1 && !document.getElementById("keysOff").hidden, "the shortcuts window hides single-key shortcuts when they are off (" + shown.join(", ") + ")");
+		keys.close();
+		single.checked = true;
+		single.dispatchEvent(new Event("change"));
+	})();
+
+	// A to-do chip shows hidden highlights for this session only
+	if (byName["Album Sales"]) {
+		app.show(window.FIXTURES["Album Sales"], "Album chip.jasp");
+		press("h");
+		var chip = document.querySelector("#tables .card .todo button");
+		if (chip) {
+			chip.click();
+			expect(app.state.highlights && JSON.parse(localStorage.getItem("coralline.highlights")) === false, "a to-do chip shows hidden highlights without saving that");
+		}
+		press("h");
+		press("h");
+	}
+
+	// Opening another file drops the last file's figures, and opening a file counts as using its settings
+	if (byName["Beer Goggles"] && byName["Album Sales"]) {
+		app.show(window.FIXTURES["Beer Goggles"], "Beer fig.jasp");
+		app.showFigures({ figures: [{ analysis: 1, name: "p", title: "Plot", original: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", widthIn: 4, heightIn: 3 }], options: [{}] });
+		app.show(window.FIXTURES["Album Sales"], "Album fig.jasp");
+		expect(!document.getElementById("figures") && app.state.figureItems.length === 0, "another file doesn't show the last file's figures");
+		var names = Object.keys(app.state.files);
+		app.show(window.FIXTURES["Beer Goggles"], names[0]);
+		expect(Object.keys(app.state.files).pop() === names[0], "opening a file moves its settings to the most recently used");
+	}
+
+	// What changed says when cells were taken out
+	if (byName["Album Sales"]) {
+		var corr = itemsOf(app.show(window.FIXTURES["Album Sales"], "Album changes.jasp")).find(function (i) { return /Correlations/.test(i.rawTitle); });
+		if (corr) {
+			corr.changesButton.click();
+			var lead = corr.changesPanel.querySelector(".lead").textContent;
+			expect(!/same as in JASP/.test(lead) && /taken out or merged/.test(lead), "What changed doesn't call a table with cells taken out the same as JASP's (" + lead + ")");
+		}
+	}
+	app.show(window.FIXTURES["Beer Goggles"], "Beer Goggles.jasp");
+
 	// The page shows the last file: its cards must be there with copy buttons
 	expect(document.querySelectorAll(".card button.primary").length > 0, "cards with copy buttons are shown");
 	expect(document.querySelectorAll(".side a").length === document.querySelectorAll(".card").length, "one sidebar link per card");
