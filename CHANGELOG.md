@@ -18,6 +18,7 @@
 - **Windows: installing keeps your PATH as it was.** The installer added its folder by rewriting the user PATH with every `%VARIABLE%` in it filled in, so entries such as `%USERPROFILE%\...` stopped following their variable. It now changes only its own entry and leaves the rest untouched.
 - **Installing and updating keep working while a new version is being released.** A new release is published only once the builds for every platform are in it. Before, it was published first, and installs failed for a few minutes (or for good on a platform whose build failed).
 - A release can no longer come out under a version number different from the one the program reports, which is also the one filled into **Feedback and problems**.
+- **The installers check the download** against the release's SHA-256 checksums (`SHA256SUMS`, new in each release) and stop with a clear message, installing nothing, when it doesn't match.
 
 ## 0.3.0 - 2026-11-23
 

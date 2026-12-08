@@ -81,6 +81,15 @@ jobs:
     needs: build   # only when every build succeeded
     runs-on: ubuntu-latest
     steps:
+      - name: Add SHA256SUMS, which the installers check their download against
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir assets
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir assets --pattern 'coralline-*' --pattern install.cmd
+          (cd assets && sha256sum -- * > ../SHA256SUMS)
+          cat SHA256SUMS
+          gh release upload "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" SHA256SUMS --clobber
       - name: Publish the draft, which makes it the latest release
         env:
           GH_TOKEN: ${{ github.token }}

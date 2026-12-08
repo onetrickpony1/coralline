@@ -6,6 +6,9 @@ $ProgressPreference = 'SilentlyContinue'  # the progress bar makes Invoke-WebReq
 $repo = 'onetrickpony1/coralline'
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\coralline'
 $exe = Join-Path $dir 'coralline.exe'
+# CORALLINE_DOWNLOAD_URL: a folder with the release's files instead of the latest release (for testing the installer)
+$download = if ($env:CORALLINE_DOWNLOAD_URL) { $env:CORALLINE_DOWNLOAD_URL } else { "https://github.com/$repo/releases/latest/download" }
+$asset = 'coralline-windows-x86_64.zip'
 
 # Adds or removes a folder in the user's PATH. The value is read and written in the registry as it is stored
 # (REG_EXPAND_SZ, with entries such as %USERPROFILE%\... left unexpanded): the .NET environment functions would
@@ -46,15 +49,35 @@ try {
 	$zip = Join-Path $tmp 'coralline.zip'
 	try {
 		try {
-			Invoke-WebRequest -UseBasicParsing "https://github.com/$repo/releases/latest/download/coralline-windows-x86_64.zip" -OutFile $zip
+			Invoke-WebRequest -UseBasicParsing "$download/$asset" -OutFile $zip
 		} catch {
 			# Releases up to 0.1.0 were named japasp-*: fall back to that name until a Coralline release is out
-			Invoke-WebRequest -UseBasicParsing "https://github.com/$repo/releases/latest/download/japasp-windows-x86_64.zip" -OutFile $zip
+			$asset = 'japasp-windows-x86_64.zip'
+			Invoke-WebRequest -UseBasicParsing "$download/$asset" -OutFile $zip
 		}
 	} catch {
 		Write-Host "Couldn't download Coralline. Check your internet connection. If it works, there may be no release yet: see https://github.com/$repo/releases"
 		return
 	}
+
+	# Check the download against the release's checksums (older releases have none)
+	$sums = Join-Path $tmp 'SHA256SUMS'
+	$haveSums = $true
+	try { Invoke-WebRequest -UseBasicParsing "$download/SHA256SUMS" -OutFile $sums } catch { $haveSums = $false }
+	if ($haveSums) {
+		$want = Get-Content $sums | ForEach-Object { $hash, $name = $_ -split '\s+', 2; if ($name -eq $asset -or $name -eq "*$asset") { $hash } } | Select-Object -First 1
+		if (-not $want) {
+			Write-Host "The release's SHA256SUMS doesn't list $asset, so the download can't be checked. Nothing was installed."
+			return
+		}
+		$got = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash
+		if ($got -ne $want) {
+			Write-Host "The download of $asset is damaged or isn't the release's own file: its SHA-256 checksum doesn't match the release's SHA256SUMS. Nothing was installed. Run this again; if it keeps happening, report it at https://github.com/$repo/issues"
+			return
+		}
+		Write-Host 'Download checked against the release checksums'
+	}
+
 	Expand-Archive -Path $zip -DestinationPath $tmp -Force
 	New-Item -ItemType Directory -Force -Path $dir | Out-Null
 	$new = Join-Path $tmp 'coralline.exe'

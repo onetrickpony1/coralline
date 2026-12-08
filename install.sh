@@ -4,6 +4,8 @@
 set -eu
 
 repo="onetrickpony1/coralline"
+# CORALLINE_DOWNLOAD_URL: a folder with the release's files instead of the latest release (for testing the installer)
+download="${CORALLINE_DOWNLOAD_URL:-https://github.com/$repo/releases/latest/download}"
 case "$(uname -s)-$(uname -m)" in
 	Linux-x86_64)  asset="coralline-linux-x86_64.tar.gz" ;;
 	Darwin-arm64)  asset="coralline-macos-aarch64.tar.gz" ;;
@@ -19,11 +21,33 @@ trap 'rm -rf "$tmp"' EXIT
 
 echo "Downloading $asset"
 # Releases up to 0.1.0 were named japasp-*: fall back to that name until a Coralline release is out
-curl -fsL "https://github.com/$repo/releases/latest/download/$asset" -o "$tmp/$asset" \
-	|| curl -fL --progress-bar "https://github.com/$repo/releases/latest/download/$(echo "$asset" | sed 's/^coralline/japasp/')" -o "$tmp/$asset" || {
+curl -fsL "$download/$asset" -o "$tmp/$asset" \
+	|| curl -fL --progress-bar "$download/$(echo "$asset" | sed 's/^coralline/japasp/')" -o "$tmp/$asset" || {
 	echo "Couldn't download Coralline. Check your internet connection. If it works, there may be no release yet: see https://github.com/$repo/releases"
 	exit 1
 }
+
+# Check the download against the release's checksums (older releases have none)
+if curl -fsL "$download/SHA256SUMS" -o "$tmp/SHA256SUMS"; then
+	want=$(awk -v f="$asset" '$2 == f || $2 == "*" f { print $1; exit }' "$tmp/SHA256SUMS")
+	if command -v sha256sum >/dev/null 2>&1; then
+		got=$(sha256sum "$tmp/$asset" | cut -d ' ' -f 1)
+	elif command -v shasum >/dev/null 2>&1; then
+		got=$(shasum -a 256 "$tmp/$asset" | cut -d ' ' -f 1)
+	else
+		echo "Couldn't check the download: neither sha256sum nor shasum is installed. Nothing was installed." >&2
+		exit 1
+	fi
+	if [ -z "$want" ]; then
+		echo "The release's SHA256SUMS doesn't list $asset, so the download can't be checked. Nothing was installed." >&2
+		exit 1
+	fi
+	if [ "$got" != "$want" ]; then
+		echo "The download of $asset is damaged or isn't the release's own file: its SHA-256 checksum doesn't match the release's SHA256SUMS. Nothing was installed. Run this again; if it keeps happening, report it at https://github.com/$repo/issues" >&2
+		exit 1
+	fi
+	echo "Download checked against the release checksums"
+fi
 tar -xzf "$tmp/$asset" -C "$tmp"
 [ -f "$tmp/coralline" ] || mv "$tmp/japasp" "$tmp/coralline"
 # Replace the file instead of writing into it, so a running copy keeps working until it closes
