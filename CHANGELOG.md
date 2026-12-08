@@ -24,6 +24,7 @@
 - **Installing and updating keep working while a new version is being released.** A new release is published only once the builds for every platform are in it. Before, it was published first, and installs failed for a few minutes (or for good on a platform whose build failed).
 - A release can no longer come out under a version number different from the one the program reports, which is also the one filled into **Feedback and problems**.
 - **The installers check the download** against the release's SHA-256 checksums (`SHA256SUMS`, new in each release) and stop with a clear message, installing nothing, when it doesn't match.
+- A release only goes out after every test passes, and the installers themselves are now checked on every change.
 
 ## 0.3.0 - 2026-11-23
 

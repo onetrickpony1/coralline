@@ -31,8 +31,20 @@ tests/corpus/run.sh      # summary in the terminal, details in tests/corpus/repo
 
 The APA rules are JASP code (`table.js` and its tests in `utils-test.js`). They are changed in a jasp-desktop checkout first and copied here with `tools/sync-jasp-js.sh`, which also records the commit in `ui/vendor/jasp/SOURCE.md`. Don't edit the copies in `ui/vendor/jasp` or `tests/apa`.
 
+## CI
+
+CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull request, and the Release workflow runs it again before it releases:
+
+- the Rust tests and a debug build on Linux, macOS and Windows, with Rust 1.90 and stable;
+- `tests/apa/run.sh`;
+- `tools/check-release.sh`: the version is the same in `Cargo.toml`, `tauri.conf.json` and `Cargo.lock`, and the files the release workflow builds are the ones the installers and the README download;
+- shellcheck on `install.sh`, `install.command` and `tools/check-release.sh`, and PSScriptAnalyzer on `install.ps1`;
+- `install.sh` and `install.ps1` install the latest release on a clean runner and uninstall it again, checking that nothing is left and that the Windows user PATH comes back unchanged.
+
+Not in CI: the R tests (`test-apastyle.R`, `test-readjasp.R`) need JASP's own R from Flathub, which is too heavy for every push, so run them by hand when you change `src-tauri/r/`. The release builds (`--release` for the four targets) only run when a tag is pushed; if one fails, the release stays a draft.
+
 ## Releases
 
-Set the version in `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (then build once, which updates `Cargo.lock`), and push a tag `vX.Y.Z` with that version and a section in `CHANGELOG.md`. The Release workflow stops when the tag and the two files don't agree (`tools/check-release.sh vX.Y.Z` checks it locally; CI checks that the files agree on every push). It creates a draft GitHub release from that section, adds the Linux, Windows and macOS builds, and publishes the release only when every build is in it, together with `SHA256SUMS`, the checksums the installers check their download against. The installers download from the latest published release, so they never see a half-built one. If a build fails, the release stays a draft: fix the cause and re-run the failed jobs, or delete the draft and the tag and tag again.
+Set the version in `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (then build once, which updates `Cargo.lock`), and push a tag `vX.Y.Z` with that version and a section in `CHANGELOG.md`. The Release workflow first runs all of CI (below), then stops when the tag and the two files don't agree (`tools/check-release.sh vX.Y.Z` checks it locally; CI checks that the files agree on every push). It creates a draft GitHub release from that section, adds the Linux, Windows and macOS builds, and publishes the release only when every build is in it, together with `SHA256SUMS`, the checksums the installers check their download against. The installers download from the latest published release, so they never see a half-built one. If a build fails, the release stays a draft: fix the cause and re-run the failed jobs, or delete the draft and the tag and tag again.
 
 To try the installers against your own files, put the release's files (the builds and `SHA256SUMS`) in a folder and point `CORALLINE_DOWNLOAD_URL` at it: `HOME=$(mktemp -d) CORALLINE_DOWNLOAD_URL=file:///path/to/folder sh install.sh`. `install.ps1` needs an `http://` address (`python3 -m http.server` in that folder).

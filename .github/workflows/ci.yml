@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:   # the Release workflow runs all of this before it releases
 
 jobs:
   test:
@@ -42,10 +43,53 @@ jobs:
       - name: JASP's results-page tests in headless Chrome
         run: tests/apa/run.sh
 
-  release-files:
-    name: Release files
+  installers:
+    name: Installers and release files
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: The version is the same in Cargo.toml, tauri.conf.json and Cargo.lock
+      - name: Versions agree, and the release's file names match what the installers download
         run: tools/check-release.sh
+      - name: shellcheck
+        run: shellcheck -s sh install.sh install.command tools/check-release.sh
+      - name: install.sh installs the latest release into an empty home folder, and --uninstall removes it all
+        run: |
+          home=$(mktemp -d)
+          HOME="$home" sh install.sh
+          test -x "$home/.local/share/coralline/coralline"
+          test -L "$home/.local/bin/coralline"
+          HOME="$home" sh install.sh --uninstall
+          left=$(find "$home" -path '*coralline*' \( -type f -o -type l \))
+          if [ -n "$left" ]; then echo "Left behind: $left"; exit 1; fi
+
+  installer-windows:
+    name: Windows installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: PSScriptAnalyzer
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable PSScriptAnalyzer)) { Install-Module PSScriptAnalyzer -Force -Scope CurrentUser }
+          # Write-Host is what an installer is for; the functions change the system on purpose, without -WhatIf
+          $found = Invoke-ScriptAnalyzer -Path install.ps1 -ExcludeRule PSAvoidUsingWriteHost, PSUseShouldProcessForStateChangingFunctions
+          $found | Format-Table -AutoSize | Out-String -Width 200
+          if ($found) { exit 1 }
+      - name: install.ps1 installs the latest release (in Windows PowerShell, as install.cmd runs it), and -Uninstall removes it
+        shell: powershell
+        run: |
+          $before = (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\coralline'
+          foreach ($file in "$dir\coralline.exe", "$dir\uninstall.ps1", (Join-Path ([Environment]::GetFolderPath('Programs')) 'Coralline.lnk'), 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline') {
+            if (-not (Test-Path $file)) { throw "missing after install: $file" }
+          }
+          $key = Get-Item HKCU:\Environment
+          if ($key.GetValueKind('Path') -ne 'ExpandString') { throw 'the user PATH is no longer REG_EXPAND_SZ' }
+          if (-not ($key.GetValue('Path', '', 'DoNotExpandEnvironmentNames') -split ';' -contains $dir)) { throw 'the user PATH has no Coralline entry' }
+          & ([scriptblock]::Create((Get-Content install.ps1 -Raw))) -Uninstall
+          foreach ($file in $dir, (Join-Path $env:LOCALAPPDATA 'coralline'), 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline') {
+            if (Test-Path $file) { throw "left after uninstall: $file" }
+          }
+          $after = (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+          if ($after -ne $before) { throw "the user PATH changed: '$before' became '$after'" }
