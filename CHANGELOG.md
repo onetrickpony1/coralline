@@ -8,6 +8,8 @@
 - **A Coralline app on the Mac.** The installer puts **Coralline** in the Applications folder of your home folder, so it opens from Finder, Launchpad and Spotlight instead of only from Terminal.
 
 ### Fixes
+- **One Coralline window on Linux and Windows.** Opening a `.jasp` file while Coralline runs (Open With, a double-click, `coralline file.jasp`) opens it in the window already open, which comes back if it was minimised, like a file opened from the window. Before, every file started another Coralline.
+- **The Linux launcher entry works when Coralline's folder has a % in its name.** GNOME's file manager and other apps that use GLib refused the entry.
 - **Tables JASP left empty or couldn't compute are no longer shown in red.** Their card says "Empty in JASP" or "Not computed in JASP" with a small information mark, in the list too, because nothing went wrong in Coralline. Red stays for real problems.
 - **The error colour in the light theme is a little deeper**, so the figures' status line stays readable on the coloured background.
 - **All interface text meets WCAG AA contrast** in every theme, with and without Reduce effects. Tables left out of the report are no longer faded: a dashed edge and faint hatching set them apart, and their text keeps full contrast. The dark theme's menu, theme names and key hints are lighter, the main buttons keep their white text readable over their whole shine and get darker, not lighter, on hover, and the search box, number fields, switches that are off and the chosen filter (All, To copy, Copied) have edges you can see.

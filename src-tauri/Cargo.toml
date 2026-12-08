@@ -17,7 +17,7 @@ path = "src/main.rs"
 [features]
 default = ["app"]
 # The app window. The .jasp reader builds and tests without it: `cargo test --no-default-features`.
-app = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:arboard", "dep:gtk", "dep:webkit2gtk", "dep:windows"]
+app = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:arboard", "dep:gtk", "dep:webkit2gtk", "dep:windows", "dep:tauri-plugin-single-instance"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }
@@ -37,6 +37,11 @@ arboard = { version = "3", default-features = false, features = ["wayland-data-c
 [target.'cfg(windows)'.dependencies]
 # The same version Tauri uses: the taskbar icon (WM_SETICON) and the Start menu shortcut's icon follow the theme
 windows = { version = "0.62", optional = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_UI_Shell"] }
+
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
+# Opening a file while Coralline runs sends it to the open window (D-Bus on Linux, a named mutex and a message window on
+# Windows). macOS opens files in the running app itself (the open-file event).
+tauri-plugin-single-instance = { version = "2.5", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Already used by Tauri; needed to change the window's Wayland app id so the taskbar icon follows the theme, and for

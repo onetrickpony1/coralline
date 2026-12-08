@@ -495,7 +495,13 @@
 	function plural(n, one, many) { return n + " " + (n === 1 ? one : many); }
 
 	let toastTimer = null;
+	// Status lines in the console, which the window test (tools/window-smoke.sh) reads to know what happened
+	function logStatus(text) {
+		console.info("coralline: " + text);
+	}
+
 	function toast(message, bad) {
+		logStatus("toast: " + message);
 		const node = $id("toast");
 		node.textContent = message;
 		node.classList.toggle("bad", !!bad);
@@ -1765,6 +1771,7 @@
 	// The figures section below the tables, and its list in the sidebar. Drawn again when a run starts or ends,
 	// and after every render of the tables (which clears the page).
 	function renderFigures() {
+		logStatus("figures " + figures.status);
 		const tables = $id("tables"), side = $id("side");
 		const old = $id("figures"), oldList = $id("figureList");
 		if (old) old.remove();
@@ -2117,6 +2124,7 @@
 			else
 				show(got.file, baseName(path), same);
 			state.stamp = got.stamp;
+			logStatus("opened " + baseName(path));
 			remember(path);
 			startFigures();
 			return true;
@@ -2415,7 +2423,16 @@
 				else
 					toast("That isn't a JASP file. Drop a file ending in .jasp.", true);
 			}),
-			tauri.event.listen("coralline-open", function (event) { if (typeof event.payload === "string") openPath(event.payload); })
+			// A file opened from outside while a menu or the shortcuts window is up: they close, as they do when
+			// the open button is clicked, so the file is seen
+			tauri.event.listen("coralline-open", function (event) {
+				if (typeof event.payload !== "string")
+					return;
+				if (isShown(menu))
+					toggleMenu(false);
+				closeKeys();
+				openPath(event.payload);
+			})
 		]).catch(function () {}).then(function () {
 			return tauri.core.invoke("initial_file");
 		}).then(function (path) { if (path) openPath(path); }, function () {});

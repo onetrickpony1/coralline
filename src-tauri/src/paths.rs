@@ -131,7 +131,7 @@ pub fn launcher_program(exe: &Path) -> Option<String> {
 
 /// The Exec line's command for a program and the file argument, escaped as the Desktop Entry Specification asks:
 /// the path in double quotes with `"`, `` ` ``, `$` and `\` escaped by a backslash and `%` doubled, then the
-/// string escapes of every value (a literal backslash ends up as four).
+/// string escapes of every value (a literal backslash ends up as four). A path with a `%` is started through `env`.
 pub fn exec_value(program: &str) -> String {
     let mut quoted = String::from("\"");
     for c in program.chars() {
@@ -145,7 +145,10 @@ pub fn exec_value(program: &str) -> String {
         }
     }
     quoted.push('"');
-    format!("{} %f", entry_string(&quoted))
+    // GLib (GNOME, gio) checks that the program exists before it turns %% back into %, so it refuses the entry when
+    // the path has a %; through env the first word is a program it finds
+    let env = if program.contains('%') { "env " } else { "" };
+    format!("{env}{} %f", entry_string(&quoted))
 }
 
 /// A desktop entry string value: backslash, newline, tab and carriage return escaped
@@ -176,7 +179,7 @@ mod tests {
     fn exec_lines_are_escaped() {
         assert_eq!(exec_value("/home/me/.local/share/coralline/coralline"), r#""/home/me/.local/share/coralline/coralline" %f"#);
         assert_eq!(exec_value("/home/my apps/coralline"), r#""/home/my apps/coralline" %f"#);
-        assert_eq!(exec_value(r#"/a/100% "b" $c `d`/coralline"#), r#""/a/100%% \\"b\\" \\$c \\`d\\`/coralline" %f"#);
+        assert_eq!(exec_value(r#"/a/100% "b" $c `d`/coralline"#), r#"env "/a/100%% \\"b\\" \\$c \\`d\\`/coralline" %f"#);
         assert_eq!(exec_value(r"/a\b/coralline"), r#""/a\\\\b/coralline" %f"#);
     }
 

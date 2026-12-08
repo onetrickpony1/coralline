@@ -37,15 +37,15 @@ The tests above run the page in Chrome. `tools/window-smoke.sh` runs the real ap
 
 ```sh
 (cd src-tauri && cargo build)     # the program it runs; CORALLINE_BIN=path runs another one
-tools/window-smoke.sh             # Beer Goggles from JASP's Data Library, or: tools/window-smoke.sh FILE.jasp
+tools/window-smoke.sh             # Beer Goggles and Invisibility Cloak from JASP's Data Library, or: tools/window-smoke.sh FILE.jasp OTHER.jasp
 ```
 
-It needs `kwin_wayland`, Xwayland, `dbus-run-session`, `spectacle` and `xdotool`, and at least 3 GB of free memory (it stops the app below that). Each run gets its own D-Bus session, home and runtime folders, and a stand-in `xdg-open` that records links rather than opening a browser. There are two runs:
+It needs `kwin_wayland`, Xwayland, `dbus-run-session`, `spectacle`, `xdotool` and `gio`, JASP's Flatpak for the figures, and at least 3 GB of free memory (it stops the app below that). Each run gets its own D-Bus session, home and runtime folders, and a stand-in `xdg-open` that records links rather than opening a browser. There are two runs:
 
-- Wayland: the file given on the command line opens, and the figures section starts;
-- X11, through the compositor's own Xwayland, so `xdotool` can press keys and click: the shortcuts sheet (F1), the menu, Feedback (the link it asks for is checked), and the open-file dialog with a file whose name isn't UTF-8.
+- Wayland: the first file opens and its figures finish (it waits up to 5 minutes); starting Coralline again with the other file, then with a file whose name isn't UTF-8, opens them in the window already open, and no second Coralline stays running;
+- X11, through the compositor's own Xwayland, so `xdotool` can press keys, click and count windows, with the program copied to a folder whose name has every character a desktop entry has to escape (`$`, `"`, `` ` ``, `%`, `\`, a space): a figure card, the shortcuts sheet (F1), the menu, the Dark theme (the launcher entry gets the dark icon; its `MimeType` and the file type are checked with `gio`), Ctrl+R, Feedback (the link it asks for is checked), opening the other file through the launcher entry with `gio launch` while the window is minimised (the Exec line works, the same window opens it and comes back, still one window), a second launch with a name that isn't UTF-8, and the open-file dialog with such a file.
 
-It prints PASS and FAIL lines and exits with 1 on a FAIL. The screenshots, each run's output and the summary go to a new folder in `/tmp` (or `SMOKE_OUT=DIR`); look at the screenshots as well, for styles, tables and the menu. `CORALLINE_CONSOLE=1`, which the test sets, makes the app write the page's console messages (Content Security Policy refusals among them) to its output; lines that look like errors are collected in `wayland-errors.txt` and `x11-errors.txt`. `SMOKE_MODES=x11` runs one of the two. Dropping files isn't tested: `xdotool` can't drag from another app.
+It prints PASS and FAIL lines and exits with 1 on a FAIL. The screenshots, each run's output and the summary go to a new folder in `/tmp` (or `SMOKE_OUT=DIR`); look at the screenshots as well, for styles, tables, figures and the menu. `CORALLINE_CONSOLE=1`, which the test sets, makes the app write the page's console messages (Content Security Policy refusals among them) to its output; the page logs `coralline: ...` lines when a file opens, the figures change state and a message shows, which the test waits for. Lines that look like errors are collected in `wayland-errors.txt` and `x11-errors.txt`. `SMOKE_MODES=x11` runs one of the two. Not tested: dropping files (`xdotool` can't drag from another app), and keyboard focus after a second launch (KWin gives it only with an activation token, which the hand-over doesn't carry).
 
 ## The APA code
 

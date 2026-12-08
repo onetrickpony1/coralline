@@ -10,13 +10,13 @@ use crate::paths::PageNames;
 /// The clipboard is kept for the app's lifetime: on Linux the copied table lives only as long as its owner.
 struct Clipboard(Mutex<Option<arboard::Clipboard>>);
 
-/// Files to open that come from outside the page: the command line, and on macOS a file opened from Finder (an
-/// open-file event, at start or while the app runs). Until the page asks for its first file (`initial_file`, once
+/// Files to open that come from outside the page: the command line, a second launch while Coralline runs (Linux and
+/// Windows, `second_launch`), and on macOS a file opened from Finder (an open-file event, at start or while the app
+/// runs). Until the page asks for its first file (`initial_file`, once
 /// its listeners are in place) the newest one waits here; after that each one goes to the page at once.
 struct Opening(Mutex<(bool, Option<PathBuf>)>);
 
 /// Sends a file to the page to open, or keeps it until the page is ready
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn open_in_window(app: &tauri::AppHandle, path: PathBuf) {
     use tauri::{Emitter, Manager};
     let state = app.state::<Opening>();
@@ -26,6 +26,35 @@ fn open_in_window(app: &tauri::AppHandle, path: PathBuf) {
     } else {
         opening.1 = Some(path);
     }
+}
+
+/// Coralline was started again while it runs (Linux and Windows): that second program hands over its command line and
+/// folder and ends, and its file opens here, like one opened from the window, which comes to the front.
+#[cfg(any(target_os = "linux", windows))]
+fn second_launch(app: &tauri::AppHandle, args: Vec<String>, folder: String) {
+    use tauri::Manager;
+    if let Some(path) = handed_over_file(&args, &folder) {
+        open_in_window(app, path);
+    }
+    for window in app.webview_windows().into_values() {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// The file in a second launch's command line (the program first), made absolute with its folder. The plugin hands
+/// both over as text, with bytes that aren't UTF-8 replaced, so `main` sends such a path as `--open-bytes=HEX`.
+#[cfg(any(target_os = "linux", windows, test))]
+fn handed_over_file(args: &[String], folder: &str) -> Option<PathBuf> {
+    let arg = args.iter().skip(1).find(|a| !a.starts_with("-psn_"))?;
+    if let Some(hex) = arg.strip_prefix(crate::OPEN_BYTES) {
+        return crate::from_hex(hex);
+    }
+    if arg.starts_with('-') {
+        return None;
+    }
+    Some(std::path::Path::new(folder).join(arg))
 }
 
 /// Reads a file off the window's thread, so a large one doesn't freeze the window
@@ -600,7 +629,11 @@ pub fn run(file: Option<PathBuf>) {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // First, so a second launch ends before it sets anything else up
+    #[cfg(any(target_os = "linux", windows))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(second_launch));
+    builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri::plugin::Builder::<tauri::Wry>::new("stay-in-app").on_navigation(|_, url| own_page(url)).build())
         .manage(Clipboard(Mutex::new(None)))
@@ -643,6 +676,29 @@ pub fn run(file: Option<PathBuf>) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_second_launch_hands_over_its_file() {
+        use super::handed_over_file;
+        use std::path::PathBuf;
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<String>>();
+        assert_eq!(handed_over_file(&args(&["coralline", "a b.jasp"]), "/home/me"), Some(PathBuf::from("/home/me/a b.jasp")));
+        assert_eq!(handed_over_file(&args(&["coralline", "/data/x.jasp"]), "/home/me"), Some(PathBuf::from("/data/x.jasp")));
+        assert_eq!(handed_over_file(&args(&["coralline"]), "/home/me"), None);
+        assert_eq!(handed_over_file(&args(&["coralline", "--version"]), "/home/me"), None);
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStrExt;
+            let odd = PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/caf\xe9.jasp"));
+            let arg = crate::to_hex(&odd).expect("not UTF-8, so hex");
+            assert_eq!(arg, "--open-bytes=2f746d702f636166e92e6a617370");
+            assert_eq!(handed_over_file(&args(&["coralline", &arg]), "/elsewhere"), Some(odd));
+            assert_eq!(crate::to_hex(std::path::Path::new("/tmp/café.jasp")), None);
+            for bad in ["", "2", "zz", "2f7"] {
+                assert_eq!(crate::from_hex(bad), None, "{bad}");
+            }
+        }
+    }
+
     #[test]
     fn only_the_apps_own_links_open() {
         assert!(super::allowed_link("https://github.com/onetrickpony1"));

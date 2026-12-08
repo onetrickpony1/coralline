@@ -38,7 +38,15 @@ fn main() {
                 }
             }
         }
-        _ => open_app(args.first().map(|a| absolute(Path::new(a)))),
+        // A path that isn't UTF-8, as main itself passes it on (see open_app)
+        Some(a) if a.starts_with(coralline_lib::OPEN_BYTES) => match coralline_lib::from_hex(&a[coralline_lib::OPEN_BYTES.len()..]) {
+            Some(path) => open_app(Some(path), false),
+            None => {
+                eprintln!("{USAGE}");
+                std::process::exit(2);
+            }
+        },
+        _ => open_app(args.first().map(|a| absolute(Path::new(a))), true),
     }
 }
 
@@ -71,13 +79,26 @@ fn absolute(path: &Path) -> PathBuf {
     std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// `pass_on`: a path that isn't UTF-8 still has to be passed on as `--open-bytes` (false once it was)
 #[cfg(feature = "app")]
-fn open_app(file: Option<PathBuf>) {
+fn open_app(file: Option<PathBuf>, pass_on: bool) {
+    // When Coralline already runs, this program hands its command line to it as text, which would lose a path that
+    // isn't UTF-8 (Linux). Such a path is passed on as hex instead: the program starts again with `--open-bytes=HEX`.
+    #[cfg(unix)]
+    if let Some(arg) = file.as_deref().filter(|_| pass_on).and_then(coralline_lib::to_hex) {
+        use std::os::unix::process::CommandExt;
+        if let Ok(program) = std::env::current_exe() {
+            let error = std::process::Command::new(program).arg(arg).exec();
+            eprintln!("couldn't restart Coralline with the file: {error}");
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = pass_on;
     coralline_lib::run(file);
 }
 
 #[cfg(not(feature = "app"))]
-fn open_app(_file: Option<PathBuf>) {
+fn open_app(_file: Option<PathBuf>, _pass_on: bool) {
     eprintln!("This build has no app window (built without the \"app\" feature).\n{USAGE}");
     std::process::exit(2);
 }
