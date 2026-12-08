@@ -6,7 +6,8 @@ use std::path::PathBuf;
 const USAGE: &str = "Usage:\n  coralline [FILE.jasp]       open the app (with a file)\n  coralline --json FILE.jasp  print the file's tables as JSON\n  coralline --figures FILE.jasp  rerun the analyses in JASP's R and print the APA figures as JSON\n  coralline --version         print the version";
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Older macOS versions pass a -psn_... process number to an app opened from Finder: not a file
+    let args: Vec<String> = std::env::args().skip(1).filter(|a| !a.starts_with("-psn_")).collect();
     if args.first().is_some_and(|a| a.starts_with('-')) {
         console::attach();
     }

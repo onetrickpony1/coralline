@@ -4,6 +4,7 @@
 
 ### Features
 - **Uninstall.** `install.sh --uninstall` and `install.ps1 -Uninstall` remove Coralline with its menu entries, settings and work files, and on Windows Coralline is listed in **Settings › Apps** with an **Uninstall** button. The README lists every folder Coralline writes to.
+- **A Coralline app on the Mac.** The installer puts **Coralline** in the Applications folder of your home folder, so it opens from Finder, Launchpad and Spotlight instead of only from Terminal.
 
 ### Fixes
 - **Left-out tables and copy marks stay on their tables** when an analysis is deleted or moved in JASP. Before, they moved to whichever table took its place. Settings saved by earlier versions move over by themselves.
@@ -16,6 +17,7 @@
 - **Figures work when the cache folder's path has a colon, a space or a quote** in it.
 - **Figures are checked against the version of the file that was rerun.** If JASP saved the file during a run, the check used the new version's tables and pictures.
 - **The glass is lit from above everywhere.** Panes have a bright top edge and only a faint rim at the sides and bottom. Menus, the shortcuts sheet, the toast and the table list in narrow windows now float above the cards. Pressed buttons look pressed in, fields sit slightly into the glass, and the main button no longer glows in the dark theme. Reduce effects also turns off the last highlights and shadows on small controls.
+- **The installer's last line is right on every system.** It mentions the app menu only when an entry was made: not on a Mac, and not on Linux without WebKitGTK, where it now says to run the installer again once WebKitGTK is installed.
 - The window no longer has permission to change its own icon from the page, which nothing used. The theme icon is still changed by the app itself.
 - **Windows: `coralline --version`, `--help` and `--json` print in the terminal** they were typed in. They printed nothing before. Opening the window still shows no console.
 - **Windows: installing keeps your PATH as it was.** The installer added its folder by rewriting the user PATH with every `%VARIABLE%` in it filled in, so entries such as `%USERPROFILE%\...` stopped following their variable. It now changes only its own entry and leaves the rest untouched.

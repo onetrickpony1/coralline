@@ -24,7 +24,7 @@ powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/one
 
 - Windows: Coralline goes in `%LOCALAPPDATA%\Programs\coralline`, with a Start menu entry.
 - Linux: Coralline goes in `~/.local/share/coralline`, with an app menu entry and the `coralline` command in `~/.local/bin`. It needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian and Ubuntu, `webkit2gtk4.1` on Fedora, `webkit2gtk-4.1` on Arch); the installer tells you if it's missing.
-- macOS: installed in `~/.local/share/coralline` like on Linux, but with no Launchpad or Applications entry yet. Start it from Terminal with `~/.local/bin/coralline` (or `coralline` if `~/.local/bin` is in your PATH).
+- macOS: Coralline goes in `~/.local/share/coralline`, with the `coralline` command in `~/.local/bin` and a **Coralline** app in the Applications folder of your home folder (`~/Applications`). Open it from there, Launchpad or Spotlight. To open a `.jasp` file, drop it on the window or use **Open JASP file** (double-clicking the file doesn't open it in Coralline yet).
 
 **Uninstall**
 
@@ -44,7 +44,7 @@ This removes Coralline and your Coralline settings (theme, recent files). To rem
 
 - Windows: `%LOCALAPPDATA%\Programs\coralline` (the program), `Coralline.lnk` in the Start menu's Programs folder (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`) and in the taskbar pins if you pinned it, `%LOCALAPPDATA%\coralline` (theme icons and figure work files), `%LOCALAPPDATA%\io.github.onetrickpony1.coralline` (settings), the `...\Programs\coralline` entry in your user PATH, and the registry key `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline`.
 - Linux: `~/.local/share/coralline` (the program and its icons), `~/.local/bin/coralline`, `~/.local/share/applications/coralline.desktop` and `coralline-blue`, `-dark`, `-pink` and `-green.desktop`, `~/.local/share/io.github.onetrickpony1.coralline` (settings) and `~/.cache/coralline` (figure work files).
-- macOS: `~/.local/share/coralline`, `~/.local/bin/coralline`, `~/.cache/coralline`, and the `io.github.onetrickpony1.coralline` and `coralline` folders in `~/Library/Application Support`, `~/Library/Caches` and `~/Library/WebKit` (settings).
+- macOS: `~/Applications/Coralline.app`, `~/.local/share/coralline`, `~/.local/bin/coralline`, `~/.cache/coralline`, and the `io.github.onetrickpony1.coralline` and `coralline` folders in `~/Library/Application Support`, `~/Library/Caches` and `~/Library/WebKit` (settings).
 
 **Which JASP version**
 

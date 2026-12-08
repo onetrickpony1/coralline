@@ -24,7 +24,7 @@ uninstall() {
 		for base in "Application Support" Caches WebKit HTTPStorages; do
 			set -- "$@" "$HOME/Library/$base/$id" "$HOME/Library/$base/coralline"
 		done
-		set -- "$@" "$HOME/Library/Saved Application State/$id.savedState"
+		set -- "$@" "$HOME/Applications/Coralline.app" "$HOME/Library/Saved Application State/$id.savedState"
 	fi
 	# The command, only when it is this installer's link
 	case "$(readlink "$bin/coralline" 2>/dev/null || true)" in
@@ -104,22 +104,65 @@ if [ -f "$old/japasp" ]; then
 	echo "Removed the old jAPAsp install"
 fi
 
+start=""
 if [ "$(uname -s)" = "Linux" ]; then
 	missing=$(ldd "$dir/coralline" 2>/dev/null | grep "not found" || true)
 	if [ -n "$missing" ]; then
 		echo
-		echo "Coralline needs WebKitGTK 4.1, which isn't installed. Install it, then start Coralline:"
+		echo "Coralline needs WebKitGTK 4.1, which isn't installed. Install it, then run this installer again to add Coralline to your app menu:"
 		echo "  Debian, Ubuntu:  sudo apt install libwebkit2gtk-4.1-0"
 		echo "  Fedora:          sudo dnf install webkit2gtk4.1"
 		echo "  Arch:            sudo pacman -S webkit2gtk-4.1"
-	else
-		"$dir/coralline" --desktop-entry || true
+	elif "$dir/coralline" --desktop-entry; then
+		start="Start it from your app menu"
 	fi
+fi
+
+# macOS: a Coralline.app around the program in ~/Applications, so it can be opened from Finder, Launchpad and
+# Spotlight. It has no developer signature: made on this Mac (not downloaded), it needs none to open.
+if [ "$(uname -s)" = "Darwin" ]; then
+	app="$HOME/Applications/Coralline.app"
+	version=$("$dir/coralline" --version 2>/dev/null | sed 's/^coralline //' || true)
+	mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+	cp "$dir/coralline" "$app/Contents/MacOS/coralline.new"
+	chmod 755 "$app/Contents/MacOS/coralline.new"
+	mv -f "$app/Contents/MacOS/coralline.new" "$app/Contents/MacOS/coralline"
+	# Builds from 0.4.0 on include the icon; older ones get the plain app icon
+	[ -f "$tmp/Coralline.icns" ] && cp "$tmp/Coralline.icns" "$app/Contents/Resources/Coralline.icns"
+	cat > "$app/Contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>en</string>
+	<key>CFBundleDisplayName</key><string>Coralline</string>
+	<key>CFBundleExecutable</key><string>coralline</string>
+	<key>CFBundleIconFile</key><string>Coralline</string>
+	<key>CFBundleIdentifier</key><string>$id</string>
+	<key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+	<key>CFBundleName</key><string>Coralline</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>${version:-0}</string>
+	<key>CFBundleVersion</key><string>${version:-0}</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.education</string>
+	<key>NSHighResolutionCapable</key><true/>
+</dict>
+</plist>
+EOF
+	# An ad-hoc signature (no certificate) for the whole bundle, which Apple silicon Macs expect of an app
+	codesign --force --sign - "$app" >/dev/null 2>&1 || true
+	touch "$app"  # so Finder and Launchpad pick up the change
+	start="Open it from Applications (in your home folder), Launchpad or Spotlight"
 fi
 
 echo
 echo "Installed $("$dir/coralline" --version 2>/dev/null || echo coralline) in $dir"
 case ":$PATH:" in
-	*":$bin:"*) echo "Start it from your app menu, or run: coralline" ;;
-	*) echo "Run it with: $bin/coralline  (add $bin to your PATH to type just 'coralline')" ;;
+	*":$bin:"*) run="coralline"; hint="" ;;
+	*) run="$bin/coralline"; hint="  (add $bin to your PATH to type just 'coralline')" ;;
 esac
+if [ -n "$start" ]; then
+	echo "$start, or run: $run$hint"
+else
+	echo "Run it with: $run$hint"
+fi
