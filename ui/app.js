@@ -1456,6 +1456,14 @@
 		});
 	}
 
+	// A reason short enough for a card: R's errors can run to pages (a deparsed call, a long model formula). Its first
+	// line, cut at a sentence's length; the whole text stays in the card's tooltip and the command line's output.
+	function shortReason(text) {
+		const first = String(text || "").split("\n").map(function (l) { return l.trim(); }).filter(Boolean)[0] || "";
+		const line = first.replace(/\s+/g, " ");
+		return line.length > 160 ? line.slice(0, 157).replace(/\s+\S*$/, "") + "..." : line;
+	}
+
 	function figureCard(item) {
 		const numberText = "Figure " + item.number;
 		const id = "figure-" + item.key;
@@ -1466,7 +1474,7 @@
 		item.id = id;
 		node.addEventListener("pointerdown", function () { setCurrent(id); });
 		if (item.error) {
-			node.appendChild(el("div", { class: "error", text: "This figure couldn't be built: " + item.error }));
+			node.appendChild(el("div", { class: "error", text: "This figure couldn't be built: " + shortReason(item.error), title: item.error }));
 			return node;
 		}
 		const button = el("button", { type: "button", class: "btn primary", title: "Copy for Word or Google Docs" }, [el("span", { class: "swap", text: "Copy APA figure" })]);
@@ -1482,10 +1490,13 @@
 			});
 		});
 		head.appendChild(el("div", { class: "actions" }, [picture, button]));
-		const why = item.fig.why || item.fig.error || "";
-		node.appendChild(el("p", { class: "figure-source" + (item.redrawn ? " redrawn" : ""), text: item.redrawn
+		const why = String(item.fig.why || item.fig.error || "");
+		const source = el("p", { class: "figure-source" + (item.redrawn ? " redrawn" : ""), text: item.redrawn
 			? "Redrawn in APA style from your data, and checked against JASP's results."
-			: "JASP's own picture" + (why ? ", because " + why : "") + ". The title and note around it are APA style." }));
+			: "JASP's own picture" + (why ? ", because " + shortReason(why).replace(/([^.])\.$/, "$1") : "") + ". The title and note around it are APA style." });
+		if (!item.redrawn && shortReason(why) !== why)
+			source.title = why;
+		node.appendChild(source);
 		const todo = item.apa.todo;
 		if (todo.length > 0)
 			node.appendChild(el("ul", { class: "info figure-todo" }, [el("li", { text: "Finish after pasting: " + todo.join("; ") + "." })]));

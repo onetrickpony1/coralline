@@ -1,0 +1,37 @@
+# Tests for engine.R: which option texts a rerun encodes, as JASP's engine does. Run with JASP's R:
+#   flatpak run --command=Rscript --filesystem="$PWD" org.jaspstats.JASP test-engine.R
+libs <- list.dirs("/app/Modules/module_libs", recursive = FALSE); .libPaths(c(libs, .libPaths()))
+suppressPackageStartupMessages(library(jaspTools))
+source("engine.R")
+check <- function(got, want, what) if (!identical(got, want)) { cat("FAIL", what, "\n  got: ", deparse(got), "\n  want:", deparse(want), "\n"); failed <<- failed + 1 }
+failed <- 0
+
+# a repeated measures ANOVA as JASP saves it: factor and level names listed under encodeThis
+rm <- list(
+  repeatedMeasuresFactors = list(list(levels = list("Level 1", "Level 2"), name = "RM Factor 1")),
+  repeatedMeasuresCells = list("before", "after"),
+  withinModelTerms = list(optionKey = "components", types = list("unknown"), value = list(list(components = list("RM Factor 1")))),
+  descriptivePlotHorizontalAxis = list(types = list("unknown"), value = "RM Factor 1"),
+  plotWidth = 480, title = "RM Factor 1",
+  .meta = list(repeatedMeasuresFactors = list(encodeThis = list("RM Factor 1", "Level 1", "Level 2"), shouldEncode = TRUE),
+    repeatedMeasuresCells = list(shouldEncode = TRUE), withinModelTerms = list(shouldEncode = TRUE),
+    descriptivePlotHorizontalAxis = list(shouldEncode = TRUE)))
+check(sort(encodedOptionNames(rm)), sort(c("repeatedMeasuresFactors", "repeatedMeasuresCells", "withinModelTerms", "descriptivePlotHorizontalAxis")), "the options marked for encoding")
+check(extraEncodings(rm), c("RM Factor 1", "Level 1", "Level 2"), "the factor and level names to encode")
+check(optionTexts(rm$withinModelTerms), "RM Factor 1", "an option's texts leave out its optionKey and types")
+up <- function(v) toupper(v)
+check(optionTexts(rm$withinModelTerms, up)$value[[1]]$components[[1]], "RM FACTOR 1", "texts are replaced inside lists")
+check(optionTexts(rm$withinModelTerms, up)$optionKey, "components", "the optionKey stays")
+check(optionTexts(rm$withinModelTerms, up)$types[[1]], "unknown", "the types stay")
+check(optionTexts(rm$plotWidth, up), 480, "numbers stay")
+
+# a contingency table's layers: names without types, marked for encoding through the option's meta
+ct <- list(rows = list(types = list("nominal"), value = list("Training")), layers = list(list(name = "Layer 1", variables = list("Animal"))),
+  .meta = list(rows = list(shouldEncode = TRUE), layers = list(shouldEncode = TRUE)))
+check(sort(encodedOptionNames(ct)), c("layers", "rows"), "layers are marked for encoding")
+check(optionTexts(ct$layers), c("Layer 1", "Animal"), "a layer's texts")
+check(extraEncodings(ct), character(), "no extra names without encodeThis")
+# meta given per field of a list option counts too
+check(encodedOptionNames(list(a = list(), .meta = list(a = list(x = list(shouldEncode = TRUE))))), "a", "meta inside an option's meta")
+check(encodedOptionNames(list(a = 1)), character(), "options without meta")
+cat(if (failed) paste(failed, "failed\n") else "all passed\n"); quit(status = failed > 0)

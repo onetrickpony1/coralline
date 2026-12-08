@@ -81,13 +81,15 @@ if (!is.null(attr(opts, "analysisName"))) opts <- list(opts)
 ds <- tryCatch(readJaspData(jaspFile), error = function(e) data.frame())
 apaVariables <- colnames(ds)   # title case leaves the data's own names alone
 analyses <- list(); figures <- list(); rerun <- vector("list", length(opts))
+timeLimit <- 180   # seconds an analysis may take
 for (i in seq_along(opts)) {
   if (!mine(i)) next
   o <- opts[[i]]; err <- NULL; t0 <- Sys.time()
   if (i <= length(analysisVersions) && nzchar(analysisVersions[i])) attr(o, "moduleVersion") <- analysisVersions[i]   # for JASP's upgrade rules
-  setTimeLimit(elapsed = 180, transient = TRUE)
+  setTimeLimit(elapsed = timeLimit, transient = TRUE)
   res <- tryCatch(runJasp(o, ds), error = function(e) { err <<- conditionMessage(e); NULL })
   setTimeLimit(elapsed = Inf)
+  timedOut <- as.numeric(Sys.time() - t0, units = "secs") >= timeLimit - 1
   if (!is.null(res)) rerun[i] <- list(res$results)   # [i] <- list(): a NULL result must not shift the others
   decode <- get(".decodeColNamesLax", envir = globalenv())
   decodeNames <- function(x) if (is.character(x)) decode(x) else x
@@ -132,6 +134,9 @@ for (i in seq_along(opts)) {
     m <- unlist(res$results); m <- m[grepl("errorMessage", names(m))]
     if (length(m)) err <- head(Filter(nzchar, trimws(gsub("<[^>]+>", "", strsplit(m[[1]], "<br>", fixed = TRUE)[[1]]))), 2) |> paste(collapse = " ")
   }
+  # stopped by the time limit: modules catch the interruption and report an error of their own (Prophet: "'data' must
+  # be of a vector type"), which isn't why the analysis ended
+  if (timedOut && (is.null(res) || !identical(as.character(res$status), "complete"))) err <- sprintf("the rerun took longer than %d minutes", timeLimit %/% 60)
   analyses[[i]] <- list(analysis = i, name = attr(o, "analysisName"), status = if (is.null(res)) "error" else as.character(res$status),
     error = err, seconds = round(as.numeric(Sys.time() - t0, units = "secs"), 1))
 }

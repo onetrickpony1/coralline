@@ -50,6 +50,11 @@
 - **The app-menu launcher keeps working after an update** while Coralline was open: changing the theme no longer points it at the deleted old program. Paths with spaces, quotes, `$` or `%` are written the way launchers read them.
 - **`coralline --json` into a closed pipe** (`| head`) ends quietly instead of with a panic message.
 - **A file with a bad byte in its results** (text that isn't UTF-8) opens, with that character shown as a replacement mark, instead of not opening at all.
+- **Correlation matrices of four or more variables are redrawn.** Every one failed with "node stack overflow" and kept JASP's picture (for example in the Album Sales, Auction and College Success examples).
+- **Repeated measures ANOVAs with a space in a factor or level name are redrawn**, such as JASP's default "RM Factor 1" with "Level 1". Their rerun failed, so none of their plots could be redrawn.
+- **Contingency tables with a layer variable rerun** instead of failing with "no data!".
+- **An analysis that runs out of time says so.** When the rerun stops an analysis after 3 minutes, the reason given is that it took longer than 3 minutes, not the error the analysis made of being stopped.
+- **A long error no longer fills a figure card.** The card shows its first line, cut short; the whole text is in the tooltip and in `coralline --figures`.
 
 ## 0.3.0 - 2026-11-23
 

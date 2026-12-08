@@ -1133,8 +1133,11 @@ fitCellText <- function(q, widthIn, family) {
     avail <- 0.92 * widthIn
     if (widest > avail) l$aes_params$size <- max(8, pt * avail / widest) / (2.845 * apaScaleK)
   }
-  # (a coord of this plot's own: the caller's plot holds the same coord object)
-  if (inherits(q$coordinates, "CoordCartesian") && !inherits(q$coordinates, c("CoordFlip", "CoordFixed"))) q$coordinates <- ggplot2::ggproto(NULL, q$coordinates, clip = "off")
+  # (a coord of this plot's own: the caller's plot holds the same coord object). The parent goes in a variable of its
+  # own: ggproto looks its parent up again by the expression it was given, so `q$coordinates` would find the child
+  # itself after the assignment, and every method lookup would loop until R's node stack runs out
+  old <- q$coordinates
+  if (inherits(old, "CoordCartesian") && !inherits(old, c("CoordFlip", "CoordFixed"))) q$coordinates <- ggplot2::ggproto(NULL, old, clip = "off")
   q
 }
 # Panel letters (owner decision 3): a figure of several plots gets a capital letter at the top left of each. Text

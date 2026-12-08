@@ -271,6 +271,21 @@
 		press("h");
 	}
 
+	// #25: a long R error on a figure card is cut to one short line, the whole text kept in the tooltip
+	if (byName["Beer Goggles"]) {
+		app.show(window.FIXTURES["Beer Goggles"], "Beer long error.jasp");
+		var longError = "Error in str2lang(x): " + "y ~ a + b + c + d + e + f + g + h + i + j + k ".repeat(30) + "\nCalls: runAnalysis -> tryCatch -> doTryCatch";
+		app.showFigures({ figures: [{ analysis: 1, name: "p", title: "Plot", error: longError, why: longError, original: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", widthIn: 4, heightIn: 3 }], options: [{}] });
+		var longItem = app.state.figureItems[0];
+		var source = longItem && longItem.card.querySelector(".figure-source");
+		expect(!!source && source.textContent.length < 300 && source.textContent.indexOf("Calls:") === -1 && /\.\.\. The title/.test(source.textContent), "#25: a long error is cut short on the card (" + (source && source.textContent.length) + " characters)");
+		expect(!!source && source.title === longError, "#25: the whole error is in the tooltip");
+		app.showFigures({ figures: [{ analysis: 1, name: "p", title: "Plot", why: "the rerun took longer than 3 minutes", original: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", widthIn: 4, heightIn: 3 }], options: [{}] });
+		source = app.state.figureItems[0] && app.state.figureItems[0].card.querySelector(".figure-source");
+		expect(!!source && /because the rerun took longer than 3 minutes\. The title/.test(source.textContent) && !source.title, "#25: a short reason is shown whole (" + (source && source.textContent) + ")");
+		app.showFigures(null);
+	}
+
 	// Opening another file drops the last file's figures, and opening a file counts as using its settings
 	if (byName["Beer Goggles"] && byName["Album Sales"]) {
 		app.show(window.FIXTURES["Beer Goggles"], "Beer fig.jasp");

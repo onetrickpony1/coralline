@@ -108,16 +108,50 @@ fillDefaults <- function(o) {
   o
 }
 
+# The options JASP encodes: those its form marks shouldEncode in the options' .meta (anywhere inside an option's meta,
+# as list options carry it per field), and the names to encode besides the data's columns, which a form lists under
+# encodeThis: the repeated-measures factors and their levels ("RM Factor 1", "Level 1")
+encodedOptionNames <- function(o) {
+  meta <- o[[".meta"]]
+  marked <- function(m) is.list(m) && (isTRUE(m$shouldEncode) || !is.null(m$encodeThis) || any(vapply(m, marked, FALSE)))
+  if (!is.list(meta) || is.null(names(meta))) return(character())
+  intersect(names(meta)[vapply(meta, marked, FALSE)], names(o))
+}
+extraEncodings <- function(o) {
+  found <- character()
+  walk <- function(m) {
+    if (!is.list(m)) return()
+    if (!is.null(m$encodeThis)) found <<- c(found, as.character(unlist(m$encodeThis)))
+    else for (x in m) walk(x)
+  }
+  walk(o[[".meta"]])
+  unique(found[nzchar(found)])
+}
+# Every text in an option, or each replaced by f: the option's values, not its types or its optionKey
+optionTexts <- function(x, f = NULL) {
+  if (is.character(x)) return(if (is.null(f)) x else f(x))
+  if (!is.list(x)) return(if (is.null(f)) character() else x)
+  skip <- if (is.null(names(x))) logical(length(x)) else names(x) %in% c("types", "optionKey")
+  if (is.null(f)) return(unname(unlist(lapply(x[!skip], optionTexts))))
+  for (i in which(!skip)) if (!is.null(x[[i]])) x[[i]] <- optionTexts(x[[i]], f)
+  x
+}
+
 runJasp <- function(o, ds) {
   o <- fillDefaults(applyUpgrades(o))
   name <- attr(o, "analysisName")
   enc <- if (ncol(ds) == 0) NULL else tryCatch(suppressWarnings(encodeOptionsAndDataset(o, ds)), error = function(e) NULL)
   map <- if (is.null(enc)) NULL else enc$encodingMap
-  # Options that hold column names without types, which jaspTools doesn't encode: the repeated-measures cells
-  untyped <- intersect(c("repeatedMeasuresCells"), names(o))
-  extra <- setdiff(unlist(o[untyped]), map$original)
-  extra <- extra[extra %in% colnames(ds)]
-  if (length(extra)) map <- rbind(map[, c("original", "encoded", "type")], data.frame(original = extra, encoded = "", type = "scale"))
+  # Columns named in options without types, which jaspTools doesn't encode: the repeated-measures cells, a
+  # contingency table's layers. Like JASP, every option marked for encoding has its column names encoded.
+  untyped <- encodedOptionNames(o)
+  named <- unique(unlist(lapply(o[untyped], optionTexts)))
+  extra <- setdiff(named[named %in% colnames(ds)], map$original)
+  if (length(extra)) {
+    cells <- unlist(optionTexts(o[["repeatedMeasuresCells"]]))
+    type <- ifelse(extra %in% cells | !vapply(extra, function(v) is.factor(ds[[v]]) || is.character(ds[[v]]), FALSE), "scale", "nominal")
+    map <- rbind(map[, c("original", "encoded", "type")], data.frame(original = extra, encoded = "", type = type))
+  }
   if (ncol(ds) == 0 || is.null(map) || nrow(map) == 0) { setDecoders(NULL); return(runAnalysis(name, ds, o, view = FALSE, quiet = TRUE)) }
   # Number the encoded names by the variable's place in the data, as JASP does (JaspColumn_<n>_Encoded), not by
   # where it first shows up in the options: analyses that sort variables (pairs like "a-b") then sort like JASP
@@ -130,10 +164,15 @@ runJasp <- function(o, ds) {
     dataset = jaspTools:::createEncodedDataset(ds, map), encodingMap = map), error = function(e) NULL)
   if (is.null(rebuilt)) { if (is.null(enc) || nrow(enc$encodingMap) == 0) { setDecoders(NULL); return(runAnalysis(name, ds, o, view = FALSE, quiet = TRUE)) } }
   else enc <- rebuilt
-  for (u in untyped) {
-    v <- enc$options[[u]]
-    if (is.character(v)) { k <- match(v, enc$encodingMap$original); v[!is.na(k)] <- enc$encodingMap$encoded[k[!is.na(k)]]; enc$options[[u]] <- v }
-  }
+  # The form's extra names (factor and level names, which modules put into formulas) get names of their own after the
+  # data's columns, as JASP's encoder gives them
+  extraNames <- setdiff(extraEncodings(o), enc$encodingMap$original)
+  if (length(extraNames)) enc$encodingMap <- rbind(enc$encodingMap[, c("original", "encoded", "type")], data.frame(original = extraNames,
+    encoded = sprintf("JaspColumn_%d_Encoded", ncol(ds) + seq_along(extraNames) - 1L), type = "unknown"))
+  first <- !duplicated(enc$encodingMap$original)
+  lookup <- setNames(enc$encodingMap$encoded[first], enc$encodingMap$original[first])
+  encodeText <- function(v) { k <- match(v, names(lookup)); v[!is.na(k)] <- lookup[k[!is.na(k)]]; v }
+  for (u in untyped) enc$options[[u]] <- optionTexts(enc$options[[u]], encodeText)
   attr(enc$options, "analysisName") <- name
   decode <- setDecoders(enc$encodingMap)
   res <- runAnalysis(name, enc$dataset, enc$options, view = FALSE, quiet = TRUE, encodedDataset = TRUE)

@@ -572,6 +572,13 @@ gl <- local({ v <- character(); list(add = function(x) v <<- c(v, x), get = func
 invisible(safeStep(fg, "letters", gl, function(p) { attr(p, "apaPanelLetters") <- c("A", "B"); stop("late") }))
 check(is.null(attr(fg, "apaPanelLetters")), TRUE, "a failed step on a figure: its attributes undone")
 apaPanelIn <- Inf
+# a matrix cell's text plot gets a coord of its own that draws past the panel, and the coord still finds its parent
+# (a child built from `q$coordinates` found itself and looped: "node stack overflow" on every big correlation matrix)
+cell <- ggplot(data.frame(x = 0, y = 0, l = "r = 0.512"), aes(x, y, label = l)) + geom_text(size = 4)
+fitted <- fitCellText(cell, 1.5, apaFamily)
+check(fitted$coordinates$clip, "off", "a cell's text may run past the panel")
+check(identical(fitted$coordinates, cell$coordinates), FALSE, "the cell's coord is its own")
+check(tryCatch({ fitted$coordinates$is_free(); ggplotGrob(fitted); "drawn" }, error = function(e) conditionMessage(e)), "drawn", "a fitted cell draws")
 # apaPlot leaves no device open: a stray pdf device became the current one when jaspBase closed its own png, and the
 # picture then failed on it ("invalid font type", Network centrality plots)
 while (grDevices::dev.cur() > 1) grDevices::dev.off()
