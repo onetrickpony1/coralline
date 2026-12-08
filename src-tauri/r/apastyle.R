@@ -3,7 +3,11 @@ apaVariables <- character()   # the data's column names, set by figures.R: title
 # APA 7 touches on a finished JASP plot (ggplot or jaspGraphsPlot), applied after the rerun.
 apaFamily <- "Liberation Sans"
 minorWords <- c("a","an","and","as","at","but","by","for","if","in","nor","of","off","on","or","per","so","the","to","up","via","vs.","vs","yet")
-apaTitleCase <- function(s) {
+# Math functions keep their lower case in titles: "log(Frequency)", plotmath sin^-1 * sqrt(x)
+mathFunctions <- c("sin", "cos", "tan", "asin", "acos", "atan", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh",
+  "log", "ln", "lg", "exp", "sqrt", "logit", "probit", "cloglog")
+mathFunctionWord <- paste0("^[(\\[]*(", paste(mathFunctions, collapse = "|"), ")[(^_]")
+apaTitleCase <- function(s, keepNames = apaVariables) {
   if (!is.character(s) || length(s) != 1 || !nzchar(trimws(s))) return(s)
   # spaces at the ends stay (in plotmath they separate the parts: paste("Mean of the ", italic(x)))
   # (regmatches, not sub: "." skips line breaks, so sub("^.*?(\\s*)$", ...) gave a wrapped title back whole, doubled)
@@ -14,23 +18,26 @@ apaTitleCase <- function(s) {
   w <- strsplit(s, "[ \n]+")[[1]]
   # words that belong to one of the data's variable names (also names with spaces, "income level") stay as written
   keep <- logical(length(w))
-  for (v in apaVariables[nzchar(apaVariables)]) {
+  for (v in keepNames[nzchar(keepNames)]) {
     vw <- strsplit(v, " ", fixed = TRUE)[[1]]; n <- length(vw)
     if (n <= length(w)) for (k in seq_len(length(w) - n + 1))
       if (identical(gsub("[^[:alnum:] $()%-]", "", w[k:(k + n - 1)]), vw) || identical(w[k:(k + n - 1)], vw)) keep[k:(k + n - 1)] <- TRUE
   }
-  cap <- function(x) paste0(toupper(substr(x, 1, 1)), substr(x, 2, nchar(x)))
+  cap <- function(x) sub("^([(\\[\"']*)(\\p{Ll})", "\\1\\U\\2", x, perl = TRUE)   # also after a bracket: "(one-sided)"
   for (i in seq_along(w)) {
     x <- w[i]
     if (keep[i]) next
-    if (grepl("[A-Z].*[A-Z]|[0-9_]", x) || grepl("^[a-z]+[A-Z]", x)) next   # acronyms, codes, camelCase names stay
+    if (grepl("[A-Z].*[A-Z]|[0-9_]", x) || grepl("^[(\\[\"']*[a-z]+[A-Z]", x)) next   # acronyms, codes, camelCase names stay
+    if (grepl(mathFunctionWord, x)) next                                      # log(Frequency), exp(x), sin^-1
     afterColon <- i > 1 && grepl(":$", w[i - 1])
     if (tolower(x) == "a" && (i == 1 || afterColon)) { w[i] <- "A"; next }   # the article, not a symbol
     if (nchar(gsub("[^A-Za-z]", "", x)) <= 1) next                          # symbols: n and N, z, x mean different things
     if (i > 1 && !afterColon && tolower(x) %in% minorWords) { w[i] <- tolower(x); next }
     # each part of a hyphenated word ("Self-Esteem"), minor words inside it too only when they are long (APA: 4+ letters)
     parts <- strsplit(x, "-", fixed = TRUE)[[1]]
-    w[i] <- paste(vapply(seq_along(parts), function(k) if (k > 1 && tolower(parts[k]) %in% minorWords) parts[k] else cap(parts[k]), ""),
+    # (a part of one letter is a statistic and keeps its case: p-value, t-test, z-score)
+    w[i] <- paste(vapply(seq_along(parts), function(k)
+      if ((k > 1 && tolower(parts[k]) %in% minorWords) || nchar(gsub("[^A-Za-z]", "", parts[k])) <= 1) parts[k] else cap(parts[k]), ""),
       collapse = "-")
   }
   paste0(lead, paste0(w, c(seps, ""), collapse = ""), trail)
@@ -253,6 +260,49 @@ discreteLabels <- function(lab, post) {
   }
 }
 builtScale <- function(built, a) tryCatch(if (a %in% c("x", "y")) built$layout[[paste0("panel_scales_", a)]][[1]] else built$plot$scales$get_scales(a), error = function(e) NULL)
+# A variable name in an axis or legend title written readably, as the tables write it (table.js apaTidyLabel):
+# "exam_score" -> "exam score", "TimeOfDay" -> "Time Of Day" (which title case makes "Time of Day"). Short names without
+# vowels ("hse", "drp") are abbreviations only the student can write out, so they stay as written.
+unclearName <- function(v) grepl("^[a-z]{1,5}$", v) && !grepl("[aeiouy]", v)
+apaTidyName <- function(v) {
+  if (unclearName(v)) return(v)
+  # identifiers with underscores or dots, but not decimals (1.5) or initials ("A.")
+  v <- gsub("(?<=[A-Za-z0-9])[_.]+(?=[A-Za-z])", " ", v, perl = TRUE)
+  # camelCase and PascalCase, but not names such as McDonald or MacKinnon
+  words <- strsplit(v, " ", fixed = TRUE)[[1]]
+  words <- vapply(words, function(w) if (grepl("^[A-Za-z][a-z]+([A-Z][a-z]+)+$", w) && !grepl("^Ma?c[A-Z]", w))
+    gsub("([a-z])([A-Z])", "\\1 \\2", w) else w, "", USE.NAMES = FALSE)
+  paste(words, collapse = " ")
+}
+# Axis and legend titles: JASP's label still holds the encoded column name (decoded only when the plot is drawn),
+# so it is decoded first; the data's variable names in it are tidied (apaTidyName), then all in title case.
+# Text in, text out with its attributes (JASP's labels are named vectors); expressions go to apaTitleCaseAny.
+apaAxisTitle <- function(v) {
+  if (!is.character(v) || length(v) != 1 || is.na(v)) return(apaTitleCaseAny(v))
+  decode <- get0(".decodeColNamesLax", envir = globalenv(), ifnotfound = identity)
+  s <- unname(as.character(decode(v)))
+  names <- apaVariables[nzchar(apaVariables)]
+  names <- names[order(-nchar(names))]
+  held <- character()
+  for (n in names) {
+    pat <- paste0("(?<![A-Za-z0-9_.])\\Q", n, "\\E(?![A-Za-z0-9_])")
+    if (!grepl(pat, s, perl = TRUE)) next
+    # each name once, behind a stand-in, so a longer name isn't split by a shorter one inside it
+    held <- c(held, n)
+    s <- gsub(pat, sprintf("\uE000%d\uE001", length(held)), s, perl = TRUE)
+  }
+  for (k in seq_along(held)) s <- gsub(sprintf("\uE000%d\uE001", k), apaTidyName(held[k]), s, fixed = TRUE)
+  out <- apaTitleCase(s, keepNames = Filter(unclearName, held))
+  attributes(out) <- attributes(v)
+  out
+}
+# Whether title case changed a title's text: names and other attributes don't count, nor the decoding of
+# JASP's encoded names (which happens anyway when the plot is drawn)
+titleChanged <- function(old, new) {
+  if (!is.character(old) || !is.character(new)) return(!identical(old, new))
+  decode <- get0(".decodeColNamesLax", envir = globalenv(), ifnotfound = identity)
+  !identical(unname(as.character(decode(old))), unname(as.character(decode(new))))
+}
 # Category labels (tick labels of a group axis, legend entries) in title case (owner decision 1): only the case
 # changes; codes (one letter, numbers), the data's own variable names and camelCase names stay
 caseLabels <- function(v) {
@@ -844,13 +894,13 @@ apaGgplot <- function(p, changes) {
     what <- if (a %in% c("x", "y")) "axis title" else "legend title"
     old <- p$labels[[a]]
     if (!is.null(old) && !inherits(old, "waiver")) {
-      new <- tryCatch(apaTitleCaseAny(old), error = function(e) old)
-      if (!identical(old, new)) { p$labels[[a]] <- new; changes$add(sprintf("%s '%s' -> '%s'", what, show(old), show(new))) }
+      new <- tryCatch(apaAxisTitle(old), error = function(e) old)
+      if (titleChanged(old, new)) { p$labels[[a]] <- new; changes$add(sprintf("%s '%s' -> '%s'", what, show(old), show(new))) }
     }
     sc <- p$scales$get_scales(a)   # titles set on the scale (a clone of it is renamed: the caller's plot holds the scale)
     if (!is.null(sc) && !is.null(sc$name) && !inherits(sc$name, "waiver") && (is.language(sc$name) || is.expression(sc$name) || (is.character(sc$name) && length(sc$name) == 1))) {
-      new <- tryCatch(apaTitleCaseAny(sc$name), error = function(e) sc$name)
-      if (!identical(sc$name, new)) {
+      new <- tryCatch(apaAxisTitle(sc$name), error = function(e) sc$name)
+      if (titleChanged(sc$name, new)) {
         changes$add(sprintf("%s '%s' -> '%s'", what, show(sc$name), show(new)))
         sc <- sc$clone(); sc$name <- new
         p$scales <- ownScales(p$scales)
@@ -1676,7 +1726,7 @@ apaTitleCaseAny <- function(x) {
     }
     if (is.symbol(e)) {
       nm <- as.character(e)
-      if (!grepl("^[A-Za-z]{2,}$", nm) || tolower(nm) %in% plotmathNames || nm %in% apaVariables) { if (nzchar(nm)) first <<- FALSE; return(e) }
+      if (!grepl("^[A-Za-z]{2,}$", nm) || tolower(nm) %in% c(plotmathNames, mathFunctions) || nm %in% apaVariables) { if (nzchar(nm)) first <<- FALSE; return(e) }
       out <- if (!first && tolower(nm) %in% minorWords) tolower(nm) else paste0(toupper(substr(nm, 1, 1)), substr(nm, 2, nchar(nm)))
       first <<- FALSE
       return(as.symbol(out))
