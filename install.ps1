@@ -7,6 +7,33 @@ $repo = 'onetrickpony1/coralline'
 $dir = Join-Path $env:LOCALAPPDATA 'Programs\coralline'
 $exe = Join-Path $dir 'coralline.exe'
 
+# Adds or removes a folder in the user's PATH. The value is read and written in the registry as it is stored
+# (REG_EXPAND_SZ, with entries such as %USERPROFILE%\... left unexpanded): the .NET environment functions would
+# expand every entry and store the result as a plain string.
+function Update-UserPath {
+	param([string]$add, [string]$remove)
+	$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+	try {
+		$raw = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+		$same = { param($entry, $folder) $folder -and [Environment]::ExpandEnvironmentVariables($entry).TrimEnd('\') -eq $folder.TrimEnd('\') }
+		$entries = @($raw -split ';' | Where-Object { $_ -and -not (& $same $_ $remove) })
+		if ($add -and -not ($entries | Where-Object { & $same $_ $add })) { $entries += $add }
+		$new = $entries -join ';'
+		if ($new -eq $raw) { return }
+		if ($new) {
+			$key.SetValue('Path', $new, [Microsoft.Win32.RegistryValueKind]::ExpandString)
+		} else {
+			$key.DeleteValue('Path', $false)
+		}
+	} finally {
+		$key.Close()
+	}
+	# Tell Windows the environment changed, so new terminals see it: setting a variable through .NET sends that
+	# message, and this one is removed again straight away.
+	[Environment]::SetEnvironmentVariable('CORALLINE_INSTALL', '1', 'User')
+	[Environment]::SetEnvironmentVariable('CORALLINE_INSTALL', $null, 'User')
+}
+
 if (Get-Process -Name coralline, japasp -ErrorAction SilentlyContinue) {
 	Write-Host "Coralline (or the old jAPAsp) is open. Close it, then run this again."
 	return
@@ -44,10 +71,7 @@ if (Test-Path (Join-Path $oldDir 'japasp.exe')) {
 	Remove-Item (Join-Path $oldDir 'japasp.exe') -Force -ErrorAction SilentlyContinue
 	Remove-Item $oldDir -ErrorAction SilentlyContinue  # only if nothing else is in it
 	Remove-Item (Join-Path ([Environment]::GetFolderPath('Programs')) 'jAPAsp.lnk') -Force -ErrorAction SilentlyContinue
-	$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-	if ($userPath) {
-		[Environment]::SetEnvironmentVariable('Path', (($userPath -split ';') | Where-Object { $_ -and $_ -ne $oldDir }) -join ';', 'User')
-	}
+	Update-UserPath -remove $oldDir
 	Write-Host 'Removed the old jAPAsp install'
 }
 
@@ -61,10 +85,7 @@ $link.Description = 'Copy JASP tables as APA 7 tables'
 $link.Save()
 
 # Lets you type "coralline" in a new terminal
-$path = [Environment]::GetEnvironmentVariable('Path', 'User')
-if (-not (($path -split ';') -contains $dir)) {
-	[Environment]::SetEnvironmentVariable('Path', ($(if ($path) { "$path;$dir" } else { $dir })), 'User')
-}
+Update-UserPath -add $dir
 
 Write-Host "Installed Coralline in $dir"
 Write-Host 'Start it from the Start menu.'

@@ -15,6 +15,7 @@
 - **The glass is lit from above everywhere.** Panes have a bright top edge and only a faint rim at the sides and bottom. Menus, the shortcuts sheet, the toast and the table list in narrow windows now float above the cards. Pressed buttons look pressed in, fields sit slightly into the glass, and the main button no longer glows in the dark theme. Reduce effects also turns off the last highlights and shadows on small controls.
 - The window no longer has permission to change its own icon from the page, which nothing used. The theme icon is still changed by the app itself.
 - **Windows: `coralline --version`, `--help` and `--json` print in the terminal** they were typed in. They printed nothing before. Opening the window still shows no console.
+- **Windows: installing keeps your PATH as it was.** The installer added its folder by rewriting the user PATH with every `%VARIABLE%` in it filled in, so entries such as `%USERPROFILE%\...` stopped following their variable. It now changes only its own entry and leaves the rest untouched.
 
 ## 0.3.0 - 2026-11-23
 
