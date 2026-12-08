@@ -152,6 +152,20 @@
 	var hashOf = function (item) { var t = item.apa.text.split("\n").slice(1).join("\n"), h = 0; for (var i = 0; i < t.length; i++) h = (h * 31 + t.charCodeAt(i)) | 0; return (h >>> 0).toString(36); };
 	var byKey = function (key) { return itemsOf(app.state.groups).find(function (i) { return i.key === key; }); };
 
+	// Tables JASP couldn't compute or left empty are information, not Coralline's error: no red
+	if (byName["Beer Goggles"]) {
+		var calm = copy(window.FIXTURES["Beer Goggles"]);
+		calm.analyses[0].tables[0].status = "error";
+		calm.analyses[0].tables[0].error = { errorMessage: "No variance." };
+		calm.analyses[0].tables[1].data = [];
+		var calmItems = itemsOf(app.show(calm, "Calm.jasp"));
+		var calmCard = function (i) { return calmItems[i] && document.getElementById(calmItems[i].id); };
+		expect(calmItems[0].failed && calmCard(0) && calmCard(0).classList.contains("from-jasp") && !calmCard(0).querySelector(".error"), "JASP's error is shown as information, not as an error (" + (calmCard(0) && calmCard(0).className) + ")");
+		expect(calmCard(0) && /Not computed in JASP/.test(calmCard(0).textContent) && /No variance/.test(calmCard(0).textContent), "the card says JASP didn't compute it, with JASP's message");
+		expect(calmCard(1) && /Empty in JASP/.test(calmCard(1).textContent) && /nothing to copy/.test(calmCard(1).textContent), "an empty table says it is empty in JASP");
+		expect(calmItems.slice(0, 2).every(function (i) { return i.link.querySelector(".mark.jasp") && !i.link.querySelector(".mark.error"); }), "their list marks are the calm kind");
+	}
+
 	// #27: search and filter don't carry over to another file
 	if (byName["Album Sales"] && byName["Beer Goggles"]) {
 		app.show(window.FIXTURES["Album Sales"], "Album 27.jasp");

@@ -362,6 +362,7 @@
 				if (!model) {
 					// JASP shows these, but there is nothing to turn into an APA table
 					const message = entry.t.error && entry.t.error.errorMessage ? _apaPlain(entry.t.error.errorMessage) : "";
+					item.jasp = entry.t.status === "error" ? "error" : "empty";   // JASP's own state: shown calmly, not as our error
 					item.failed = entry.t.status === "error"
 						? "JASP couldn't compute this table" + (message ? ": " + message : ".")
 						: "This table is empty in JASP, so there is nothing to copy.";
@@ -804,7 +805,8 @@
 		const extra = extraTodos(item).length;
 		const copy = copyState(item);
 		let kind, label;
-		if (item.failed || item.error) { kind = "error"; label = item.failed || "Couldn't convert"; }
+		if (item.failed) { kind = "jasp"; label = item.failed; }
+		else if (item.error) { kind = "error"; label = "Couldn't convert"; }
 		else if (item.left) { kind = "left"; label = "Left out of your report"; }
 		else if (copy === "renumbered") { const noun = item.fig ? "Figure " : "Table "; kind = "stale"; label = "Now " + noun + item.number + ": copy it again (you copied it as " + noun + state.copied.get(item.key).n + ")"; }
 		else if (copy === "changed") { kind = "stale"; label = "JASP's values changed since you copied it: copy it again"; }
@@ -821,7 +823,7 @@
 		if (kind === "stale")
 			mark.appendChild(svgIcon(["M15 8.5A5.5 5.5 0 1 0 14 13", "M15 4.5v4h-4"]));
 		mark.appendChild(el("span", { class: "sr", text: label }));
-		item.link.classList.toggle("left", kind === "left" || kind === "error");
+		item.link.classList.toggle("left", kind === "left" || kind === "error" || kind === "jasp");
 	}
 
 	function staleCount() { return countable().filter(isStale).length; }
@@ -851,13 +853,18 @@
 	}
 
 	function card(item, id) {
-		const numberText = item.number ? "Table " + item.number : item.failed || item.error ? "Not converted" : "Not in report";
+		const numberText = item.number ? "Table " + item.number : item.failed ? (item.jasp === "error" ? "Not computed in JASP" : "Empty in JASP") : item.error ? "Not converted" : "Not in report";
 		const head = el("header", { class: "card-head" }, [
 			el("div", { class: "label" }, [el("span", { class: "num", text: numberText }), el("span", { class: "t", text: item.title, title: item.title })])
 		]);
-		const node = el("article", { class: "card glass" + (item.left ? " left-out" : ""), id: id, "aria-label": numberText + ", " + item.title }, [head]);
-		if (item.failed || item.error) {
-			node.appendChild(el("div", { class: "error", text: item.failed || "This table couldn't be converted: " + item.error }));
+		const node = el("article", { class: "card glass" + (item.left ? " left-out" : "") + (item.failed ? " from-jasp" : ""), id: id, "aria-label": numberText + ", " + item.title }, [head]);
+		if (item.failed) {
+			// Nothing went wrong in Coralline: JASP left the table empty or couldn't compute it. Said calmly, as information.
+			node.appendChild(el("ul", { class: "info jasp-info" }, [el("li", { text: item.failed })]));
+			return node;
+		}
+		if (item.error) {
+			node.appendChild(el("div", { class: "error", text: "This table couldn't be converted: " + item.error }));
 			return node;
 		}
 		node.addEventListener("pointerdown", function () { setCurrent(id); });
@@ -2358,10 +2365,14 @@
 	updateMenu();
 	requestAnimationFrame(function () { requestAnimationFrame(function () { root.classList.add("started"); }); });
 
-	// For tests/ui: the state, and figures shown as if a run had just ended (null clears them)
+	// For tests/ui: the state, and figures shown as if a run had just ended (null clears them; { status: "running" } or { status: "error", error } show the status line)
 	const showFigures = function (data) {
 		resetFigures();
-		if (data) {
+		if (data && data.status) {   // { status: "running" } or { status: "error", error }
+			figures.status = data.status;
+			figures.error = data.error || null;
+		}
+		else if (data) {
 			figures.status = "done";
 			figures.data = markup.cleanData(data);
 		}

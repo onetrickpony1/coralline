@@ -130,6 +130,15 @@ def scenes():
                 dict(base, scene="focus", fixture="Beer Goggles", focus=".card .btn.primary"),
                 dict(base, scene="focus", fixture="Beer Goggles", focus="#search"),
                 dict(base, scene="focus", fixture="Beer Goggles", focus=".filters [aria-checked=true]"),
+                dict(base, scene="drawer", fixture="Exam Anxiety", width=700),   # the table list over the tables in a narrow window
+                dict(base, scene="drawer", fixture="Exam Anxiety", width=700, hover=True),
+                dict(base, scene="figures", fixture="Beer Goggles", height=1400),
+                dict(base, scene="figures", fixture="Beer Goggles", figures="running"),
+                dict(base, scene="figures", fixture="Beer Goggles", figures="error"),
+                dict(base, scene="jasp", fixture="Beer Goggles"),   # tables JASP couldn't compute or left empty
+                dict(base, scene="empty", recent=True),
+                dict(base, scene="empty", recent=True, hover=True),
+                dict(base, scene="menu", fixture="Beer Goggles", recent=True),
             ]
     return out
 
@@ -141,7 +150,10 @@ def build_page():
     still = "*, *::before, *::after, ::backdrop { animation: none !important; transition: none !important; }"
     page = (root / "ui/index.html").read_text(encoding="utf-8")
     page = page.replace('<link rel="stylesheet" href="app.css">', '<link rel="stylesheet" href="app.css"><style>' + forced + "\n" + still + "</style>")
-    inject = "<script>window.FIXTURES = " + json.dumps(fixtures).replace("</", "<\\/") + ";</script>"
+    # Recent files for the start screen and the menu, when the scene asks for them (read by app.js at start)
+    seed = ("<script>if (/%22recent%22/.test(location.hash)) localStorage.setItem('coralline.recent', JSON.stringify("
+            "['/home/student/Documents/Statistics/Week 3 ANOVA.jasp', '/home/student/Documents/Thesis/Pilot study (final).jasp']));</script>")
+    inject = seed + "<script>window.FIXTURES = " + json.dumps(fixtures).replace("</", "<\\/") + ";</script>"
     page = page.replace('<script src="app.js"></script>', inject + '<script src="app.js"></script><script src="../tests/ui/contrast.js"></script>')
     path = root / "ui/_contrast.html"
     path.write_text(page, encoding="utf-8")
@@ -205,15 +217,16 @@ class DevTools:
 def run(args):
     page, opt, browser = args
     name = "-".join([opt["theme"], "reduced" if opt["reduced"] else "full", opt["scene"]] + (["hover"] if opt.get("hover") else [])
-                    + ([re.sub(r"\W", "", opt["focus"])] if opt.get("focus") else []) + (["tall"] if opt.get("height") else [])
+                    + ([re.sub(r"\W", "", opt["focus"])] if opt.get("focus") else []) + (["tall"] if opt.get("height") else []) + (["w%d" % opt["width"]] if opt.get("width") else [])
+                    + ([opt["figures"]] if opt.get("figures") else []) + (["recent"] if opt.get("recent") else [])
                     + ([opt["fixture"].replace(" ", "")] if opt.get("fixture") else []))
-    height = opt.get("height", H)
+    height, width = opt.get("height", H), opt.get("width", W)
     with tempfile.TemporaryDirectory() as profile:
         dt = DevTools(browser, profile)
         try:
             target = dt.call("Target.createTarget", url="about:blank")["targetId"]
             session = dt.call("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
-            dt.call("Emulation.setDeviceMetricsOverride", session, width=W, height=height, deviceScaleFactor=1, mobile=False)
+            dt.call("Emulation.setDeviceMetricsOverride", session, width=width, height=height, deviceScaleFactor=1, mobile=False)
             dt.call("Page.enable", session)
             dt.call("Page.navigate", session, url=page.as_uri() + "#" + urllib.parse.quote(json.dumps(opt)))
             dt.wait_event("Page.loadEventFired")
@@ -222,8 +235,8 @@ def run(args):
             if not raw:
                 return name, None, "the page did not finish"
             result = json.loads(raw)
-            if result["size"] != [W, height]:
-                return name, None, "the page was measured at %s, not %dx%d" % (result["size"], W, height)
+            if result["size"] != [width, height]:
+                return name, None, "the page was measured at %s, not %dx%d" % (result["size"], width, height)
             if not js("window.contrastHide()"):
                 return name, None, "hiding the text moved something"
             js("new Promise(function (done) { requestAnimationFrame(function () { requestAnimationFrame(done); }); })")

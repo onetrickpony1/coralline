@@ -6,8 +6,18 @@
 	var opt = JSON.parse(decodeURIComponent(location.hash.slice(1)));
 	var $ = function (s) { return document.querySelector(s); };
 	var app = window.coralline;
-	if (opt.fixture)
-		app.show(window.FIXTURES[opt.fixture], opt.fixture + ".jasp");
+	if (opt.fixture) {
+		var file = JSON.parse(JSON.stringify(window.FIXTURES[opt.fixture]));
+		if (opt.scene === "jasp") {
+			// Tables JASP couldn't compute or left empty, at the top
+			var tables = file.analyses[0].tables;
+			tables[0].status = "error";
+			tables[0].error = { errorMessage: "The dependent variable has no variance." };
+			if (tables[1])
+				tables[1].data = [];
+		}
+		app.show(file, opt.fixture + ".jasp");
+	}
 	var themeButton = $('[data-theme-choice="' + opt.theme + '"]');
 	if (themeButton)
 		themeButton.click();
@@ -18,6 +28,30 @@
 	// The scene
 	if (opt.scene === "menu")
 		$("#menu").hidden = false;
+	if (opt.recent) {
+		// The recent files (seeded by contrast.py before app.js ran); the app shows them only in its window
+		$("#recent").hidden = !!opt.fixture;
+		$("#menuRecent").hidden = false;
+	}
+	if (opt.scene === "drawer")
+		$("#sideButton").click();
+	if (opt.scene === "figures") {
+		var pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+		if (opt.figures === "running" || opt.figures === "error")
+			app.showFigures({ status: opt.figures, error: "R stopped: the rerun took longer than 30 minutes." });
+		else
+			app.showFigures({ options: [{}], figures: [
+				{ analysis: 1, name: "descriptivesPlot", title: "Attractiveness by alcohol", trusted: true, src: pixel, original: pixel, widthIn: 4, heightIn: 3, facts: {} },
+				{ analysis: 1, name: "qqPlot", title: "Q-Q plot", why: "the rerun took longer than 3 minutes", original: pixel, widthIn: 4, heightIn: 3 },
+				{ analysis: 1, name: "broken", title: "Broken plot", error: "no picture", why: "no picture", original: pixel, widthIn: 4, heightIn: 3 }
+			] });
+		var section = document.getElementById("figures");
+		if (section)
+			section.scrollIntoView({ block: "start" });
+		var list = document.getElementById("figureList");
+		if (list)
+			list.scrollIntoView({ block: "start" });
+	}
 	if (opt.scene === "keys")
 		document.getElementById("keys").showModal();
 	if (opt.scene === "toast") {

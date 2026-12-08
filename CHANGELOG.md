@@ -7,6 +7,8 @@
 - **A Coralline app on the Mac.** The installer puts **Coralline** in the Applications folder of your home folder, so it opens from Finder, Launchpad and Spotlight instead of only from Terminal.
 
 ### Fixes
+- **Tables JASP left empty or couldn't compute are no longer shown in red.** Their card says "Empty in JASP" or "Not computed in JASP" with a small information mark, in the list too, because nothing went wrong in Coralline. Red stays for real problems.
+- **The error colour in the light theme is a little deeper**, so the figures' status line stays readable on the coloured background.
 - **All interface text meets WCAG AA contrast** in every theme, with and without Reduce effects. Tables left out of the report are no longer faded: a dashed edge and faint hatching set them apart, and their text keeps full contrast. The dark theme's menu, theme names and key hints are lighter, the main buttons keep their white text readable over their whole shine and get darker, not lighter, on hover, and the search box, number fields, switches that are off and the chosen filter (All, To copy, Copied) have edges you can see.
 - **Left-out tables and copy marks stay on their tables** when an analysis is deleted or moved in JASP. Before, they moved to whichever table took its place. Settings saved by earlier versions move over by themselves.
 - **"Same numbers as Table N" only for real repeats.** Tables are compared row by row, and round numbers like 2.00 no longer count, so tables with different means and SDs aren't flagged.
