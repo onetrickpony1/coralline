@@ -1,7 +1,8 @@
 name: Release
 
 # Builds the program for each platform when a version tag (v1.2.3) is pushed, and adds the files to that
-# tag's GitHub release. install.sh and install.ps1 download them from the latest release.
+# tag's GitHub release. install.sh and install.ps1 download them from the latest release, so the release stays a
+# draft (which "latest" never points at) until every build is in it, and isn't published if one fails.
 on:
   push:
     tags: ["v*"]
@@ -11,18 +12,18 @@ permissions:
 
 jobs:
   release:
-    name: GitHub release
+    name: Draft release
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Create the release with this version's CHANGELOG section
+      - name: Create the draft release with this version's CHANGELOG section
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           awk -v v="$version" '$0 ~ "^## " v "( |$)" { on = 1; next } on && /^## / { exit } on' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "CHANGELOG.md has no section for $version"; exit 1; }
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "Coralline $version" --notes-file notes.md
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "Coralline $version" --notes-file notes.md
           # The double-click installer, as a download (raw files open as text in a browser)
           gh release upload "$GITHUB_REF_NAME" install.cmd --clobber
           # The Mac one in a zip, which keeps it runnable (a plain download loses that)
@@ -72,3 +73,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "$GITHUB_REF_NAME" ${{ matrix.asset }} --clobber
+
+  publish:
+    name: Publish the release
+    needs: build   # only when every build succeeded
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish the draft, which makes it the latest release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false

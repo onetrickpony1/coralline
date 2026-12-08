@@ -33,4 +33,4 @@ The APA rules are JASP code (`table.js` and its tests in `utils-test.js`). They 
 
 ## Releases
 
-Push a tag `vX.Y.Z` whose version has a section in `CHANGELOG.md`. The Release workflow creates the GitHub release from that section and adds the Linux, Windows and macOS builds, which the installers download.
+Push a tag `vX.Y.Z` whose version has a section in `CHANGELOG.md`. The Release workflow creates a draft GitHub release from that section, adds the Linux, Windows and macOS builds, and publishes the release only when every build is in it. The installers download from the latest published release, so they never see a half-built one. If a build fails, the release stays a draft: fix the cause and re-run the failed jobs, or delete the draft and the tag and tag again.

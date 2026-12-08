@@ -16,6 +16,7 @@
 - The window no longer has permission to change its own icon from the page, which nothing used. The theme icon is still changed by the app itself.
 - **Windows: `coralline --version`, `--help` and `--json` print in the terminal** they were typed in. They printed nothing before. Opening the window still shows no console.
 - **Windows: installing keeps your PATH as it was.** The installer added its folder by rewriting the user PATH with every `%VARIABLE%` in it filled in, so entries such as `%USERPROFILE%\...` stopped following their variable. It now changes only its own entry and leaves the rest untouched.
+- **Installing and updating keep working while a new version is being released.** A new release is published only once the builds for every platform are in it. Before, it was published first, and installs failed for a few minutes (or for good on a platform whose build failed).
 
 ## 0.3.0 - 2026-11-23
 
