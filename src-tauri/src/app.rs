@@ -76,14 +76,58 @@ fn initial_file(state: State<Opening>, names: State<PageNames>) -> Option<String
 /// The open-file dialog. Shown from here rather than from the page: the dialog plugin hands the page the path as
 /// JSON text, which fails for a file name that isn't UTF-8 (possible on Linux); PageNames keeps the real path.
 #[tauri::command]
-async fn pick_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
+async fn pick_file(app: tauri::AppHandle, window: tauri::WebviewWindow) -> Result<Option<String>, String> {
     use tauri::Manager;
+    let picked = tauri::async_runtime::spawn_blocking(move || pick_path(window)).await.map_err(|e| e.to_string())??;
+    Ok(picked.map(|path| app.state::<PageNames>().to_page(&path)))
+}
+
+/// Linux: GTK's file chooser, shown here rather than through the dialog plugin, whose GTK code drops a chosen name
+/// that isn't UTF-8 (it returns nothing, as if the dialog was cancelled). Blocks until the dialog closes.
+#[cfg(target_os = "linux")]
+fn pick_path(window: tauri::WebviewWindow) -> Result<Option<PathBuf>, String> {
+    let (send, receive) = std::sync::mpsc::channel();
+    let parent = window.clone();
+    window
+        .run_on_main_thread(move || {
+            use gtk::prelude::*;
+            let parent = parent.gtk_window().ok();
+            let dialog = gtk::FileChooserDialog::with_buttons(
+                Some("Open a JASP file"),
+                parent.as_ref(),
+                gtk::FileChooserAction::Open,
+                &[("_Cancel", gtk::ResponseType::Cancel), ("_Open", gtk::ResponseType::Accept)],
+            );
+            dialog.set_default_response(gtk::ResponseType::Accept);
+            dialog.set_modal(true);
+            // "All files" too: GTK matches a filter against the name as shown, which for a name that isn't UTF-8
+            // ends in "(invalid encoding)", so such a .jasp file is only listed there
+            let jasp = gtk::FileFilter::new();
+            jasp.set_name(Some("JASP files"));
+            jasp.add_pattern("*.jasp");
+            jasp.add_pattern("*.JASP");
+            dialog.add_filter(jasp);
+            let all = gtk::FileFilter::new();
+            all.set_name(Some("All files"));
+            all.add_pattern("*");
+            dialog.add_filter(all);
+            dialog.connect_response(move |dialog, response| {
+                let path = if response == gtk::ResponseType::Accept { dialog.filename() } else { None };
+                let _ = send.send(path);
+                dialog.close();
+            });
+            dialog.show();
+        })
+        .map_err(|e| e.to_string())?;
+    // Closing the window without answering drops the dialog and the sender: the same as Cancel
+    Ok(receive.recv().unwrap_or(None))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn pick_path(window: tauri::WebviewWindow) -> Result<Option<PathBuf>, String> {
     use tauri_plugin_dialog::DialogExt;
-    let dialog = app.dialog().file().add_filter("JASP files", &["jasp"]);
-    let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_file()).await.map_err(|e| e.to_string())?;
-    let Some(picked) = picked else { return Ok(None) };
-    let path = picked.into_path().map_err(|e| e.to_string())?;
-    Ok(Some(app.state::<PageNames>().to_page(&path)))
+    let picked = window.dialog().file().set_parent(&window).add_filter("JASP files", &["jasp"]).blocking_pick_file();
+    picked.map(|p| p.into_path().map_err(|e| e.to_string())).transpose()
 }
 
 /// Dropped files, sent to the page as `coralline-drop`. Tauri's own drop event carries the paths as JSON text too,
@@ -603,6 +647,25 @@ pub fn run(file: Option<PathBuf>) {
         .manage(Opening(Mutex::new((false, file))))
         .manage(PageNames::default())
         .on_webview_event(dropped)
+        .setup(|app| {
+            // CORALLINE_CONSOLE=1: the page's console messages and errors go to standard output, for the window test
+            // (tools/window-smoke.sh), which has no developer tools to read them in
+            #[cfg(target_os = "linux")]
+            if std::env::var_os("CORALLINE_CONSOLE").is_some_and(|v| v == "1") {
+                use tauri::Manager;
+                for webview in app.webview_windows().into_values() {
+                    let _ = webview.with_webview(|w| {
+                        use webkit2gtk::{SettingsExt, WebViewExt};
+                        if let Some(settings) = w.inner().settings() {
+                            settings.set_enable_write_console_messages_to_stdout(true);
+                        }
+                    });
+                }
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = app;
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![open_jasp, figures_available, make_figures, copy_picture, initial_file, pick_file, copy_apa, copy_text, file_stamp, set_app_icon, open_link, app_info])
         .build(tauri::generate_context!())
         .expect("the app window couldn't start")

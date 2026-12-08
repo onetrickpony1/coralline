@@ -17,7 +17,7 @@ path = "src/main.rs"
 [features]
 default = ["app"]
 # The app window. The .jasp reader builds and tests without it: `cargo test --no-default-features`.
-app = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:arboard", "dep:gtk", "dep:windows"]
+app = ["dep:tauri", "dep:tauri-build", "dep:tauri-plugin-dialog", "dep:arboard", "dep:gtk", "dep:webkit2gtk", "dep:windows"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [], optional = true }
@@ -39,5 +39,8 @@ arboard = { version = "3", default-features = false, features = ["wayland-data-c
 windows = { version = "0.62", optional = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-# Already used by Tauri; needed to change the window's Wayland app id so the taskbar icon follows the theme
+# Already used by Tauri; needed to change the window's Wayland app id so the taskbar icon follows the theme, and for
+# the file dialog, which keeps names that aren't UTF-8
 gtk = { version = "0.18", optional = true }
+# Already used by Tauri (wry); CORALLINE_CONSOLE=1 writes the page's console messages to standard output (tools/window-smoke.sh)
+webkit2gtk = { version = "2", features = ["v2_2"], optional = true }

@@ -28,6 +28,22 @@ tests/corpus/dump.sh     # JSON from the installed JASP's Data Library (or a fol
 tests/corpus/run.sh      # summary in the terminal, details in tests/corpus/report.html
 ```
 
+## The window test
+
+The tests above run the page in Chrome. `tools/window-smoke.sh` runs the real app window (WebKitGTK, with the app's Content Security Policy, navigation guard and commands) on Linux, in a private KDE compositor that draws to memory, so nothing appears on the screen. Run it before a release and after changes to `app.rs`, `tauri.conf.json`, the capabilities or how the page talks to the app.
+
+```sh
+(cd src-tauri && cargo build)     # the program it runs; CORALLINE_BIN=path runs another one
+tools/window-smoke.sh             # Beer Goggles from JASP's Data Library, or: tools/window-smoke.sh FILE.jasp
+```
+
+It needs `kwin_wayland`, Xwayland, `dbus-run-session`, `spectacle` and `xdotool`, and at least 3 GB of free memory (it stops the app below that). Each run gets its own D-Bus session, home and runtime folders, and a stand-in `xdg-open` that records links rather than opening a browser. There are two runs:
+
+- Wayland: the file given on the command line opens, and the figures section starts;
+- X11, through the compositor's own Xwayland, so `xdotool` can press keys and click: the shortcuts sheet (F1), the menu, Feedback (the link it asks for is checked), and the open-file dialog with a file whose name isn't UTF-8.
+
+It prints PASS and FAIL lines and exits with 1 on a FAIL. The screenshots, each run's output and the summary go to a new folder in `/tmp` (or `SMOKE_OUT=DIR`); look at the screenshots as well, for styles, tables and the menu. `CORALLINE_CONSOLE=1`, which the test sets, makes the app write the page's console messages (Content Security Policy refusals among them) to its output; lines that look like errors are collected in `wayland-errors.txt` and `x11-errors.txt`. `SMOKE_MODES=x11` runs one of the two. Dropping files isn't tested: `xdotool` can't drag from another app.
+
 ## The APA code
 
 The APA rules are JASP code (`table.js` and its tests in `utils-test.js`). They are changed in a jasp-desktop checkout first and copied here with `tools/sync-jasp-js.sh`, which also records the commit in `ui/vendor/jasp/SOURCE.md`. Don't edit the copies in `ui/vendor/jasp` or `tests/apa`.
