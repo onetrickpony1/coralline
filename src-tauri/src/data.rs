@@ -30,10 +30,11 @@ pub enum SampleSize {
         #[serde(skip_serializing_if = "Option::is_none")]
         total: Option<u64>,
     },
-    /// A mixed model: rows are observations, grouped by one random-effects grouping factor (participants).
-    /// Serialised as `{ "n": participants, "observations": rows }`, so N is the participants.
+    /// A mixed model: rows are observations, grouped by one random-effects grouping factor (participants, or
+    /// schools, or anything else). Serialised as `{ "n": levels, "observations": rows, "group": factor name }`, so N
+    /// is the levels of the factor, which the note names after `group`.
     #[serde(untagged)]
-    Grouped { n: u64, observations: u64 },
+    Grouped { n: u64, observations: u64, group: String },
 }
 
 /// The dataset: column names and their stored columns, plus the filter column
@@ -632,7 +633,7 @@ impl Data {
             let [group] = groups.as_slice() else { return None };
             let observations = self.count(&stored).ok()?;
             let n = self.count_distinct(self.stored(group)?, &stored).ok()?;
-            return Some(SampleSize::Grouped { n, observations });
+            return Some(SampleSize::Grouped { n, observations, group: group.clone() });
         }
 
         let complete = self.count(&stored).ok()?;
@@ -1231,8 +1232,8 @@ pub(crate) mod tests {
         let mut o = json!({ ".meta": { "dependent": { "shouldEncode": true }, "fixedVariables": { "shouldEncode": true }, "randomVariables": { "shouldEncode": true } },
             "dependent": { "types": ["scale"], "value": "score" }, "fixedVariables": { "types": ["nominal"], "value": ["time"] },
             "randomVariables": { "types": ["nominal"], "value": ["subject"] } });
-        assert_eq!(data.sample_size(&o), Some(SampleSize::Grouped { n: 3, observations: 5 }));
-        assert_eq!(serde_json::to_value(data.sample_size(&o)).unwrap(), json!({ "n": 3, "observations": 5 }));
+        assert_eq!(data.sample_size(&o), Some(SampleSize::Grouped { n: 3, observations: 5, group: "subject".into() }));
+        assert_eq!(serde_json::to_value(data.sample_size(&o)).unwrap(), json!({ "n": 3, "observations": 5, "group": "subject" }));
         // two codes with the same label are one participant
         let (_dir2, merged) = db_098(
             r#"INSERT INTO DataSets VALUES (1, '{"custom": true, "strings": ["."]}');
@@ -1241,10 +1242,10 @@ pub(crate) mod tests {
              CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT, Column_1 INT, Column_2 NUM, Column_3 INT);
              INSERT INTO DataSet_1 VALUES (1, 1, 0, 1.0, 0), (2, 1, 1, 2.0, 1), (3, 1, 2, 3.0, 2), (4, 1, 2, 4.0, 2);"#,
         );
-        assert_eq!(merged.sample_size(&o), Some(SampleSize::Grouped { n: 2, observations: 4 }));
+        assert_eq!(merged.sample_size(&o), Some(SampleSize::Grouped { n: 2, observations: 4, group: "subject".into() }));
         let mut by_number = o.clone();
         by_number["randomVariables"] = json!({ "types": ["nominal"], "value": ["num"] });
-        assert_eq!(merged.sample_size(&by_number), Some(SampleSize::Grouped { n: 2, observations: 4 }), "1 and 1.0 are one level");
+        assert_eq!(merged.sample_size(&by_number), Some(SampleSize::Grouped { n: 2, observations: 4, group: "num".into() }), "1 and 1.0 are one level");
         // crossed grouping factors (participants and items): which holds the participants isn't known
         o["randomVariables"] = json!({ "types": ["nominal", "nominal"], "value": ["subject", "item"] });
         assert_eq!(data.sample_size(&o), None);

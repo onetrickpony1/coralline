@@ -1117,6 +1117,10 @@
 			p("Write a short title that says what the figure shows, in Title Case: what is plotted, and against what. For example: <i>Mean Reaction Time by Condition</i> or <i>Distribution of Exam Scores</i>. Use words, not JASP's section names. Replace the yellow text with it after pasting.");
 		else if (kind === "panels")
 			p("Write what each panel shows after its letter in the note, for example <i>Panel A: Women. Panel B: Men.</i>");
+		else if (/^note:write out /.test(kind)) {
+			const word = kind.replace(/^note:write out /, "");
+			p("<i>" + _apaEscape(word) + "</i> comes from JASP's title, and APA asks for every abbreviation in a figure to be written out. Write it out in the note, for example <i>" + _apaEscape(word) + " = …</i>, or use the words in the title instead.");
+		}
 		else if (kind === "note:say what the y axis shows")
 			p("The y axis has no title. Say in the note what it shows, for example <i>The y axis shows mean reaction time in milliseconds.</i>");
 		else
@@ -1668,7 +1672,7 @@
 			const item = { key: key, fig: fig, number: ++number, redrawn: !!(fig.trusted && fig.src), source: figureSource(fig), jaspHash: rawHashes.get(fig) };
 			try {
 				item.apa = buildAPAFigure(Object.assign(figureInfo(fig, data), { earlierTitles: earlier.slice() }), item.number);
-				earlier.push({ number: item.number, title: item.apa.title || "" });
+				earlier.push({ number: item.number, title: item.apa.title || "", containers: fig.containerTitles || [] });
 				// the title for the list and card head, without the to-do placeholders the figure itself carries
 				item.title = _apaPlain(item.apa.title || "") || "Untitled figure";
 			} catch (e) {
