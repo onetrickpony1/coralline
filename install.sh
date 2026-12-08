@@ -20,11 +20,15 @@ uninstall() {
 	for variant in "" -blue -dark -pink -green; do
 		set -- "$@" "$data/applications/coralline$variant.desktop"
 	done
+	set -- "$@" "$data/mime/packages/coralline.xml"  # the .jasp file type (Linux)
 	if [ "$(uname -s)" = "Darwin" ]; then
 		for base in "Application Support" Caches WebKit HTTPStorages; do
 			set -- "$@" "$HOME/Library/$base/$id" "$HOME/Library/$base/coralline"
 		done
 		set -- "$@" "$HOME/Applications/Coralline.app" "$HOME/Library/Saved Application State/$id.savedState"
+		# Takes the app's file types (Open With for .jasp) out of the system's list
+		lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+		if [ -x "$lsregister" ] && [ -d "$HOME/Applications/Coralline.app" ]; then "$lsregister" -u "$HOME/Applications/Coralline.app" >/dev/null 2>&1 || true; fi
 	fi
 	# The command, only when it is this installer's link
 	case "$(readlink "$bin/coralline" 2>/dev/null || true)" in
@@ -38,6 +42,11 @@ uninstall() {
 			removed=1
 		fi
 	done
+	# The caches that list file types and which apps open them, without Coralline's entries
+	if [ -n "$removed" ] && [ "$(uname -s)" = "Linux" ]; then
+		if command -v update-mime-database >/dev/null 2>&1 && [ -d "$data/mime/packages" ]; then update-mime-database "$data/mime" >/dev/null 2>&1 || true; fi
+		if command -v update-desktop-database >/dev/null 2>&1 && [ -d "$data/applications" ]; then update-desktop-database "$data/applications" >/dev/null 2>&1 || true; fi
+	fi
 	if [ -n "$removed" ]; then echo "Coralline is uninstalled."; else echo "Coralline isn't installed here."; fi
 }
 
@@ -146,12 +155,34 @@ if [ "$(uname -s)" = "Darwin" ]; then
 	<key>CFBundleVersion</key><string>${version:-0}</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.education</string>
 	<key>NSHighResolutionCapable</key><true/>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key><string>org.jasp-stats.jasp.jasp</string>
+			<key>UTTypeDescription</key><string>JASP file</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>jasp</string></array></dict>
+		</dict>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>JASP file</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Alternate</string>
+			<key>LSItemContentTypes</key><array><string>org.jasp-stats.jasp.jasp</string></array>
+			<key>CFBundleTypeExtensions</key><array><string>jasp</string></array>
+		</dict>
+	</array>
 </dict>
 </plist>
 EOF
 	# An ad-hoc signature (no certificate) for the whole bundle, which Apple silicon Macs expect of an app
 	codesign --force --sign - "$app" >/dev/null 2>&1 || true
 	touch "$app"  # so Finder and Launchpad pick up the change
+	# Registers the app's file types (Open With for .jasp files) without waiting for Finder to find the app
+	lsregister=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+	[ -x "$lsregister" ] && "$lsregister" -f "$app" >/dev/null 2>&1 || true
 	start="Open it from Applications (in your home folder), Launchpad or Spotlight"
 fi
 

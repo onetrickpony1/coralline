@@ -22,9 +22,9 @@ Or, on Windows, from PowerShell:
 powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/onetrickpony1/coralline/main/install.ps1 | iex"
 ```
 
-- Windows: Coralline goes in `%LOCALAPPDATA%\Programs\coralline`, with a Start menu entry.
-- Linux: Coralline goes in `~/.local/share/coralline`, with an app menu entry and the `coralline` command in `~/.local/bin`. It needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian and Ubuntu, `webkit2gtk4.1` on Fedora, `webkit2gtk-4.1` on Arch); the installer tells you if it's missing.
-- macOS: Coralline goes in `~/.local/share/coralline`, with the `coralline` command in `~/.local/bin` and a **Coralline** app in the Applications folder of your home folder (`~/Applications`). Open it from there, Launchpad or Spotlight. To open a `.jasp` file, drop it on the window or use **Open JASP file** (double-clicking the file doesn't open it in Coralline yet).
+- Windows: Coralline goes in `%LOCALAPPDATA%\Programs\coralline`, with a Start menu entry. To open a `.jasp` file in it, right-click the file and choose **Open with › Coralline** (a double-click still opens JASP).
+- Linux: Coralline goes in `~/.local/share/coralline`, with an app menu entry and the `coralline` command in `~/.local/bin`. Your file manager offers it under **Open With** for `.jasp` files. It needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian and Ubuntu, `webkit2gtk4.1` on Fedora, `webkit2gtk-4.1` on Arch); the installer tells you if it's missing.
+- macOS: Coralline goes in `~/.local/share/coralline`, with the `coralline` command in `~/.local/bin` and a **Coralline** app in the Applications folder of your home folder (`~/Applications`). Open it from there, Launchpad or Spotlight. To open a `.jasp` file in it, right-click the file in Finder and choose **Open With › Coralline**, or drop it on the window or the Dock icon.
 
 **Uninstall**
 
@@ -42,8 +42,8 @@ powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/one
 
 This removes Coralline and your Coralline settings (theme, recent files). To remove it by hand instead, delete:
 
-- Windows: `%LOCALAPPDATA%\Programs\coralline` (the program), `Coralline.lnk` in the Start menu's Programs folder (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`) and in the taskbar pins if you pinned it, `%LOCALAPPDATA%\coralline` (theme icons and figure work files), `%LOCALAPPDATA%\io.github.onetrickpony1.coralline` (settings), the `...\Programs\coralline` entry in your user PATH, and the registry key `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline`.
-- Linux: `~/.local/share/coralline` (the program and its icons), `~/.local/bin/coralline`, `~/.local/share/applications/coralline.desktop` and `coralline-blue`, `-dark`, `-pink` and `-green.desktop`, `~/.local/share/io.github.onetrickpony1.coralline` (settings) and `~/.cache/coralline` (figure work files).
+- Windows: `%LOCALAPPDATA%\Programs\coralline` (the program), `Coralline.lnk` in the Start menu's Programs folder (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`) and in the taskbar pins if you pinned it, `%LOCALAPPDATA%\coralline` (theme icons and figure work files), `%LOCALAPPDATA%\io.github.onetrickpony1.coralline` (settings), the `...\Programs\coralline` entry in your user PATH, the registry keys `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline`, `HKCU\Software\Classes\Coralline.jasp` and `HKCU\Software\Classes\Applications\coralline.exe`, and the `Coralline.jasp` value in `HKCU\Software\Classes\.jasp\OpenWithProgids`.
+- Linux: `~/.local/share/coralline` (the program and its icons), `~/.local/bin/coralline`, `~/.local/share/applications/coralline.desktop` and `coralline-blue`, `-dark`, `-pink` and `-green.desktop`, `~/.local/share/mime/packages/coralline.xml` (the `.jasp` file type; run `update-mime-database ~/.local/share/mime` after removing it), `~/.local/share/io.github.onetrickpony1.coralline` (settings) and `~/.cache/coralline` (figure work files).
 - macOS: `~/Applications/Coralline.app`, `~/.local/share/coralline`, `~/.local/bin/coralline`, `~/.cache/coralline`, and the `io.github.onetrickpony1.coralline` and `coralline` folders in `~/Library/Application Support`, `~/Library/Caches` and `~/Library/WebKit` (settings).
 
 **Which JASP version**
@@ -113,7 +113,7 @@ The four themes, from the top: light, dark, pink and green. In the green theme t
 ## Use
 
 1. Save your work in JASP.
-2. Open the `.jasp` file in Coralline: drop it on the window, or click **Open JASP file**. You can also start it with a file: `coralline results.jasp`.
+2. Open the `.jasp` file in Coralline: drop it on the window, click **Open JASP file**, or use **Open With** on the file. You can also start it with a file: `coralline results.jasp`.
 3. Click **Copy APA table** on a table (or press <kbd>C</kbd>; <kbd>K</kbd> goes to the next table and <kbd>J</kbd> to the previous one), then paste it into your document.
 4. Replace what is highlighted in yellow (click the to-do under the table for what to write), then remove the yellow: in Word, **Home › Text Highlight Colour › No Colour**; in Google Docs, the highlighter, then **None**.
 

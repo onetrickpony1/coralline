@@ -10,8 +10,23 @@ use crate::paths::PageNames;
 /// The clipboard is kept for the app's lifetime: on Linux the copied table lives only as long as its owner.
 struct Clipboard(Mutex<Option<arboard::Clipboard>>);
 
-/// A file given on the command line, opened once the window is ready
-struct InitialFile(Mutex<Option<PathBuf>>);
+/// Files to open that come from outside the page: the command line, and on macOS a file opened from Finder (an
+/// open-file event, at start or while the app runs). Until the page asks for its first file (`initial_file`, once
+/// its listeners are in place) the newest one waits here; after that each one goes to the page at once.
+struct Opening(Mutex<(bool, Option<PathBuf>)>);
+
+/// Sends a file to the page to open, or keeps it until the page is ready
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn open_in_window(app: &tauri::AppHandle, path: PathBuf) {
+    use tauri::{Emitter, Manager};
+    let state = app.state::<Opening>();
+    let Ok(mut opening) = state.0.lock() else { return };
+    if opening.0 {
+        let _ = app.emit("coralline-open", app.state::<PageNames>().to_page(&path));
+    } else {
+        opening.1 = Some(path);
+    }
+}
 
 /// Reads a file off the window's thread, so a large one doesn't freeze the window
 #[tauri::command]
@@ -52,8 +67,34 @@ fn copy_picture(src: String, state: State<Clipboard>) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn initial_file(state: State<InitialFile>, names: State<PageNames>) -> Option<String> {
-    state.0.lock().ok()?.take().map(|p| names.to_page(&p))
+fn initial_file(state: State<Opening>, names: State<PageNames>) -> Option<String> {
+    let mut opening = state.0.lock().ok()?;
+    opening.0 = true;
+    opening.1.take().map(|p| names.to_page(&p))
+}
+
+/// The open-file dialog. Shown from here rather than from the page: the dialog plugin hands the page the path as
+/// JSON text, which fails for a file name that isn't UTF-8 (possible on Linux); PageNames keeps the real path.
+#[tauri::command]
+async fn pick_file(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri::Manager;
+    use tauri_plugin_dialog::DialogExt;
+    let dialog = app.dialog().file().add_filter("JASP files", &["jasp"]);
+    let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_file()).await.map_err(|e| e.to_string())?;
+    let Some(picked) = picked else { return Ok(None) };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    Ok(Some(app.state::<PageNames>().to_page(&path)))
+}
+
+/// Dropped files, sent to the page as `coralline-drop`. Tauri's own drop event carries the paths as JSON text too,
+/// and isn't sent at all when one of the names isn't UTF-8.
+fn dropped(webview: &tauri::Webview, event: &tauri::WebviewEvent) {
+    use tauri::{Emitter, Manager};
+    if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
+        let names = webview.state::<PageNames>();
+        let paths: Vec<String> = paths.iter().map(|p| names.to_page(p)).collect();
+        let _ = webview.emit_to(tauri::EventTarget::webview(webview.label()), "coralline-drop", paths);
+    }
 }
 
 /// When the file was last saved (milliseconds), so the window can reload it after JASP saves again.
@@ -248,7 +289,9 @@ fn desktop_entries(variant: &str) -> std::io::Result<()> {
         format!(
             "[Desktop Entry]\nType=Application\nName=Coralline\nComment=Copy JASP tables as APA 7 tables\nExec={exec}\nIcon={}\nTerminal=false\nCategories=Education;Science;\nStartupWMClass={id}\n{}",
             crate::paths::entry_string(&icon.to_string_lossy()),
-            if hidden { "NoDisplay=true\n" } else { "" }
+            // the launcher is offered for .jasp files (JASP's own MIME type, so both apps are listed); the hidden
+            // entries are only there for the taskbar icon
+            if hidden { "NoDisplay=true\n" } else { "MimeType=application/x-jaspstats-jasp;\n" }
         )
     };
     // Icon files are named after their content, so a redesigned icon gets a new path: KDE caches icons by path
@@ -273,24 +316,54 @@ fn desktop_entries(variant: &str) -> std::io::Result<()> {
         write_if_changed(&apps.join(format!("{id}.desktop")), entry(&id, &icon, true).as_bytes())?;
     }
     let current = file_of(variant_name(variant));
-    if write_if_changed(&launcher, entry("coralline", &current, false).as_bytes())? {
-        refresh_app_menu();
+    // The file type, as JASP's Flatpak defines it, for systems where only Coralline is installed
+    let packages = data.join("mime").join("packages");
+    std::fs::create_dir_all(&packages)?;
+    let mime_changed = write_if_changed(&packages.join("coralline.xml"), MIME_PACKAGE.as_bytes())?;
+    if write_if_changed(&launcher, entry("coralline", &current, false).as_bytes())? || mime_changed {
+        refresh_app_menu(&data, mime_changed);
     }
     Ok(())
 }
 
-/// KDE's app search and menu read a cache of the desktop entries (sycoca) that it only rebuilds now and then, so
-/// a new launcher icon would show up late. Asks KDE to rebuild it now, in the background; elsewhere nothing to do.
+/// The .jasp file type (shared-mime-info), with the name JASP's Flatpak registers
 #[cfg(target_os = "linux")]
-fn refresh_app_menu() {
-    for tool in ["kbuildsycoca6", "kbuildsycoca5"] {
+const MIME_PACKAGE: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+    <mime-type type="application/x-jaspstats-jasp">
+        <comment>JASP file</comment>
+        <glob pattern="*.jasp" weight="5"/>
+    </mime-type>
+</mime-info>
+"#;
+
+/// Rebuilds the caches that menus and file managers read, in the background: the file types (update-mime-database,
+/// when the .jasp type was written), the desktop entries' file types (update-desktop-database), and KDE's cache
+/// of the entries (sycoca), which it only rebuilds now and then, so a new launcher icon would show up late.
+/// Tools that aren't installed are skipped.
+#[cfg(target_os = "linux")]
+fn refresh_app_menu(data: &Path, mime_changed: bool) {
+    let run = |tool: &str, args: &[&std::ffi::OsStr]| -> bool {
         let started = std::process::Command::new(tool)
+            .args(args)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .spawn();
-        if let Ok(mut child) = started {
-            std::thread::spawn(move || child.wait());  // reap it, so it doesn't linger as a zombie
+        match started {
+            Ok(mut child) => {
+                std::thread::spawn(move || child.wait());  // reap it, so it doesn't linger as a zombie
+                true
+            }
+            Err(_) => false,
+        }
+    };
+    if mime_changed {
+        run("update-mime-database", &[data.join("mime").as_os_str()]);
+    }
+    run("update-desktop-database", &[data.join("applications").as_os_str()]);
+    for tool in ["kbuildsycoca6", "kbuildsycoca5"] {
+        if run(tool, &[]) {
             return;
         }
     }
@@ -527,9 +600,20 @@ pub fn run(file: Option<PathBuf>) {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri::plugin::Builder::<tauri::Wry>::new("stay-in-app").on_navigation(|_, url| own_page(url)).build())
         .manage(Clipboard(Mutex::new(None)))
-        .manage(InitialFile(Mutex::new(file)))
+        .manage(Opening(Mutex::new((false, file))))
         .manage(PageNames::default())
-        .invoke_handler(tauri::generate_handler![open_jasp, figures_available, make_figures, copy_picture, initial_file, copy_apa, copy_text, file_stamp, set_app_icon, open_link, app_info])
-        .run(tauri::generate_context!())
-        .expect("the app window couldn't start");
+        .on_webview_event(dropped)
+        .invoke_handler(tauri::generate_handler![open_jasp, figures_available, make_figures, copy_picture, initial_file, pick_file, copy_apa, copy_text, file_stamp, set_app_icon, open_link, app_info])
+        .build(tauri::generate_context!())
+        .expect("the app window couldn't start")
+        .run(|_app, _event| {
+            // macOS: a .jasp opened from Finder (double-click, Open With, dropped on the Dock icon) comes as an
+            // event, not as an argument, both when it starts the app and while the app runs
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                if let Some(path) = urls.iter().filter_map(|u| u.to_file_path().ok()).find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jasp"))) {
+                    open_in_window(_app, path);
+                }
+            }
+        });
 }

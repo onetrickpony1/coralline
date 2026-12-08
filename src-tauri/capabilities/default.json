@@ -1,13 +1,12 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the window may do: open files through the dialog, listen for dropped files, and show the file name in its title",
+  "description": "What the window may do: listen for dropped and opened files, and show the file name in its title (the open-file dialog is shown by the app itself)",
   "windows": [
     "main"
   ],
   "permissions": [
     "core:default",
-    "dialog:allow-open",
     "core:window:allow-set-title"
   ]
 }

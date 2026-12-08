@@ -73,6 +73,10 @@ function Remove-Coralline {
 	}
 	Update-UserPath -remove $folder
 	Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline' -Recurse -Force -ErrorAction SilentlyContinue
+	# Open With for .jasp files: only Coralline's own keys and value, JASP's stay
+	Remove-Item -Path 'HKCU:\Software\Classes\Coralline.jasp' -Recurse -Force -ErrorAction SilentlyContinue
+	Remove-Item -Path 'HKCU:\Software\Classes\Applications\coralline.exe' -Recurse -Force -ErrorAction SilentlyContinue
+	Remove-ItemProperty -Path 'HKCU:\Software\Classes\.jasp\OpenWithProgids' -Name 'Coralline.jasp' -Force -ErrorAction SilentlyContinue
 	Write-Host 'Coralline is uninstalled.'
 }
 
@@ -153,6 +157,24 @@ $link.Save()
 
 # Lets you type "coralline" in a new terminal
 Update-UserPath -add $dir
+
+# Open With for .jasp files (right-click > Open with > Coralline). JASP stays the app a double-click opens: the
+# .jasp key's default isn't changed, Coralline is only added to its list.
+$classes = 'HKCU:\Software\Classes'
+$open = "`"$exe`" `"%1`""
+New-Item -Path "$classes\Coralline.jasp\shell\open\command" -Force | Out-Null
+Set-Item -Path "$classes\Coralline.jasp" -Value 'JASP file'
+New-ItemProperty -Path "$classes\Coralline.jasp" -Name 'FriendlyTypeName' -Value 'JASP file' -PropertyType String -Force | Out-Null
+New-Item -Path "$classes\Coralline.jasp\DefaultIcon" -Force | Out-Null
+Set-Item -Path "$classes\Coralline.jasp\DefaultIcon" -Value "`"$exe`",0"
+Set-Item -Path "$classes\Coralline.jasp\shell\open\command" -Value $open
+New-Item -Path "$classes\.jasp\OpenWithProgids" -Force | Out-Null
+New-ItemProperty -Path "$classes\.jasp\OpenWithProgids" -Name 'Coralline.jasp' -Value '' -PropertyType String -Force | Out-Null
+New-Item -Path "$classes\Applications\coralline.exe\shell\open\command" -Force | Out-Null
+New-ItemProperty -Path "$classes\Applications\coralline.exe" -Name 'FriendlyAppName' -Value 'Coralline' -PropertyType String -Force | Out-Null
+Set-Item -Path "$classes\Applications\coralline.exe\shell\open\command" -Value $open
+New-Item -Path "$classes\Applications\coralline.exe\SupportedTypes" -Force | Out-Null
+New-ItemProperty -Path "$classes\Applications\coralline.exe\SupportedTypes" -Name '.jasp' -Value '' -PropertyType String -Force | Out-Null
 
 # The uninstaller, listed in Settings > Apps
 $uninstaller = Join-Path $dir 'uninstall.ps1'

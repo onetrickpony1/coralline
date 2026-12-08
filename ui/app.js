@@ -2115,9 +2115,9 @@
 	}, 2000);
 
 	function openDialog() {
-		if (tauri && tauri.dialog) {
-			tauri.dialog.open({ multiple: false, filters: [{ name: "JASP files", extensions: ["jasp"] }] })
-				.then(function (path) { if (path) openPath(path); }, function (e) { toast(String(e), true); });
+		if (tauri) {
+			// shown by the app (pick_file), which keeps file names that aren't UTF-8
+			tauri.core.invoke("pick_file").then(function (path) { if (path) openPath(path); }, function (e) { toast(String(e), true); });
 			return;
 		}
 		$id("fileInput").click();
@@ -2321,19 +2321,29 @@
 
 	// Dropping files
 	if (tauri) {
-		// Drag and drop gives file paths through Tauri
+		// Tauri's drag events show the drop target. The dropped paths come from the app (coralline-drop), which
+		// also passes on file names that aren't UTF-8; files opened from outside (Finder on a Mac) come as
+		// coralline-open. The first file (from the command line) is asked for once both are listened to.
 		tauri.webview.getCurrentWebview().onDragDropEvent(function (event) {
 			const type = event.payload.type;
 			document.body.classList.toggle("dragging", type === "enter" || type === "over");
-			if (type === "drop" && event.payload.paths.length > 0) {
-				const path = event.payload.paths.find(function (p) { return /\.jasp$/i.test(p); });
+		});
+		Promise.all([
+			tauri.event.listen("coralline-drop", function (event) {
+				document.body.classList.remove("dragging");
+				const paths = Array.isArray(event.payload) ? event.payload : [];
+				if (paths.length === 0)
+					return;
+				const path = paths.find(function (p) { return /\.jasp$/i.test(p); });
 				if (path)
 					openPath(path);
 				else
 					toast("That isn't a JASP file. Drop a file ending in .jasp.", true);
-			}
-		});
-		tauri.core.invoke("initial_file").then(function (path) { if (path) openPath(path); }, function () {});
+			}),
+			tauri.event.listen("coralline-open", function (event) { if (typeof event.payload === "string") openPath(event.payload); })
+		]).catch(function () {}).then(function () {
+			return tauri.core.invoke("initial_file");
+		}).then(function (path) { if (path) openPath(path); }, function () {});
 	}
 	else {
 		document.addEventListener("dragover", function (e) { e.preventDefault(); document.body.classList.add("dragging"); });

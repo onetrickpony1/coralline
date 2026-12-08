@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Features
+- **Open With for .jasp files on every system.** On Linux the file manager offers Coralline for `.jasp` files (with JASP's own file type, so both apps are listed). On Windows, right-click a `.jasp` file and choose **Open with › Coralline**; JASP stays the app a double-click opens. On a Mac, **Open With** in Finder and dropping a file on the Dock icon open it in Coralline, also when Coralline is already open. Uninstalling removes all of it.
 - **Uninstall.** `install.sh --uninstall` and `install.ps1 -Uninstall` remove Coralline with its menu entries, settings and work files, and on Windows Coralline is listed in **Settings › Apps** with an **Uninstall** button. The README lists every folder Coralline writes to.
 - **A Coralline app on the Mac.** The installer puts **Coralline** in the Applications folder of your home folder, so it opens from Finder, Launchpad and Spotlight instead of only from Terminal.
 
@@ -10,6 +11,7 @@
 - **Tables JASP left empty or couldn't compute are no longer shown in red.** Their card says "Empty in JASP" or "Not computed in JASP" with a small information mark, in the list too, because nothing went wrong in Coralline. Red stays for real problems.
 - **The error colour in the light theme is a little deeper**, so the figures' status line stays readable on the coloured background.
 - **All interface text meets WCAG AA contrast** in every theme, with and without Reduce effects. Tables left out of the report are no longer faded: a dashed edge and faint hatching set them apart, and their text keeps full contrast. The dark theme's menu, theme names and key hints are lighter, the main buttons keep their white text readable over their whole shine and get darker, not lighter, on hover, and the search box, number fields, switches that are off and the chosen filter (All, To copy, Copied) have edges you can see.
+- **Files whose names aren't valid UTF-8** (possible on Linux) open from the file dialog and by dropping them on the window. Before, nothing happened.
 - **Left-out tables and copy marks stay on their tables** when an analysis is deleted or moved in JASP. Before, they moved to whichever table took its place. Settings saved by earlier versions move over by themselves.
 - **"Same numbers as Table N" only for real repeats.** Tables are compared row by row, and round numbers like 2.00 no longer count, so tables with different means and SDs aren't flagged.
 - **C and T no longer copy a left-out table** as "Table " with no number. Coralline asks you to put it in your report first.
