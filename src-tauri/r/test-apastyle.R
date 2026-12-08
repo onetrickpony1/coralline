@@ -1,5 +1,5 @@
 # Tests for the text helpers in apastyle.R. Run with JASP's R:
-#   flatpak run --command=Rscript --filesystem=$PWD org.jaspstats.JASP test-apastyle.R
+#   flatpak run --command=Rscript --filesystem="$PWD" org.jaspstats.JASP test-apastyle.R
 libs <- list.dirs("/app/Modules/module_libs", recursive = FALSE); .libPaths(c(libs, .libPaths()))
 suppressPackageStartupMessages(library(ggplot2))
 source("apastyle.R")

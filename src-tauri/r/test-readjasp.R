@@ -1,5 +1,5 @@
 # Tests for readjasp.R: both layouts of the data in a .jasp file, read as JASP gives the data to R. Run with JASP's R:
-#   flatpak run --command=Rscript --filesystem=$PWD org.jaspstats.JASP test-readjasp.R
+#   flatpak run --command=Rscript --filesystem="$PWD" org.jaspstats.JASP test-readjasp.R
 libs <- list.dirs("/app/Modules/module_libs", recursive = FALSE); .libPaths(c(libs, .libPaths()))
 source("readjasp.R")
 check <- function(got, want, what) if (!identical(got, want)) { cat("FAIL", what, "\n  got: ", deparse(got), "\n  want:", deparse(want), "\n"); failed <<- failed + 1 }

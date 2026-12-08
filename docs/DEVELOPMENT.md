@@ -12,17 +12,18 @@ cargo test --no-default-features             # the .jasp reader, no WebKit neede
 
 `tests/ui/run.sh` uses JSON dumps in `tests/ui/fixtures/`, made with `coralline --json`. They aren't in the repo.
 
-Figures need Linux and JASP from [Flathub](https://flathub.org/apps/org.jaspstats.JASP): Coralline reruns the analyses in that JASP's own R. `coralline --figures FILE.jasp` prints a file's figures as JSON. The figure helpers have their own tests, run from `src-tauri/r` with JASP's R:
+Figures need Linux and JASP from [Flathub](https://flathub.org/apps/org.jaspstats.JASP): Coralline reruns the analyses in that JASP's own R. `coralline --figures FILE.jasp` prints a file's figures as JSON. The figure helpers (`apastyle.R`) and the data reader (`readjasp.R`) have their own tests, run from `src-tauri/r` with JASP's R:
 
 ```sh
 cd src-tauri/r
-flatpak run --command=Rscript --filesystem=$PWD org.jaspstats.JASP test-apastyle.R
+flatpak run --command=Rscript --filesystem="$PWD" org.jaspstats.JASP test-apastyle.R
+flatpak run --command=Rscript --filesystem="$PWD" org.jaspstats.JASP test-readjasp.R
 ```
 
 The corpus check runs every table in JASP's Data Library through the copier and checks it: no crashes, every number of JASP's in the copy, APA *p* values, no exponents outside Bayes factors, every column headed, *N* from the tables matching *N* from the data.
 
 ```sh
-tests/corpus/dump.sh     # JSON from the installed JASP's Data Library (or a folder of .jasp files)
+tests/corpus/dump.sh     # JSON from the installed JASP's Data Library (or a folder of .jasp files); needs a release build
 tests/corpus/run.sh      # summary in the terminal, details in tests/corpus/report.html
 ```
 
