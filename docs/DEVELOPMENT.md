@@ -13,11 +13,12 @@ cargo test --no-default-features             # the .jasp reader, no WebKit neede
 `tests/ui/run.sh` uses JSON dumps in `tests/ui/fixtures/`, made with `coralline --json`. They aren't in the repo.
 It ends with `tests/ui/contrast.py`, which checks every piece of interface text outside the table paper against its real background (read from a screenshot of the same page with the text hidden, through Chrome's DevTools pipe), in all four themes, with and without Reduce effects, including hover, focus, the menus, the shortcuts sheet, cards further down, the narrow-window drawer, figures and their status lines, tables JASP left empty and the recent files: 4.5:1, or 3:1 for large text, icons, field edges, the focus ring and the outlines that mark a control's state (WCAG AA). A box passes when its 10th percentile does, so the light top of a gradient counts. `--all` lists every ratio; `CONTRAST_SHOTS=DIR` keeps the screenshots.
 
-Figures need Linux and JASP from [Flathub](https://flathub.org/apps/org.jaspstats.JASP): Coralline reruns the analyses in that JASP's own R. `coralline --figures FILE.jasp` prints a file's figures as JSON. The figure helpers (`apastyle.R`) and the data reader (`readjasp.R`) have their own tests, run from `src-tauri/r` with JASP's R:
+Figures need Linux and JASP from [Flathub](https://flathub.org/apps/org.jaspstats.JASP): Coralline reruns the analyses in that JASP's own R. `coralline --figures FILE.jasp` prints a file's figures as JSON. The figure helpers (`apastyle.R`), the stand-in for JASP's engine (`engine.R`) and the data reader (`readjasp.R`) have their own tests, run from `src-tauri/r` with JASP's R:
 
 ```sh
 cd src-tauri/r
 flatpak run --command=Rscript --filesystem="$PWD" org.jaspstats.JASP test-apastyle.R
+flatpak run --command=Rscript --filesystem="$PWD" org.jaspstats.JASP test-engine.R
 flatpak run --command=Rscript --filesystem="$PWD" org.jaspstats.JASP test-readjasp.R
 ```
 
@@ -58,10 +59,10 @@ CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull requ
 - shellcheck on `install.sh`, `install.command` and `tools/check-release.sh`, and PSScriptAnalyzer on `install.ps1`;
 - `install.sh` and `install.ps1` install the latest release on a clean runner and uninstall it again, checking that nothing is left and that the Windows user PATH comes back unchanged.
 
-Not in CI: the R tests (`test-apastyle.R`, `test-readjasp.R`) need JASP's own R from Flathub, which is too heavy for every push, so run them by hand when you change `src-tauri/r/`. The release builds (`--release` for the four targets) only run when a tag is pushed; if one fails, the release stays a draft.
+Not in CI: the R tests (`test-apastyle.R`, `test-engine.R`, `test-readjasp.R`) need JASP's own R from Flathub, which is too heavy for every push, so run them by hand when you change `src-tauri/r/`. The release builds (`--release` for the four targets) only run when a tag is pushed; if one fails, the release stays a draft.
 
 ## Releases
 
-Set the version in `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (then build once, which updates `Cargo.lock`), and push a tag `vX.Y.Z` with that version and a section in `CHANGELOG.md`. The Release workflow first runs all of CI (below), then stops when the tag and the two files don't agree (`tools/check-release.sh vX.Y.Z` checks it locally; CI checks that the files agree on every push). It creates a draft GitHub release from that section, adds the Linux, Windows and macOS builds, and publishes the release only when every build is in it, together with `SHA256SUMS`, the checksums the installers check their download against. The installers download from the latest published release, so they never see a half-built one. If a build fails, the release stays a draft: fix the cause and re-run the failed jobs, or delete the draft and the tag and tag again.
+Set the version in `src-tauri/Cargo.toml` and `src-tauri/tauri.conf.json` (then build once, which updates `Cargo.lock`), and push a tag `vX.Y.Z` with that version and a section in `CHANGELOG.md`. The Release workflow first runs all of CI (above), then stops when the tag and the two files don't agree (`tools/check-release.sh vX.Y.Z` checks it locally; CI checks that the files agree on every push). It creates a draft GitHub release from that section, adds the Linux, Windows and macOS builds, and publishes the release only when every build is in it, together with `SHA256SUMS`, the checksums the installers check their download against. The installers download from the latest published release, so they never see a half-built one. If a build fails, the release stays a draft: fix the cause and re-run the failed jobs, or delete the draft and the tag and tag again.
 
 To try the installers against your own files, put the release's files (the builds and `SHA256SUMS`) in a folder and point `CORALLINE_DOWNLOAD_URL` at it: `HOME=$(mktemp -d) CORALLINE_DOWNLOAD_URL=file:///path/to/folder sh install.sh`. `install.ps1` needs an `http://` address (`python3 -m http.server` in that folder).

@@ -8,7 +8,7 @@ Bug reports and fixes are welcome, especially for macOS and Windows. Please read
   - `cd src-tauri && cargo test --no-default-features`: the `.jasp` reader and the sample size.
   - `tests/apa/run.sh`: the APA rules (JASP's own tests), in headless Chrome.
   - `tests/ui/run.sh`: the interface with real tables, in headless Chrome, and the contrast of its text and controls in every theme (`tests/ui/contrast.py`, WCAG AA). It needs JSON dumps in `tests/ui/fixtures/`, made with `coralline --json`. They aren't in the repo.
-  - `test-apastyle.R` and `test-readjasp.R`: the figure helpers and the data reader. Run them from `src-tauri/r` with JASP's R; the command is at the top of each file.
+  - `test-apastyle.R`, `test-engine.R` and `test-readjasp.R`: the figure helpers, the stand-in for JASP's engine and the data reader. Run them from `src-tauri/r` with JASP's R; the command is at the top of each file.
   - Installers, when you change them: `shellcheck -s sh install.sh install.command tools/check-release.sh` and `tools/check-release.sh`, then an install and `--uninstall` into a throwaway home (`HOME=$(mktemp -d) sh install.sh`). CI also checks `install.ps1` on Windows.
   - `tests/corpus/dump.sh` then `tests/corpus/run.sh`: every table in JASP's Data Library. It needs JASP installed and a release build (`cargo build --release`), and must report 0 problems and 0 missing numbers.
 - **The APA code is JASP's.** `ui/vendor/jasp/` and `tests/apa/utils-test.js` are copied from a JASP branch by `tools/sync-jasp-js.sh`, so don't edit them here. For a change to the APA rules, open an issue or a pull request that describes the fix and a test for it, and it will be moved into the JASP branch.
