@@ -29,6 +29,8 @@ tests/corpus/dump.sh     # JSON from the installed JASP's Data Library (or a fol
 tests/corpus/run.sh      # summary in the terminal, details in tests/corpus/report.html
 ```
 
+What a pass looks like: `tests/apa/run.sh` ends with `passed N failed 0`, `tests/ui/run.sh` with `errors: 0 failed checks: 0` and a contrast line with 0 boxes below the limit, and `tests/corpus/run.sh` with 0 tables with problems and 0 with numbers missing from the copy. The counts grow with the tests and depend on your fixtures; on 2026-12-08 they were 570 APA tests, 31 interface tables, 9,208 contrast boxes and 472 corpus tables, and `cargo test --no-default-features` ran 66 + 2 + 2 tests.
+
 ## The window test
 
 The tests above run the page in Chrome. `tools/window-smoke.sh` runs the real app window (WebKitGTK, with the app's Content Security Policy, navigation guard and commands) on Linux, in a private KDE compositor that draws to memory, so nothing appears on the screen. Run it before a release and after changes to `app.rs`, `tauri.conf.json`, the capabilities or how the page talks to the app.

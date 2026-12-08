@@ -61,8 +61,11 @@ Coralline is a formatting helper. It saves you the fiddly work of making JASP's 
 - On Linux, with JASP installed from Flathub, does the same for your plots: each is redrawn in APA style (clear colours, panel letters, no gridlines) and becomes a "Figure 1" with a title and a note.
 - Keeps your results as they are. The numbers are JASP's own, only rounded the APA way. Your JASP file is never changed.
 - Shows you every change it made, so you can check it.
-- Highlights the few things it can't know, like a good title for your table, and tells you what to write.
+- Highlights the few things it can't know, like a good title for your table, and tells you what to write. Click a to-do under a table or figure to see what it asks for and where it is.
+- Suggests a title for a figure when JASP's own title says too little (such as "Boxplots: Score"). The suggestion is highlighted for you to check, and so is a title that is the same as an earlier figure's.
+- Tells you calmly when JASP left a table empty or couldn't compute it. That isn't a mistake in Coralline, so it isn't shown in red. Red is kept for real problems.
 - Works on your own computer. Your file isn't uploaded anywhere.
+- Installs and removes cleanly. The installer checks that the download is the real release and stops if it isn't. You can open a `.jasp` file in it with **Open With**, on a Mac it is an app in your Applications folder, and **Uninstall** above removes everything it wrote.
 
 **What it doesn't do**
 
@@ -70,6 +73,8 @@ Coralline is a formatting helper. It saves you the fiddly work of making JASP's 
 - It doesn't explain your results or write them up. It won't tell you what a result means or whether it matters.
 - It doesn't pick which tables belong in your report. That's your choice.
 - Graphs and plots only work on Linux so far (see **Which JASP version** above). Elsewhere it does tables only.
+- It doesn't redraw every plot. Analyses that draw at random (machine learning, bootstrapping, MCMC, forecasts) aren't rerun: you get JASP's own picture inside the APA number, title and note. The same happens when a rerun doesn't match JASP's numbers, and the figure says why.
+- For mixed models, *N* is the number of participants (or schools, children and so on), with the number of observations in brackets: *N* = 130 participants (260 observations). With more than one grouping factor it can't work out *N* from the data, so add it yourself.
 - It only sees what you've saved in JASP. Save in JASP first, or your newest results won't be there.
 - It doesn't know your course's own rules. If your tutor or marking guide asks for something different from APA 7, do what they say.
 - It can't promise a perfect table or figure every time. Look over every one before you hand your work in. It's still your work.
@@ -87,11 +92,11 @@ If you aren't sure whether tools like this are allowed on your course, ask your 
 - **APA 7 layout:** "Table N" in bold, an italic title in title case, horizontal rules only, a *Note.* under the table.
 - **APA numbers:** 2 decimals, 3 for *p* values, no leading zero for statistics that can't exceed 1, commas in thousands, whole-number *df* where the *df* is whole.
 - **APA wording:** sentence-case headings, *M*, *SD*, *SE* and the other standard symbols in italics, readable variable names ("FaceType" becomes "Face type").
-- **Sample size:** *N* goes in the note. It comes from what the analysis reports or, when its tables don't say, from the data saved in the file (rows that pass the filter with no missing values in the analysis's variables).
+- **Sample size:** *N* goes in the note. It comes from what the analysis reports or, when its tables don't say, from the data saved in the file (rows that pass the filter with no missing values in the analysis's variables). For mixed models it gives both levels: participants (or schools, groups) and observations.
 - **Layouts APA expects:** descriptive statistics with variables in rows, correlation matrices with numbered columns and asterisks instead of *p* rows.
-- **What only you can add is highlighted:** a vague title, a missing heading or an unclear abbreviation is marked in yellow in the pasted table. Under each table, click a to-do for what to write, with an example, and how to remove the yellow afterwards.
+- **What only you can add is highlighted:** a vague title, a missing heading or an unclear abbreviation is marked in yellow in the pasted table or figure. Under each one, click a to-do for what to write, with an example, and how to remove the yellow afterwards.
 - **Fits the page:** tables paste in Times New Roman 12, with column widths measured so nothing wraps. A wide table steps down to as little as 9 pt. If it's still too wide, it asks for a landscape page, and if even that's too narrow, it asks you to split the table.
-- **APA figures** (Linux, with JASP from Flathub): the file's plots appear below the tables as APA figures, with their own numbers, a title and a note. Each plot is redrawn in APA style from your data when Coralline's rerun matches JASP's results. Otherwise JASP's own picture goes inside the APA title and note. A figure too wide for the page asks for a landscape page.
+- **APA figures** (Linux, with JASP from Flathub): the file's plots appear below the tables as APA figures, with their own numbers, a title and a note. Each plot is redrawn in APA style from your data when Coralline's rerun matches JASP's results. Otherwise JASP's own picture goes inside the APA title and note. When JASP's title says too little, a title is suggested for you to check. A figure too wide for the page asks for a landscape page.
 
 In the app:
 
