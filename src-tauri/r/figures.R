@@ -82,8 +82,14 @@ ds <- tryCatch(readJaspData(jaspFile), error = function(e) data.frame())
 apaVariables <- colnames(ds)   # title case leaves the data's own names alone
 analyses <- list(); figures <- list(); rerun <- vector("list", length(opts))
 timeLimit <- 180   # seconds an analysis may take
+# Analyses the caller won't trust whatever the rerun draws (random draws: figures.rs, random_analysis): not rerun
+skip <- suppressWarnings(as.integer(tryCatch(readLines(file.path(outDir, "skip.txt"), warn = FALSE), error = function(e) character())))
 for (i in seq_along(opts)) {
   if (!mine(i)) next
+  if (i %in% skip) {
+    analyses[[i]] <- list(analysis = i, name = attr(opts[[i]], "analysisName"), status = "skipped", error = "not rerun, as its plots have random parts", seconds = 0)
+    next
+  }
   o <- opts[[i]]; err <- NULL; t0 <- Sys.time()
   if (i <= length(analysisVersions) && nzchar(analysisVersions[i])) attr(o, "moduleVersion") <- analysisVersions[i]   # for JASP's upgrade rules
   setTimeLimit(elapsed = timeLimit, transient = TRUE)

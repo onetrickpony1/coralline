@@ -34,4 +34,10 @@ check(extraEncodings(ct), character(), "no extra names without encodeThis")
 # meta given per field of a list option counts too
 check(encodedOptionNames(list(a = list(), .meta = list(a = list(x = list(shouldEncode = TRUE))))), "a", "meta inside an option's meta")
 check(encodedOptionNames(list(a = 1)), character(), "options without meta")
+# model syntax (SEM): the module reads the variables the syntax uses from `columns`, which jaspTools leaves out
+sem <- list(models = list(list(name = "Model 1", syntax = list(value = c("jaspColumn1", "jaspColumn2"), model = "f =~ jaspColumn1 + jaspColumn2", modelOriginal = "f =~ x1 + x2"))), plotWidth = 480)
+check(syntaxColumns(sem)$models[[1]]$syntax$columns, c("jaspColumn1", "jaspColumn2"), "syntax gets its columns")
+kept <- list(model = "m", modelOriginal = "m", value = "a", columns = "b")
+check(syntaxColumns(kept)$columns, "b", "columns already there stay")
+check(syntaxColumns(list(value = "a"))$columns, NULL, "only model syntax")
 cat(if (failed) paste(failed, "failed\n") else "all passed\n"); quit(status = failed > 0)

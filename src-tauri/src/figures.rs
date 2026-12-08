@@ -85,6 +85,13 @@ fn render_with(jasp: &Path, start: &[String], work: &Path) -> Result<serde_json:
     let result = crate::jasp::rewrite(jasp, &input)
         .map_err(Error::from)
         .and_then(|()| std::fs::create_dir_all(&temp).map_err(|e| Error::Work(workplace, e)))
+        // the analyses not to rerun, for figures.R (in the out folder, which every R session of the run shares),
+        // from the copy R gets
+        .and_then(|()| {
+            std::fs::create_dir_all(&out).map_err(|e| Error::Work(workplace, e))?;
+            let skip: Vec<String> = skipped_analyses(&input).iter().map(usize::to_string).collect();
+            std::fs::write(out.join("skip.txt"), skip.join("\n")).map_err(|e| Error::Work(workplace, e))
+        })
         .and_then(|()| run_r(start, work, &scripts, &input, &log, &temp, &out));
     // checked against the copy that was rerun, not the file as it is now: JASP may have saved it during the run
     let figures = result.and_then(|()| collect(&input, &out));
@@ -263,12 +270,7 @@ fn collect(jasp: &Path, out: &Path) -> Result<serde_json::Value, Error> {
 /// up to rounding in the last digits). Otherwise `trusted` is false and `why` says what differed: the caller then
 /// shows JASP's own picture. An analysis without tables can't be checked, so its figures aren't trusted either.
 fn add_trust(jasp: &Path, figures: &mut serde_json::Value) {
-    let saved: serde_json::Value = std::fs::File::open(jasp)
-        .ok()
-        .and_then(|f| zip::ZipArchive::new(f).ok())
-        .and_then(|mut a| crate::jasp::read_entry(&mut a, "analyses.json").ok().flatten())
-        .and_then(|bytes| crate::jasp::parse_results(&bytes).ok())
-        .unwrap_or_default();
+    let saved = saved_analyses(jasp);
     let rerun = figures.get("rerun").cloned().unwrap_or_default();
     let analyses = figures.get("analyses").cloned().unwrap_or_default();
     let Some(list) = figures.get_mut("figures").and_then(|f| f.as_array_mut()) else { return };
@@ -279,15 +281,18 @@ fn add_trust(jasp: &Path, figures: &mut serde_json::Value) {
         let status = analyses.get(index.wrapping_sub(1)).and_then(|a| a.get("status")).and_then(|s| s.as_str()).unwrap_or("");
         let saved_analysis = saved.get("analyses").and_then(|a| a.get(index.wrapping_sub(1)));
         let plot = figure.get("name").and_then(|n| n.as_str()).unwrap_or("");
-        let verdict = if figure.get("src").is_none() {
+        // random parts first: such a plot keeps JASP's picture whatever the rerun did (or it wasn't rerun at all)
+        let verdict = if let Some(why) = saved_analysis.and_then(|a| random_parts(a, plot)) {
+            Err(why)
+        } else if figure.get("src").is_none() {
             Err(figure.get("error").and_then(|e| e.as_str()).unwrap_or("the plot wasn't redrawn").to_string())
         } else if status != "complete" {
             Err(format!("the rerun ended with {}", if status.is_empty() { "no status" } else { status }))
-        } else if let Some(why) = saved_analysis.and_then(|a| random_parts(a, plot)) {
-            Err(why)
         } else {
+            // randomised quantile residuals' outlier tables differ in every run: the other plots don't show them
+            let quantile = saved_analysis.is_some_and(random_quantile_residuals);
             match (before, after) {
-                (Some(b), Some(a)) => same_tables(b, a),
+                (Some(b), Some(a)) => same_tables_except(b, a, &|path| quantile && path.to_lowercase().contains("quantileresidual")),
                 _ => Err("the analysis didn't rerun".to_string()),
             }
         };
@@ -298,21 +303,43 @@ fn add_trust(jasp: &Path, figures: &mut serde_json::Value) {
     }
 }
 
-/// Plots that a rerun can't reproduce exactly even when the tables match: random draws (machine learning,
-/// clustering, forecasts, MCMC, bootstrap, networks) and Bayes factor robustness curves. Their pictures stay JASP's.
-fn random_parts(analysis: &serde_json::Value, plot: &str) -> Option<String> {
+/// Analyses whose every plot is random: random draws (machine learning, clustering, forecasts, MCMC, bootstrap,
+/// networks). A rerun can't make their pictures trusted, so figures.R doesn't rerun them (`skip.txt`).
+fn random_analysis(analysis: &serde_json::Value) -> Option<String> {
     let name = analysis.get("name").and_then(|n| n.as_str()).unwrap_or("");
     let random_kind = name.starts_with("ml")
         || ["Prophet", "Bsts", "JAGS", "Network", "BayesianProcess", "Bain", "LearnBayes", "LS", "audit"].iter().any(|k| name.contains(k));
     let options = analysis.get("options").and_then(|o| o.as_object());
-    let switched_on = |part: &str| options.is_some_and(|o| o.iter().any(|(k, v)| k.to_lowercase().contains(part) && v.as_bool() == Some(true)));
-    let bootstrap = switched_on("bootstrap")
+    let bootstrap = switched_on(analysis, "bootstrap")
         || options.is_some_and(|o| o.iter().any(|(k, v)| k.to_lowercase().contains("cimethod") && v.as_str().is_some_and(|s| s.contains("bootstrap"))));
+    (random_kind || bootstrap).then(|| "the analysis has random parts, so a rerun draws a slightly different picture".into())
+}
+
+/// Whether an option whose name contains `part` (lower case) is switched on
+fn switched_on(analysis: &serde_json::Value, part: &str) -> bool {
+    analysis.get("options").and_then(|o| o.as_object()).is_some_and(|o| o.iter().any(|(k, v)| k.to_lowercase().contains(part) && v.as_bool() == Some(true)))
+}
+
+/// Quantile residuals of a model of counts or proportions (a GLM's binomial, Bernoulli or Poisson family) are
+/// randomised (Dunn and Smyth's method draws a uniform value within each discrete step), so their plots and
+/// outlier tables differ in every run
+fn random_quantile_residuals(analysis: &serde_json::Value) -> bool {
+    let family = analysis.get("options").and_then(|o| o.get("family")).and_then(|f| f.as_str()).unwrap_or("").to_lowercase();
+    ["binomial", "bernoulli", "poisson"].iter().any(|f| family.contains(f))
+}
+
+/// Plots that a rerun can't reproduce exactly even when the tables match: those of random analyses
+/// (`random_analysis`), randomised quantile residuals, simulations and Bayes factor robustness curves. Their
+/// pictures stay JASP's.
+fn random_parts(analysis: &serde_json::Value, plot: &str) -> Option<String> {
+    if let Some(why) = random_analysis(analysis) {
+        return Some(why);
+    }
     let plot = plot.to_lowercase();
     let module = analysis.get("dynamicModule").and_then(|m| m.get("moduleName")).and_then(|m| m.as_str()).unwrap_or("");
-    if random_kind || bootstrap {
-        Some("the analysis has random parts, so a rerun draws a slightly different picture".into())
-    } else if plot.contains("scree") && switched_on("parallel") {
+    if plot.contains("quantile") && random_quantile_residuals(analysis) {
+        Some("quantile residuals of this model are randomised, so a rerun draws different points".into())
+    } else if plot.contains("scree") && switched_on(analysis, "parallel") {
         // parallel analysis simulates data, and no saved table holds the simulated points
         Some("the scree plot's parallel analysis is a simulation, so a rerun draws different points".into())
     } else if plot.contains("robustness") {
@@ -324,6 +351,23 @@ fn random_parts(analysis: &serde_json::Value, plot: &str) -> Option<String> {
     } else {
         None
     }
+}
+
+/// The analyses figures.R needn't rerun (numbered from 1): every plot of theirs keeps JASP's picture anyway
+fn skipped_analyses(jasp: &Path) -> Vec<usize> {
+    let saved = saved_analyses(jasp);
+    let list = saved.get("analyses").and_then(|a| a.as_array()).map(Vec::as_slice).unwrap_or_default();
+    list.iter().enumerate().filter(|(_, a)| random_analysis(a).is_some()).map(|(i, _)| i + 1).collect()
+}
+
+/// The file's analyses.json, or null
+fn saved_analyses(jasp: &Path) -> serde_json::Value {
+    std::fs::File::open(jasp)
+        .ok()
+        .and_then(|f| zip::ZipArchive::new(f).ok())
+        .and_then(|mut a| crate::jasp::read_entry(&mut a, "analyses.json").ok().flatten())
+        .and_then(|bytes| crate::jasp::parse_results(&bytes).ok())
+        .unwrap_or_default()
 }
 
 /// Every table (an object with `data` rows and a `schema`) by its key path
@@ -458,9 +502,15 @@ fn same_value(a: &serde_json::Value, b: &serde_json::Value, column: Column) -> b
 }
 
 fn same_tables(saved: &serde_json::Value, rerun: &serde_json::Value) -> Result<(), String> {
+    same_tables_except(saved, rerun, &|_| false)
+}
+
+/// `same_tables`, leaving out the tables whose key path `skip` picks
+fn same_tables_except(saved: &serde_json::Value, rerun: &serde_json::Value, skip: &dyn Fn(&str) -> bool) -> Result<(), String> {
     let (mut before, mut after) = (Vec::new(), Vec::new());
     tables(saved, String::new(), &mut before);
     tables(rerun, String::new(), &mut after);
+    before.retain(|(path, _)| !skip(path));
     if before.is_empty() {
         return Err("the analysis has no tables to check the rerun against".into());
     }
@@ -517,10 +567,12 @@ fn add_originals(jasp: &Path, figures: &mut serde_json::Value) {
         let mut drawn: Vec<serde_json::Value> = list.iter().filter(|f| of(f) == i + 1).cloned().collect();
         for figure in drawn.iter_mut() {
             let name = figure.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string();
-            // the same name, else the same name with its parts in another order (JASP versions sort pairs differently)
+            // the same name, else the same name with its parts in another order (JASP versions sort pairs differently),
+            // else in other capitals (keys made from a title: SEM's "Path diagram" became "Path Diagram")
             let hit = (0..found.len())
                 .find(|&k| !used[k] && found[k].0 == name)
-                .or_else(|| (0..found.len()).find(|&k| !used[k] && same_letters(&found[k].0, &name)));
+                .or_else(|| (0..found.len()).find(|&k| !used[k] && same_letters(&found[k].0, &name)))
+                .or_else(|| (0..found.len()).find(|&k| !used[k] && found[k].0.to_lowercase() == name.to_lowercase()));
             if let Some(k) = hit {
                 used[k] = true;
                 attach(&mut archive, figure, found[k].1, &mut budget);
@@ -592,11 +644,31 @@ fn attach<R: std::io::Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>, fi
     figure["original"] = serde_json::Value::String(uri.to_string());
     // JASP's size in CSS pixels (72 per inch), on the same scale as figures.R: a 530 px plot becomes 5 in
     let scale = 5.0 / (530.0 / 72.0);
-    for (key, out) in [("width", "originalWidthIn"), ("height", "originalHeightIn")] {
-        if let Some(px) = image.get(key).and_then(|v| v.as_f64()) {
-            figure[out] = serde_json::json!(px / 72.0 * scale);
-        }
+    let inches = |key: &str| image.get(key).and_then(|v| v.as_f64()).filter(|v| v.is_finite() && *v > 0.0).map(|px| px / 72.0 * scale);
+    if let (Some(w), Some(h)) = (inches("width"), inches("height")) {
+        let (w, h) = page_fit(w, h);
+        figure["originalWidthIn"] = serde_json::json!(w);
+        figure["originalHeightIn"] = serde_json::json!(h);
     }
+}
+
+/// A picture's size made to fit a page, as figures.R fits the plots it draws: no wider than a landscape page's
+/// text (9 in), and no taller than a page leaves room for (8 in on a portrait page, 6.26 in on a landscape one),
+/// keeping its shape. JASP's big plots (a correlation matrix of many variables) are saved far larger.
+fn page_fit(w: f64, h: f64) -> (f64, f64) {
+    const PORTRAIT_W: f64 = 451.0 / 72.0;
+    const LANDSCAPE_W: f64 = 9.0;
+    let (mut w, mut h) = (w, h);
+    if w > LANDSCAPE_W {
+        h *= LANDSCAPE_W / w;
+        w = LANDSCAPE_W;
+    }
+    let max_h = if w > PORTRAIT_W + 0.01 { PORTRAIT_W } else { 8.0 };
+    if h > max_h {
+        w *= max_h / h;
+        h = max_h;
+    }
+    (w, h)
 }
 
 type Found<'a> = (String, &'a serde_json::Value, Vec<String>);
@@ -920,6 +992,42 @@ printf '[{"t":{"schema":{"fields":[{"name":"v","type":"integer"}]},"data":[{"v":
         assert!(super::random_parts(&efa, "pathPlot").is_none());
         assert!(super::random_parts(&json!({ "name": "ClassicMetaAnalysis", "options": {} }), "forestPlot").is_some());
         assert!(super::random_parts(&json!({ "name": "attributesCharts", "options": {}, "dynamicModule": { "moduleName": "jaspQualityControl" } }), "pChart").is_some());
+    }
+
+    #[test]
+    fn randomised_quantile_residuals_keep_jasps_picture_and_dont_spoil_the_check() {
+        let glm = json!({ "name": "GeneralizedLinearModel", "options": { "family": "binomial" } });
+        assert!(super::random_parts(&glm, "diagnosticsContainer_quantileResidualVsPredictorPlot_Hours").is_some());
+        assert!(super::random_parts(&glm, "diagnosticsContainer_partialResidualPlot_Hours").is_none());
+        assert!(super::random_parts(&json!({ "name": "GeneralizedLinearModel", "options": { "family": "gaussian" } }), "quantileResidualQqPlot").is_none());
+        assert!(super::random_analysis(&glm).is_none(), "the rest of the analysis is rerun");
+        // the outlier table of quantile residuals differs between runs: left out of the check
+        let saved = json!({ "fit": table(json!([{ "d": 1.5 }])), "quantileResidualOutlierTable": table(json!([{ "caseN": 9 }])) });
+        let rerun = json!({ "fit": table(json!([{ "d": 1.5 }])), "quantileResidualOutlierTable": table(json!([{ "caseN": 11 }])) });
+        assert!(super::same_tables(&saved, &rerun).is_err());
+        assert!(super::same_tables_except(&saved, &rerun, &|p| p.to_lowercase().contains("quantileresidual")).is_ok());
+    }
+
+    #[test]
+    fn random_analyses_are_not_rerun() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("f.jasp");
+        let analyses = json!({ "analyses": [{ "name": "Descriptives", "options": {} }, { "name": "Prophet", "options": {} },
+            { "name": "Anova", "options": { "bootstrapEstimates": true } }] });
+        let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+        z.start_file("analyses.json", zip::write::SimpleFileOptions::default()).unwrap();
+        std::io::Write::write_all(&mut z, analyses.to_string().as_bytes()).unwrap();
+        z.finish().unwrap();
+        assert_eq!(super::skipped_analyses(&path), vec![2, 3]);
+    }
+
+    #[test]
+    fn jasps_pictures_fit_a_page() {
+        let close = |(w, h): (f64, f64), (ew, eh): (f64, f64)| (w - ew).abs() < 1e-9 && (h - eh).abs() < 1e-9;
+        assert!(close(super::page_fit(5.0, 3.3), (5.0, 3.3)), "a picture that fits keeps its size");
+        assert!(close(super::page_fit(9.6, 9.6), (451.0 / 72.0, 451.0 / 72.0)), "a big square matrix: portrait width");
+        assert!(close(super::page_fit(12.0, 4.0), (9.0, 3.0)), "a wide one: a landscape page's width");
+        assert!(close(super::page_fit(4.0, 10.0), (3.2, 8.0)), "a tall one: a portrait page's height");
     }
 
     #[test]

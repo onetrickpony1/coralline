@@ -69,6 +69,12 @@
 - **Statistics and units keep their case in figures**: df, SD and units in brackets such as (ms), (mg/L) and (cm²) are no longer capitalised. As in the APA manual, t-test and p-value are written t Test and p Value as nouns (Results of t Tests) and keep the hyphen before a noun (t-Test Results). A word after a bracket gets its capital: Time (Log Scale).
 - **Variable names in figures are written readably**, the way tables write them, in axis and legend titles, panel headings, figure titles and the note: TimeOfDay becomes Time of Day, exam_score becomes Exam Score, and height_cm becomes Height (cm), in tables too. Names only you can write out, such as drp, and names like iPhone stay as they are. **What changed** no longer lists axis titles that stayed the same, and shows the variable's name instead of JASP's internal code.
 - **Safer figure titles.** A title with quotes or HTML in it can no longer break the copied figure's picture or run anything in the window.
+- **A plot of one group gets that group's N.** Descriptives split by a variable draws a correlation plot per group, and each figure's note gave the whole data set's N (1,846 instead of 142 in the Datasaurus example).
+- **SEM path diagrams are redrawn.** The rerun gave the model no variables, so it drew no path diagram and filled no tables, and the figure fell back to JASP's picture with no clear reason.
+- **Randomised quantile residuals no longer look like a mismatch.** In a binomial or Poisson GLM, these plots now say their points are random in every run. Their outlier table no longer stops the analysis's other plots from being checked.
+- **Analyses with random parts are not rerun**, as their pictures stay JASP's anyway. Machine learning, forecasts (Prophet), MCMC and bootstrap analyses no longer add up to 3 minutes each to a figure run.
+- **JASP's own pictures fit the page.** When a plot can't be redrawn, JASP's picture is sized like a redrawn one, no wider than a landscape page and no taller than the page allows. Before, a big correlation matrix came out 9.6 inches wide.
+- JAGS analyses no longer fail with "Could not locate R function". They are not rerun now, as their plots are random draws.
 
 ## 0.3.0 - 2026-11-23
 

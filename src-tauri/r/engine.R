@@ -137,9 +137,26 @@ optionTexts <- function(x, f = NULL) {
   x
 }
 
+# Model syntax (SEM's lavaan models) comes as { model, modelOriginal, columns }: JASP gives the module the columns the
+# syntax uses, encoded, under `columns`. jaspTools reads them from the file as `value` and drops `columns`, so the
+# module saw a model without variables: not ready, it drew no path diagram and filled no tables.
+syntaxColumns <- function(x) {
+  if (!is.list(x)) return(x)
+  if (all(c("model", "modelOriginal", "value") %in% names(x)) && is.null(x[["columns"]])) x[["columns"]] <- x[["value"]]
+  for (i in seq_along(x)) if (is.list(x[[i]])) x[[i]] <- syntaxColumns(x[[i]])
+  x
+}
+
+# The R function to run. Modules export a wrapper under the analysis's name, which jaspTools calls, but some export
+# only the function behind it (jaspJags has JAGSInternal and no JAGS), which JASP itself calls.
+runnableName <- function(name) {
+  exported <- function(n) !inherits(tryCatch(suppressMessages(jaspTools:::getModulePathFromRFunction(n)), error = function(e) e), "error")
+  if (!exported(name) && exported(paste0(name, "Internal"))) paste0(name, "Internal") else name
+}
+
 runJasp <- function(o, ds) {
   o <- fillDefaults(applyUpgrades(o))
-  name <- attr(o, "analysisName")
+  name <- runnableName(attr(o, "analysisName"))
   enc <- if (ncol(ds) == 0) NULL else tryCatch(suppressWarnings(encodeOptionsAndDataset(o, ds)), error = function(e) NULL)
   map <- if (is.null(enc)) NULL else enc$encodingMap
   # Columns named in options without types, which jaspTools doesn't encode: the repeated-measures cells, a
@@ -173,6 +190,7 @@ runJasp <- function(o, ds) {
   lookup <- setNames(enc$encodingMap$encoded[first], enc$encodingMap$original[first])
   encodeText <- function(v) { k <- match(v, names(lookup)); v[!is.na(k)] <- lookup[k[!is.na(k)]]; v }
   for (u in untyped) enc$options[[u]] <- optionTexts(enc$options[[u]], encodeText)
+  enc$options <- syntaxColumns(enc$options)
   attr(enc$options, "analysisName") <- name
   decode <- setDecoders(enc$encodingMap)
   res <- runAnalysis(name, enc$dataset, enc$options, view = FALSE, quiet = TRUE, encodedDataset = TRUE)
