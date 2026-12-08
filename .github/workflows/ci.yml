@@ -41,3 +41,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: JASP's results-page tests in headless Chrome
         run: tests/apa/run.sh
+
+  release-files:
+    name: Release files
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: The version is the same in Cargo.toml, tauri.conf.json and Cargo.lock
+        run: tools/check-release.sh
