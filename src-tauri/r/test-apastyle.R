@@ -751,6 +751,17 @@ apaPanelIn <- Inf
 # #60: reference lines drawn as plain line layers in one dashed or dotted style are in the facts
 refl <- ggplot(data.frame(x = 1:3, y = 1:3), aes(x, y)) + geom_line() + geom_line(aes(y = 2), linetype = "dotted") + geom_vline(xintercept = 2, linetype = 2)
 check(plotFacts(refl)$plots[[1]]$dashedLines, c("GeomLine", "GeomVline"), "#60: dashed and dotted line layers")
+# #49: text running past the panel's edge: the x axis runs on; tick labels without a y title get room on the left
+apaFigureIn <- c(3, 3)
+cutText <- ggplot(data.frame(x = c(0, 1), y = 1:2, l = c("Ferguson & Simes (1949)", "")), aes(x, y, label = l)) + geom_point() + geom_text(hjust = 1)
+log <- character()
+ft <- fitTextX(cutText, list(add = function(x) log <<- c(log, x)))
+xr <- ggplot_build(ft)$layout$panel_params[[1]]$x.range
+check(xr[1] < -0.3 && any(grepl("isn't cut", log)), TRUE, "#49: the x axis runs on for a label left of its point")
+check(identical(fitTextX(ggplot(data.frame(x = 0:1, y = 0:1, l = c("a", "b")), aes(x, y, label = l)) + geom_text(), noChanges)$layers, NULL), FALSE, "#49: short labels: plot kept")
+apaFigureIn <- c(NA_real_, NA_real_)
+noTitle <- ggplot(data.frame(x = 1:2, y = 1:2), aes(x, y)) + geom_point() + labs(y = NULL) + theme(plot.margin = margin(0, 6, 0, 0))
+check(grid::convertWidth(calc_element("plot.margin", ggplot2:::plot_theme(leftRoom(noTitle)))[4], "pt", valueOnly = TRUE) >= 6 / apaScaleK - 1e-9, TRUE, "#49: no y title: room on the left")
 devBefore <- list(grDevices::dev.cur(), grDevices::dev.list())
 invisible(apaPlot(fw))
 check(list(grDevices::dev.cur(), grDevices::dev.list()), devBefore, "apaPlot keeps the caller's devices and current device")

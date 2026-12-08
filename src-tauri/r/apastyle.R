@@ -1104,7 +1104,23 @@ apaGgplot <- function(p, changes) {
     p <- safeStep(p, "light line colours", changes, function(p) darkenSingles(p, changes))
     p <- safeStep(p, "a wide legend in two rows", changes, function(p) legendRows(p, built, changes))
   }
+  p <- safeStep(p, "room for the y tick labels", changes, leftRoom)
   pieLabels(p, family)
+}
+# A plot with no y axis title (JASP's paired t test descriptives) has its tick labels at the picture's left edge,
+# where the first digit was cut (#49): a little room on the left, as a title's margin would give
+leftRoom <- function(p) {
+  th <- tryCatch(ggplot2:::plot_theme(p), error = function(e) NULL)
+  if (is.null(th)) return(p)
+  sc <- p$scales$get_scales("y")
+  title <- if (!is.null(sc) && !is.null(sc$name) && !inherits(sc$name, "waiver")) sc$name else p$labels$y
+  hasTitle <- !is.null(title) && !(is.character(title) && !any(nzchar(trimws(title)))) && !inherits(th$axis.title.y, "element_blank")
+  if (hasTitle || inherits(th$axis.text.y, "element_blank") || inherits(th$axis.text.y.left, "element_blank")) return(p)
+  m <- tryCatch(ggplot2::calc_element("plot.margin", th), error = function(e) NULL)
+  if (is.null(m)) return(p)
+  left <- tryCatch(grid::convertWidth(m[4], "pt", valueOnly = TRUE), error = function(e) NA)
+  if (!is.finite(left) || left >= 6 / apaScaleK) return(p)
+  setElement(p, "plot.margin", m + grid::unit(c(0, 0, 0, 6 / apaScaleK - left), "pt"))
 }
 # Room on the right (plot points) for the last x tick label, centred on its tick: half its width (all of its height
 # when the labels are turned on end), less the panel's own room past the tick; 6 pt at least
@@ -1445,6 +1461,51 @@ legendRows <- function(p, built, changes) {
 }
 # The printed width (inches) of the narrowest panel of a plot drawn `W` inches wide: fixed parts (axes, legend,
 # strips) first, the rest shared by the panels (JASP's fixed-size plots leave little to them)
+# Text drawn in a plot (study labels beside a funnel plot's points) that would run past the panel's left or right
+# edge, where it is cut: the x axis runs on far enough to hold it (#49). Widths are measured in the plot's font at the
+# drawing's size; only single-panel plots with a continuous x axis, and at most twice the axis's range.
+fitTextX <- function(p, changes) {
+  if (!inherits(p, "ggplot") || !inherits(p$facet, "FacetNull") || !length(apaFigureIn) || !is.finite(apaFigureIn[1])) return(p)
+  texts <- which(vapply(p$layers, function(l) grepl("Text|Label", class(l$geom)[1]) && !isTRUE(l$geom_params$parse), FALSE))
+  sc <- p$scales$get_scales("x")
+  if (!length(texts) || (!is.null(sc) && !inherits(sc, "ScaleContinuousPosition"))) return(p)
+  if (!inherits(p$coordinates, "CoordCartesian") || inherits(p$coordinates, c("CoordFlip", "CoordFixed")) || !is.null(p$coordinates$limits$x)) return(p)
+  b <- tryCatch(suppressMessages(suppressWarnings(ggplot2::ggplot_build(p))), error = function(e) NULL)
+  if (is.null(b)) return(p)
+  xr <- tryCatch(b$layout$panel_params[[1]]$x.range, error = function(e) NULL)
+  pw <- panelWidthIn(p, apaFigureIn[1] / apaScaleK) / apaScaleK   # (panelWidthIn gives printed inches)
+  if (!is.numeric(xr) || length(xr) != 2 || !is.finite(pw) || pw <= 0) return(p)
+  ends <- function(per) unlist(lapply(texts, function(j) {
+    d <- b$data[[j]]
+    if (!nrow(d) || is.null(d$x) || is.null(d$label)) return(NULL)
+    size <- if (is.numeric(d$size)) d$size * ggplot2::.pt else 11
+    w <- textWidthIn(as.character(d$label), size[1]) * per
+    # (hjust as ggplot reads it: numbers, or left, right, centre, and inward / outward from the panel's centre)
+    h <- if (is.null(d$hjust)) rep(0.5, nrow(d)) else rep_len(d$hjust, nrow(d))
+    hj <- suppressWarnings(as.numeric(h))
+    hc <- as.character(h); mid <- mean(xr)
+    hj[hc == "left"] <- 0; hj[hc == "right"] <- 1; hj[hc %in% c("center", "middle")] <- 0.5
+    hj[hc == "inward"] <- ifelse(d$x[hc == "inward"] < mid, 0, 1); hj[hc == "outward"] <- ifelse(d$x[hc == "outward"] < mid, 1, 0)
+    hj[is.na(hj)] <- 0.5
+    c(d$x - w * hj, d$x + w * (1 - hj))
+  }))
+  per <- diff(xr) / pw
+  e <- ends(per)
+  if (!length(e) || all(e >= xr[1] & e <= xr[2], na.rm = TRUE)) return(p)
+  lo <- min(xr[1], e, na.rm = TRUE); hi <- max(xr[2], e, na.rm = TRUE)
+  # the axis gets longer, so each label takes more of its range: again with the new range until it settles
+  for (k in 1:8) {
+    per <- (hi - lo) / pw; e <- ends(per)
+    lo2 <- min(xr[1], e, na.rm = TRUE); hi2 <- max(xr[2], e, na.rm = TRUE)
+    if (abs(lo2 - lo) + abs(hi2 - hi) < 1e-3 * diff(xr)) break
+    lo <- lo2; hi <- hi2
+    if ((hi - lo) > 2 * diff(xr)) return(p)   # labels as wide as the panel: left as they are
+  }
+  p <- p + ggplot2::expand_limits(x = c(lo, hi))
+  if (!is.null(sc) && is.numeric(sc$limits)) { s2 <- sc$clone(); s2$limits <- range(c(sc$limits, lo, hi)); p$scales <- ownScales(p$scales); k <- which(vapply(p$scales$scales, function(x) "x" %in% x$aesthetics, FALSE))[1]; p$scales$scales[[k]] <- s2 }
+  changes$add("x axis runs on so the text in the plot isn't cut at the edge")
+  p
+}
 panelWidthIn <- function(p, W) {
   old <- grDevices::dev.cur()
   measureDevice(W)
@@ -1699,6 +1760,7 @@ apaPlot <- function(p) {
     p <- apaGgplot(p, changes)
     p <- safeStep(p, "zeros on bounded values", changes, function(p) areaProbabilityText(fillBreaks(boundedText(p, bounded))))
     p <- safeStep(p, "fewer ticks where their labels would touch", changes, function(p) if (inherits(p$facet, "FacetNull")) crowdedXTicks(p, apaPanelIn) else p)
+    p <- safeStep(p, "text kept inside the panel", changes, function(p) fitTextX(p, changes))
     p <- safeStep(p, "panel letters", changes, function(p) facetLetters(p, changes))
   }
   else if (inherits(p, "jaspGraphsPlot")) {
