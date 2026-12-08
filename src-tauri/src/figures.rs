@@ -322,10 +322,12 @@ fn switched_on(analysis: &serde_json::Value, part: &str) -> bool {
 
 /// Quantile residuals of a model of counts or proportions (a GLM's binomial, Bernoulli or Poisson family) are
 /// randomised (Dunn and Smyth's method draws a uniform value within each discrete step), so their plots and
-/// outlier tables differ in every run
+/// outlier tables differ in every run, unless the analysis sets a seed (then a rerun draws the same values)
 fn random_quantile_residuals(analysis: &serde_json::Value) -> bool {
-    let family = analysis.get("options").and_then(|o| o.get("family")).and_then(|f| f.as_str()).unwrap_or("").to_lowercase();
-    ["binomial", "bernoulli", "poisson"].iter().any(|f| family.contains(f))
+    let options = analysis.get("options");
+    let family = options.and_then(|o| o.get("family")).and_then(|f| f.as_str()).unwrap_or("").to_lowercase();
+    let seeded = options.and_then(|o| o.get("setSeed")).and_then(|s| s.as_bool()) == Some(true);
+    !seeded && ["binomial", "bernoulli", "poisson"].iter().any(|f| family.contains(f))
 }
 
 /// Plots that a rerun can't reproduce exactly even when the tables match: those of random analyses
@@ -1001,6 +1003,8 @@ printf '[{"t":{"schema":{"fields":[{"name":"v","type":"integer"}]},"data":[{"v":
         assert!(super::random_parts(&glm, "diagnosticsContainer_partialResidualPlot_Hours").is_none());
         assert!(super::random_parts(&json!({ "name": "GeneralizedLinearModel", "options": { "family": "gaussian" } }), "quantileResidualQqPlot").is_none());
         assert!(super::random_analysis(&glm).is_none(), "the rest of the analysis is rerun");
+        let seeded = json!({ "name": "GeneralizedLinearModel", "options": { "family": "binomial", "setSeed": true } });
+        assert!(super::random_parts(&seeded, "quantileResidualQqPlot").is_none(), "a seed makes them the same in a rerun");
         // the outlier table of quantile residuals differs between runs: left out of the check
         let saved = json!({ "fit": table(json!([{ "d": 1.5 }])), "quantileResidualOutlierTable": table(json!([{ "caseN": 9 }])) });
         let rerun = json!({ "fit": table(json!([{ "d": 1.5 }])), "quantileResidualOutlierTable": table(json!([{ "caseN": 11 }])) });

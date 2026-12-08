@@ -71,7 +71,8 @@
 - **Safer figure titles.** A title with quotes or HTML in it can no longer break the copied figure's picture or run anything in the window.
 - **A plot of one group gets that group's N.** Descriptives split by a variable draws a correlation plot per group, and each figure's note gave the whole data set's N (1,846 instead of 142 in the Datasaurus example).
 - **SEM path diagrams are redrawn.** The rerun gave the model no variables, so it drew no path diagram and filled no tables, and the figure fell back to JASP's picture with no clear reason.
-- **Randomised quantile residuals no longer look like a mismatch.** In a binomial or Poisson GLM, these plots now say their points are random in every run. Their outlier table no longer stops the analysis's other plots from being checked.
+- **Group variables used as numbers are rerun with their values.** An ordinal or nominal column that an analysis reads as a scale (a GLM's weights, for example) got R's group codes in the rerun, so the model differed and every plot kept JASP's picture (the Turbines example).
+- **Randomised quantile residuals no longer look like a mismatch.** In a binomial or Poisson GLM without a set seed, these plots now say their points are random in every run. Their outlier table no longer stops the analysis's other plots from being checked.
 - **Analyses with random parts are not rerun**, as their pictures stay JASP's anyway. Machine learning, forecasts (Prophet), MCMC and bootstrap analyses no longer add up to 3 minutes each to a figure run.
 - **JASP's own pictures fit the page.** When a plot can't be redrawn, JASP's picture is sized like a redrawn one, no wider than a landscape page and no taller than the page allows. Before, a big correlation matrix came out 9.6 inches wide.
 - JAGS analyses no longer fail with "Could not locate R function". They are not rerun now, as their plots are random draws.

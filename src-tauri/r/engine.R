@@ -258,4 +258,17 @@ local({
     original(dataset, types, datasetPathOrObject)
   }
   utils::assignInNamespace("convertToTypes", fixed, ns = "jaspTools")
+  # the same for the encoded data set runJasp builds, which turned such a column into R's group codes (Turbines:
+  # 6, 9, 3 instead of 39, 53, 33 turbines as a GLM's weights)
+  encoded <- get("createEncodedDataset", envir = asNamespace("jaspTools"))
+  fixedEncoded <- function(dataset, encodingMap) {
+    out <- encoded(dataset, encodingMap)
+    for (i in seq_len(nrow(encodingMap))) {
+      col <- dataset[[encodingMap$original[i]]]
+      if (identical(encodingMap$type[i], "scale") && is.factor(col) && encodingMap$encoded[i] %in% names(out))
+        out[[encodingMap$encoded[i]]] <- suppressWarnings(as.numeric(as.character(col)))
+    }
+    out
+  }
+  utils::assignInNamespace("createEncodedDataset", fixedEncoded, ns = "jaspTools")
 })
