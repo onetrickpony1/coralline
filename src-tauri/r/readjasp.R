@@ -163,7 +163,13 @@ readJaspData <- function(jaspFile) {
       used <- unique(info$txt[idx[!is.na(idx) & !info$empty[idx]]])
       levels <- unique(info$txt[if (drop) info$txt %in% used else rep(TRUE, length(info$txt))])
       m <- info$txt[idx]; m[!m %in% levels] <- NA
-      out[[name]] <- factor(m, levels = levels)
+      f <- factor(m, levels = levels)
+      # each row's original value as a number (Column::dataAsRDoubles), for an analysis that reads the column as a
+      # scale (engine.R): a renamed label ("low" for 1) keeps its value. Only kept when a label's text doesn't say it.
+      val <- info$dbl[idx]; val[is.na(m)] <- NA
+      fromText <- suppressWarnings(as.numeric(m))
+      if (any(!is.na(val) & (is.na(fromText) | fromText != val))) attr(f, "jaspValues") <- val
+      out[[name]] <- f
     }
   }
   out

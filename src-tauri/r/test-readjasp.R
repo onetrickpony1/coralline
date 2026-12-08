@@ -136,6 +136,16 @@ d <- readJaspData(makeJasp(hlCols, hlLabs, c(
 check(d$plain, c(0, 1, 7.5), "hasLabels 0: the stored numbers are the values, leftover labels or not")
 check(d$coded, c(100, 200, NA), "hasLabels 1: codes through their labels, a code without a label is missing")
 
+## 4d. A group column with renamed labels ("low" for 1, "high" for 3) keeps each row's value for an analysis that
+##     reads it as a scale (engine.R): the label's original value, as JASP's Column::dataAsRDoubles gives it
+rnCols <- column(1, "level", "ordinal"); rnCols$hasLabels <- 1L
+rnLabs <- idLabels(label(1, 0:2, c("low", "2", "high"), c("1", "2", "3")))
+d <- readJaspData(makeJasp(rnCols, rnLabs, c(
+  "CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT NOT NULL DEFAULT 1, Column_1 NUM NULL)",
+  "INSERT INTO DataSet_1 VALUES (1, 1, 0), (2, 1, 2), (3, 1, 1), (4, 1, -2147483648)")))
+check(as.character(d$level), c("low", "high", "2", NA), "renamed labels are the groups")
+check(attr(d$level, "jaspValues"), c(1, 3, 2, NA), "and each row keeps its value")
+
 ## 5. A real 0.96 file from JASP's own examples (jaspRegression, AGPL), when a copy of the module sources is there
 ex <- file.path(Sys.getenv("HOME"), "Apps/jAPAsp/scratch/figcorpus/upstream/jaspRegression/examples/Titanic.jasp")
 if (file.exists(ex)) {

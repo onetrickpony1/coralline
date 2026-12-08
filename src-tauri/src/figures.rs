@@ -304,16 +304,36 @@ fn add_trust(jasp: &Path, figures: &mut serde_json::Value) {
 }
 
 /// Analyses whose every plot is random: random draws (machine learning, clustering, forecasts, MCMC, bootstrap,
-/// networks). A rerun can't make their pictures trusted, so figures.R doesn't rerun them (`skip.txt`).
+/// networks, simulations). A rerun can't make their pictures trusted, so figures.R doesn't rerun them (`skip.txt`).
+/// Named by JASP's analysis functions: every analysis of jaspMachineLearning (`ml...`: random data splits and
+/// starts), jaspBain (`Bain...`: sampled Bayes factors) and jaspAudit (`audit...`: sampling), and those listed in
+/// `RANDOM_ANALYSES`; any other analysis only when it bootstraps.
 fn random_analysis(analysis: &serde_json::Value) -> Option<String> {
     let name = analysis.get("name").and_then(|n| n.as_str()).unwrap_or("");
-    let random_kind = name.starts_with("ml")
-        || ["Prophet", "Bsts", "JAGS", "Network", "BayesianProcess", "Bain", "LearnBayes", "LS", "audit"].iter().any(|k| name.contains(k));
+    let random_kind = ["ml", "Bain", "audit"].iter().any(|p| name.starts_with(p)) || RANDOM_ANALYSES.contains(&name);
     let options = analysis.get("options").and_then(|o| o.as_object());
+    // a bootstrap switched on, or chosen as the method for intervals or standard errors (ciMethod,
+    // errorCalculationMethod in SEM and PLS-SEM)
     let bootstrap = switched_on(analysis, "bootstrap")
-        || options.is_some_and(|o| o.iter().any(|(k, v)| k.to_lowercase().contains("cimethod") && v.as_str().is_some_and(|s| s.contains("bootstrap"))));
+        || options.is_some_and(|o| o.iter().any(|(k, v)| k.to_lowercase().contains("method") && v.as_str().is_some_and(|s| s.to_lowercase().contains("bootstrap"))));
     (random_kind || bootstrap).then(|| "the analysis has random parts, so a rerun draws a slightly different picture".into())
 }
+
+/// Analyses outside those modules that draw at random whatever their options: forecasts with simulated intervals
+/// (Prophet), MCMC (JAGS, Bayesian state space models), networks (layout and bootstraps), Bayesian process models
+/// (MCMC) and Learn Bayes's simulations without a seed. Learn Stats's sampling lessons and Learn Bayes's MCMC set a
+/// seed, so they rerun the same.
+const RANDOM_ANALYSES: [&str; 9] = [
+    "Prophet",
+    "JAGS",
+    "bayesianStateSpace",
+    "NetworkAnalysis",
+    "BayesianNetworkAnalysis",
+    "BayesianProcess",
+    "LSBuffonsneedlesimulation",
+    "LSgameofchance",
+    "LSgameofskill",
+];
 
 /// Whether an option whose name contains `part` (lower case) is switched on
 fn switched_on(analysis: &serde_json::Value, part: &str) -> bool {
@@ -980,6 +1000,20 @@ printf '[{"t":{"schema":{"fields":[{"name":"v","type":"integer"}]},"data":[{"v":
     fn pair_names_match_in_either_order() {
         assert!(super::same_letters("pairs_Box Office-Freshness_scatterPlot", "pairs_Freshness-Box Office_scatterPlot"));
         assert!(!super::same_letters("pairs_a-b_scatterPlot", "pairs_a-c_scatterPlot"));
+    }
+
+    #[test]
+    fn random_analyses_are_named_precisely() {
+        let random = |name: &str| super::random_analysis(&json!({ "name": name, "options": {} })).is_some();
+        for name in ["mlClassificationKnn", "BainAnovaBayesian", "auditClassicalPlanning", "Prophet", "JAGS", "bayesianStateSpace", "NetworkAnalysis", "LSgameofskill"] {
+            assert!(random(name), "{name}");
+        }
+        // names that merely contain a random analysis's part: PLS-SEM, Learn Stats, process models without MCMC
+        for name in ["PLSSEM", "LSTnormDist", "LSTcentralLimitTheorem", "ClassicProcess", "SEM", "RegressionLinear"] {
+            assert!(!random(name), "{name}");
+        }
+        assert!(super::random_analysis(&json!({ "name": "PLSSEM", "options": { "errorCalculationMethod": "bootstrap" } })).is_some(), "bootstrapped standard errors");
+        assert!(super::random_analysis(&json!({ "name": "SEM", "options": { "errorCalculationMethod": "standard" } })).is_none());
     }
 
     #[test]

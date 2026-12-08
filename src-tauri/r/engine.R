@@ -247,14 +247,23 @@ drawJasp <- function(p) {
   else print(d)
 }
 
+# A group column as numbers: each row's original value, as readjasp.R keeps it (a label renamed to "low" still gives
+# 1), else the label's text read as a number
+groupValues <- function(f) {
+  v <- attr(f, "jaspValues")
+  if (is.numeric(v) && length(v) == length(f)) as.numeric(v) else suppressWarnings(as.numeric(as.character(f)))
+}
+
 # jaspTools turns the data into the types an analysis asks for. A group column (factor) asked for as a scale must
 # give its labels' numbers (JASP's ordinal 1-10 ratings), not R's group codes; everything else as jaspTools does.
 local({
   original <- get("convertToTypes", envir = asNamespace("jaspTools"))
   fixed <- function(dataset, types, datasetPathOrObject) {
-    for (i in seq_along(dataset))
+    for (i in seq_along(dataset)) {
       if (identical(types[i], "scale") && is.factor(dataset[[i]]))
-        dataset[[i]] <- suppressWarnings(as.numeric(as.character(dataset[[i]])))
+        dataset[[i]] <- groupValues(dataset[[i]])
+      attr(dataset[[i]], "jaspValues") <- NULL   # the module gets the column as JASP gives it
+    }
     original(dataset, types, datasetPathOrObject)
   }
   utils::assignInNamespace("convertToTypes", fixed, ns = "jaspTools")
@@ -266,8 +275,9 @@ local({
     for (i in seq_len(nrow(encodingMap))) {
       col <- dataset[[encodingMap$original[i]]]
       if (identical(encodingMap$type[i], "scale") && is.factor(col) && encodingMap$encoded[i] %in% names(out))
-        out[[encodingMap$encoded[i]]] <- suppressWarnings(as.numeric(as.character(col)))
+        out[[encodingMap$encoded[i]]] <- groupValues(col)
     }
+    for (k in seq_along(out)) attr(out[[k]], "jaspValues") <- NULL   # the module gets the columns as JASP gives them
     out
   }
   utils::assignInNamespace("createEncodedDataset", fixedEncoded, ns = "jaspTools")

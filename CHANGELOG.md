@@ -75,6 +75,8 @@
 - **Randomised quantile residuals no longer look like a mismatch.** In a binomial or Poisson GLM without a set seed, these plots now say their points are random in every run. Their outlier table no longer stops the analysis's other plots from being checked.
 - **Analyses with random parts are not rerun**, as their pictures stay JASP's anyway. Machine learning, forecasts (Prophet), MCMC and bootstrap analyses no longer add up to 3 minutes each to a figure run.
 - **JASP's own pictures fit the page.** When a plot can't be redrawn, JASP's picture is sized like a redrawn one, no wider than a landscape page and no taller than the page allows. Before, a big correlation matrix came out 9.6 inches wide.
+- **A renamed group keeps its value.** When an analysis reads a group variable as numbers, a group whose label was renamed ("low" for 1) is rerun with its value, as JASP does, instead of being missing.
+- **Only analyses that really draw at random keep JASP's picture for that reason.** PLS-SEM and the Learn Stats and Learn Bayes lessons that set a seed are now rerun and checked like other analyses, Bayesian state space models count as random, and SEM and PLS-SEM with bootstrapped standard errors do too.
 - JAGS analyses no longer fail with "Could not locate R function". They are not rerun now, as their plots are random draws.
 
 ## 0.3.0 - 2026-11-23
