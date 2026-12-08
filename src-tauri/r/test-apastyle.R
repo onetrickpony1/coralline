@@ -734,6 +734,20 @@ check(corrDecimals(c('italic(r) ~ "=" ~ ".397"', "95% CI [−.585, −.271]", "p
 check(corrDecimals("95% CI [.112, .154]", FALSE), "95% CI [.112, .154]", "#50: an interval of something else keeps its decimals")
 rPlot <- ggplot(data.frame(x = 1, y = 1:2, lab = c("r = 0.397", "95% CI: [0.220, 0.548]")), aes(x, y, label = lab)) + geom_text()
 check(ggplot_build(apaText(rPlot))$data[[1]]$label, c("r = .40", "95% CI [.22, .55]"), "#50: a correlation's text layer")
+# #54: a distribution in the margin (no axis text or titles) is part of its panel: no letters
+ts <- ggplot(data.frame(t = 1:20, v = (1:20)^2), aes(t, v)) + geom_line() + labs(x = "t", y = "Visits")
+mh <- ggplot(data.frame(v = (1:20)^2), aes(v)) + geom_histogram(bins = 5) + coord_flip() + theme_void()
+check(is.null(attr(apaPlot(jaspGraphs::ggMatrixPlot(list(ts, mh), layout = matrix(1:2, 1))), "apaPanelLetters")), TRUE, "#54: a margin histogram gets no letter")
+# #53: commas in tick labels of 1,000 or more, not on year axes; crowded x labels thinned
+check(thousands(c("0", "500", "1000", "2500", "−12000")), c("0", "500", "1,000", "2,500", "−12,000"), "#53: commas")
+check(thousands(c("1990", "2000", "2010")), c("1990", "2000", "2010"), "#53: years keep theirs")
+check(thousandsExcepted("Frequency (Hz)") && thousandsExcepted("Year") && !thousandsExcepted("Adverts"), TRUE, "#53: excepted titles")
+big <- ggplot(data.frame(x = c(0, 2500), y = 1:2), aes(x, y)) + geom_point() + scale_x_continuous(breaks = seq(0, 2500, 500)) + labs(x = "Adverts")
+check(labelsOf(apaScales(big), "x"), c("0", "500", "1,000", "1,500", "2,000", "2,500"), "#53: axis labels get commas")
+apaPanelIn <- 1.6
+check(length(crowdedXTicks(apaScales(big), 1.6)$scales$get_scales("x")$breaks) < 6, TRUE, "#53: crowded on a narrow panel: thinned")
+check(length(crowdedXTicks(apaScales(big), 6)$scales$get_scales("x")$breaks), 6L, "#53: a wide panel keeps its ticks")
+apaPanelIn <- Inf
 devBefore <- list(grDevices::dev.cur(), grDevices::dev.list())
 invisible(apaPlot(fw))
 check(list(grDevices::dev.cur(), grDevices::dev.list()), devBefore, "apaPlot keeps the caller's devices and current device")

@@ -91,6 +91,24 @@ apaTitleCase <- function(s, keepNames = apaVariables) {
   }
   paste0(lead, paste0(w, c(seps, ""), collapse = ""), trail)
 }
+# Commas between groups of three digits in tick labels of 1,000 or more ("1,000 2,000"; APA 6.38, B15) (#53). Not
+# on axes the rule excepts (years, acoustic frequencies, degrees, degrees of freedom, page numbers): judged by the
+# axis title, or, without one, by labels that are all whole numbers from 1500 to 2100 (years)
+thousandsExcepted <- function(title) grepl("\\byears?\\b|\\bdate\\b|\\bhz\\b|hertz|frequency \\(|\\bdf\\b|degrees? of freedom|°|temperature|\\bpages?\\b|\\bid\\b|serial", title, ignore.case = TRUE, perl = TRUE)
+thousands <- function(l) {
+  if (!is.character(l)) return(l)
+  t <- sub("^(−|-)", "", trimws(l)); ok <- !is.na(l) & grepl("^[0-9]+(\\.[0-9]+)?$", t)
+  if (!any(ok)) return(l)
+  v <- as.numeric(t[ok])
+  if (!any(v >= 1000)) return(l)
+  if (all(v == round(v)) && all(v >= 1500 & v <= 2100)) return(l)   # years
+  l[ok] <- vapply(which(ok), function(i) {
+    x <- l[i]; m <- regmatches(x, regexec("^(\\s*(?:−|-)?)([0-9]+)(.*)$", x))[[1]]
+    if (nchar(m[3]) < 4) return(x)
+    paste0(m[2], gsub("(?<=[0-9])(?=(?:[0-9]{3})+$)", ",", m[3], perl = TRUE), m[4])
+  }, "")
+  l
+}
 # R's scientific notation in text ("BF01 = 1.61e-45") as a reader expects it: "1.61 × 10⁻⁴⁵" (#61)
 sciNotation <- function(l) {
   if (!is.character(l)) return(l)
@@ -183,7 +201,9 @@ apaScales <- function(p) {
     a <- s$aesthetics[1]
     bounded <- boundedScale(built, a, scaleTitle(p, s, a), ecdf = ecdf && a == "y")
     sc[[i]] <- local({   # local(): each label function keeps its own scale (loop closures share variables)
-      orig <- s; s <- s$clone(); lab <- s$labels; tr <- s$get_transformation(); fix <- if (bounded) function(l) dropZero(sameDecimals(trueMinus(l))) else trueMinus
+      orig <- s; s <- s$clone(); lab <- s$labels; tr <- s$get_transformation()
+      s$apaThousands <- !bounded && a %in% c("x", "y") && !thousandsExcepted(titleText(scaleTitle(p, s, a)))
+      fix <- if (bounded) function(l) dropZero(sameDecimals(trueMinus(l))) else if (s$apaThousands) function(l) thousands(trueMinus(l)) else trueMinus
       s$apaBounded <- bounded   # read by fillBreaks and thinBreaks, which set labels of their own
       # a second axis (ESCI's difference axis) gets true minus signs too
       # (no leading zeros when it names a quantity that can't exceed 1 and its values stay within [-1, 1]: LearnBayes'
@@ -1312,6 +1332,16 @@ panelLetters <- function(p) {
   # a scatter plot with its margins: the layout gives the margins a smaller share of the width or height
   widths <- p$plotArgs$widths; heights <- p$plotArgs$heights
   if (length(panels) && (is.numeric(widths) && length(unique(widths)) > 1 || is.numeric(heights) && length(unique(heights)) > 1)) return(p)
+  # a distribution drawn in the margin beside a panel (the time series plot's histogram, #54): no axis text and no
+  # axis titles of its own, while another panel has them. It is part of that panel and gets no letter.
+  bare <- function(s) {
+    th <- tryCatch(ggplot2:::plot_theme(s), error = function(e) NULL)
+    blank <- function(e) is.null(e) || inherits(e, "element_blank")
+    noTitle <- function(v) is.null(v) || inherits(v, "waiver") || (is.character(v) && !any(nzchar(trimws(v))))
+    !is.null(th) && blank(th$axis.text.x) && blank(th$axis.text.y) && noTitle(s$labels$x) && noTitle(s$labels$y)
+  }
+  margins <- panels[vapply(p$subplots[panels], bare, FALSE)]
+  if (length(margins) && length(margins) < length(panels)) panels <- setdiff(panels, margins)
   if (length(panels) < 2 || length(panels) > 26) return(p)
   for (k in seq_along(panels)) {
     q <- p$subplots[[panels[k]]]
@@ -1672,6 +1702,7 @@ apaPlot <- function(p) {
   if (inherits(p, "ggplot")) {
     p <- apaGgplot(p, changes)
     p <- safeStep(p, "zeros on bounded values", changes, function(p) areaProbabilityText(fillBreaks(boundedText(p, bounded))))
+    p <- safeStep(p, "fewer ticks where their labels would touch", changes, function(p) if (inherits(p$facet, "FacetNull")) crowdedXTicks(p, apaPanelIn) else p)
     p <- safeStep(p, "panel letters", changes, function(p) facetLetters(p, changes))
   }
   else if (inherits(p, "jaspGraphsPlot")) {
@@ -1720,6 +1751,12 @@ apaPlot <- function(p) {
         m <- tryCatch(ggplot2::calc_element("plot.margin", ggplot2:::plot_theme(q)), error = function(e) NULL)
         if (drawsData && !is.null(m)) q <- setElement(q, "plot.margin", m + grid::unit(c(0, 8, 0, 0), "pt"))
         if (!drawsData) q <- safeStep(q, "text fitted to its cell", changes, function(q) fitCellText(q, apaPanelIn, apaFamily))
+      } else {
+        q <- safeStep(q, "fewer ticks where their labels would touch", changes, function(q) crowdedXTicks(q, cellIn(i)))
+        # room on the right and below for the end tick label of the last column and row ("2,500" was cut)
+        drawsData <- any(!grepl("Text|Label|Blank|RangeFrame", vapply(q$layers, function(l) class(l$geom)[1], "")))
+        m <- tryCatch(ggplot2::calc_element("plot.margin", ggplot2:::plot_theme(q)), error = function(e) NULL)
+        if (dataPanels(p) >= 2 && drawsData && !is.null(m)) q <- setElement(q, "plot.margin", m + grid::unit(c(0, endLabelRoom(q), 4, 0), "pt"))
       }
       q <- safeStep(q, "fewer ticks on a short panel", changes, function(q) fewerYTicks(q, cellH(i), changes))
       p$subplots[[i]] <- q
@@ -1893,7 +1930,32 @@ noLeadingZero <- function(l) {
 tickFormat <- function(sc) {
   bounded <- isTRUE(sc$apaBounded)
   # (a bounded axis keeps its decimals together, so zero reads ".0" beside ".5", not "0")
-  function(x) { l <- trueMinus(format(x, trim = TRUE, drop0trailing = !bounded, scientific = FALSE)); if (bounded) dropZero(l) else l }
+  commas <- isTRUE(sc$apaThousands)
+  function(x) { l <- trueMinus(format(x, trim = TRUE, drop0trailing = !bounded, scientific = FALSE)); if (bounded) dropZero(l) else if (commas) thousands(l) else l }
+}
+# Tick labels of an x axis that would touch at the printed size (long numbers on a narrow panel, "1,000 1,500 2,000")
+# are thinned as in a matrix (thinBreaks), on any panel (#53). Widths are estimated: a digit is about 0.56 em, a
+# comma 0.28, with a gap of 0.5 em between labels; the panel is the plot's printed width less the y axis.
+crowdedXTicks <- function(p, panelIn) {
+  sc <- p$scales$get_scales("x")
+  if (is.null(sc) || !inherits(sc, "ScaleContinuous") || !is.numeric(sc$breaks) || length(sc$breaks) <= 3 || !is.finite(panelIn)) return(p)
+  el <- tryCatch(ggplot2::calc_element("axis.text.x", ggplot2:::plot_theme(p)), error = function(e) NULL)
+  pt <- if (is.numeric(el$size)) el$size * apaScaleK else 9
+  lab <- tryCatch(sc$get_labels(sc$breaks), error = function(e) NULL)
+  if (!is.character(lab)) lab <- format(sc$breaks, trim = TRUE, scientific = FALSE)
+  em <- pt / 72
+  w <- sum(nchar(gsub(",", "", lab)) * 0.56 * em + nchar(gsub("[^,]", "", lab)) * 0.28 * em) + (length(lab) - 1) * 0.5 * em
+  if (w <= panelIn - 0.45) return(p)
+  thinBreaks(p, "x")
+}
+# Room (in the drawing's points) for half the last x tick label, which is centred on the panel's right edge
+endLabelRoom <- function(p) {
+  sc <- p$scales$get_scales("x")
+  lab <- if (!is.null(sc) && inherits(sc, "ScaleContinuous") && is.numeric(sc$breaks)) tryCatch(sc$get_labels(sc$breaks), error = function(e) NULL)
+  el <- tryCatch(ggplot2::calc_element("axis.text.x", ggplot2:::plot_theme(p)), error = function(e) NULL)
+  size <- if (is.numeric(el$size)) el$size * 72.27 / 72 else 12
+  if (!is.character(lab) || !length(lab)) return(8)
+  max(8, 0.5 * nchar(lab[length(lab)]) * 0.56 * size)
 }
 fillBreaks <- function(p) {
   for (a in c("x", "y")) {
@@ -1909,8 +1971,8 @@ fillBreaks <- function(p) {
   }
   p
 }
-thinBreaks <- function(p) {
-  for (a in c("x", "y")) {
+thinBreaks <- function(p, axes = c("x", "y")) {
+  for (a in axes) {
     sc <- p$scales$get_scales(a)
     if (is.null(sc) || !inherits(sc, "ScaleContinuous") || !is.numeric(sc$breaks) || length(sc$breaks) <= 5) next
     tr <- tryCatch(sc$get_transformation()$name, error = function(e) "identity")

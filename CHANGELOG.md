@@ -101,6 +101,8 @@
 - **Path diagrams and networks drawn with qgraph print their labels at 8 pt or more.** The variable names and loadings of a CFA or SEM path diagram were about 6 pt.
 - **Bayes factors in figures are written as powers of ten**: BF₀₁ = 1.61 × 10⁻⁴⁵ instead of R's 1.61e-45 with a hyphen.
 - **Correlations written in figures have two decimals**, as APA reports them: r = .40, 95% CI [.22, .55], not r = .397.
+- **Tick labels of 1,000 or more get commas** (1,000 2,000), except for years and the other exceptions APA lists, and tick labels that would run into each other on a narrow panel are thinned. The last column's end label is no longer cut at the picture's edge.
+- **No panel letter for a time series plot's side histogram.** It is part of the plot, so the figure gets no letters A and B where B was never shown.
 
 ## 0.3.0 - 2026-11-23
 
