@@ -5,7 +5,7 @@
 #   Column_<id>_DBL (the value as a double, or the text "nan" or "inf"). This follows 0.96's own reading
 #   (Column::dataAsRLevels and dataAsRDoubles): groups from the codes in label order, scale columns from the doubles.
 # Missing-value strings are the data set's list joined with a column's own list (EmptyValues: a column list adds
-# to its parent's). dropLevels is 0 (no choice yet), 1 (drop) or 2 (keep); only 2 keeps unused groups.
+# to its parent's). Text in a scale column that isn't a number is missing, as JASP gives a scale as numbers. dropLevels is 0 (no choice yet), 1 (drop) or 2 (keep); only 2 keeps unused groups.
 
 # A number as JASP reads text (ColumnUtils::getDoubleValue): "∞", "inf", "infinity", "nan" and plain decimals
 jaspParseNumber <- function(s) {
@@ -81,8 +81,12 @@ readJaspData <- function(jaspFile) {
   fcol <- grep("^Filter_", names(raw), value = TRUE)
   keep <- if (length(fcol)) raw[[fcol[1]]] == 1 else rep(TRUE, nrow(raw))
   keep[is.na(keep)] <- FALSE
-  emptyList <- function(json) tryCatch(as.character(unlist(jsonlite::fromJSON(json)$strings)), error = function(e) character())
-  emptyAll <- emptyList(DBI::dbGetQuery(con, "SELECT emptyValuesJson FROM DataSets")[[1]][1])
+  # The file's own missing-value list and nothing else (EmptyValues::fromJson): a value taken off the list ("NA" for
+  # Namibia) is a value. Only a file without a list gets JASP's default list (Settings::defaultEmptyValues).
+  emptyAll <- local({
+    j <- tryCatch(jsonlite::fromJSON(DBI::dbGetQuery(con, "SELECT emptyValuesJson FROM DataSets")[[1]][1]), error = function(e) NULL)
+    if (is.list(j)) as.character(unlist(j$strings)) else c("NaN", "nan", ".", "NA")
+  })
   cf <- DBI::dbListFields(con, "Columns")
   colInfo <- DBI::dbGetQuery(con, sprintf("SELECT id%s%s FROM Columns", if ("emptyValuesJson" %in% cf) ", emptyValuesJson" else "", if ("dropLevels" %in% cf) ", dropLevels" else ""))
   out  <- data.frame(row.names = seq_len(sum(keep)))

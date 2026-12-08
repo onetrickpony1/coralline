@@ -37,6 +37,12 @@
 - **What changed no longer says your results are the same as in JASP** when cells were taken out or merged (p values as stars, merged pairs); it names those changes.
 - **Coralline starts with damaged settings** (for example a recent-files list that isn't a list) instead of showing a blank window, and the 50 files whose settings are kept are the 50 opened last.
 - **Ctrl+R no longer says "Couldn't reload"** when the file was read but its save time couldn't be.
+- **Missing values follow the file's own list.** A value you took off JASP's missing-value list (for example NA for Namibia, or a full stop) was still counted as missing in the sample size. JASP's default list is used only for a file that has none.
+- **Text in a scale variable is missing in the sample size**, as it is in JASP's analysis (for example "unknown" in an age column that was changed to Scale).
+- **Meta-analyses count only the studies the analysis uses:** a study missing a moderator, the clustering, subgroup or study-level variable, or the standard error of PET-PEESE, WAAP-WLS, selection models or penalized meta-analysis no longer counts towards the number of studies and the total N.
+- **Mixed models give the number of participants as N** (the levels of the random-effects grouping factor), not the number of rows. With more than one grouping factor there is no N from the data.
+- **One-sample t tests with missing values** get the range of N, as the other t tests do, instead of "sample sizes differ".
+- **SEM, factor analyses and PCA on a covariance matrix** take N from the sample size you typed, not from the matrix's rows.
 
 ## 0.3.0 - 2026-11-23
 

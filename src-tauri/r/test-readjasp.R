@@ -113,6 +113,19 @@ check(d$score, c(NA, 5, 5, NA), "0.95 layout: the column's missing number is mis
 check(d$kind, factor(c("10", "b", "2", "a"), levels = c("2", "10", "a", "b")), "0.95 layout: broken codes give the values, numbers first, then text")
 check(d$grp, factor(rep(NA_character_, 4), levels = character()), "0.95 layout: a missing code with two values in any row breaks the codes")
 
+## 4b. Only the file's own missing-value list counts ("NA" taken off it is a group), a file without a list gets
+##     JASP's default one, and text in a scale column is missing (an analysis gets a scale as numbers)
+naCols <- rbind(column(1, "country", "nominal"), column(2, "age", "scale"), column(3, "age2", "scale"))
+naLabs <- idLabels(rbind(label(1, 0:2, c("MT", "NA", "."), c("\"MT\"", "\"NA\"", "\".\"")), label(2, 0:2, c("25", "31", "unknown"), c("25", "\"31\"", "\"unknown\""))))
+naSql <- c("CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT NOT NULL DEFAULT 1, Column_1 NUM NULL, Column_2 NUM NULL, Column_3 NUM NULL)",
+  "INSERT INTO DataSet_1 VALUES (1, 1, 0, 0, 25), (2, 1, 1, 1, 'unknown'), (3, 1, 2, 2, 'nan')")
+d <- readJaspData(makeJasp(naCols, naLabs, naSql, emptyValues = '{ "custom" : true, "strings" : ["NaN", "nan"] }'))
+check(as.character(d$country), c("MT", "NA", "."), "NA and . off the file's list are groups")
+check(d$age, c(25, 31, NA), "a text label in a scale column is missing")
+check(d$age2, c(25, NA, NA), "text in a scale column without labels is missing")
+d <- readJaspData(makeJasp(naCols, naLabs, naSql, emptyValues = NA_character_))
+check(as.character(d$country), c("MT", NA, NA), "a file without a list uses JASP's default list")
+
 ## 5. A real 0.96 file from JASP's own examples (jaspRegression, AGPL), when a copy of the module sources is there
 ex <- file.path(Sys.getenv("HOME"), "Apps/jAPAsp/scratch/figcorpus/upstream/jaspRegression/examples/Titanic.jasp")
 if (file.exists(ex)) {

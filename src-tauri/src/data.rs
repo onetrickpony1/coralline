@@ -8,6 +8,7 @@
 use rusqlite::Connection;
 use serde::Serialize;
 use serde_json::Value;
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Debug, Serialize, PartialEq)]
@@ -29,6 +30,10 @@ pub enum SampleSize {
         #[serde(skip_serializing_if = "Option::is_none")]
         total: Option<u64>,
     },
+    /// A mixed model: rows are observations, grouped by one random-effects grouping factor (participants).
+    /// Serialised as `{ "n": participants, "observations": rows }`, so N is the participants.
+    #[serde(untagged)]
+    Grouped { n: u64, observations: u64 },
 }
 
 /// The dataset: column names and their stored columns, plus the filter column
@@ -48,6 +53,40 @@ pub struct Data {
     own_empties: BTreeMap<String, Vec<String>>,
     /// Text that JASP reads as missing ("NaN", ".", "NA", ...), from the file's settings
     empty_values: Vec<String>,
+    /// Stored columns that hold label codes (Labels.value), not values
+    labelled: BTreeSet<String>,
+    /// Each stored column's type (scale, ordinal, nominal, nominalText)
+    column_types: BTreeMap<String, String>,
+    /// Stored columns the analysis being counted reads as scale (set by `sample_size`): JASP gives those as numbers,
+    /// so text that isn't a number is missing there
+    as_scale: RefCell<BTreeSet<String>>,
+    /// Per value column, its texts that are NaN to JASP and its texts that are numbers (worked out once)
+    texts: RefCell<BTreeMap<String, (Vec<String>, Vec<String>)>>,
+}
+
+/// JASP's own missing-value list (Settings::defaultEmptyValues), used when the file has none
+const DEFAULT_EMPTY_VALUES: [&str; 4] = ["NaN", "nan", ".", "NA"];
+
+/// A number as JASP reads text (ColumnUtils::getDoubleValue): "∞", "-∞" and what boost's lexical_cast takes
+/// (decimals, exponents, inf, infinity, nan). None for any other text.
+fn jasp_number(text: &str) -> Option<f64> {
+    match text {
+        "∞" => Some(f64::INFINITY),
+        "-∞" => Some(f64::NEG_INFINITY),
+        _ => text.parse::<f64>().ok(),
+    }
+}
+
+/// A label's original value as a number (Label::originalValueAsDouble): a JSON number, or a JSON string that
+/// is a number. NaN for text, null or a value that isn't JSON.
+fn label_number(json: Option<&str>) -> f64 {
+    let Some(text) = json.map(str::trim) else { return f64::NAN };
+    match serde_json::from_str::<Value>(text) {
+        Ok(Value::Number(n)) => n.as_f64().unwrap_or(f64::NAN),
+        Ok(Value::String(s)) => jasp_number(&s).unwrap_or(f64::NAN),
+        Ok(_) => f64::NAN,
+        Err(_) => jasp_number(text).unwrap_or(f64::NAN),
+    }
 }
 
 /// JASP's integer code for a missing value in nominal and ordinal columns
@@ -74,11 +113,15 @@ impl Data {
         let old_layout = stored.iter().any(|name| name.starts_with("Column_") && name.ends_with("_INT"));
         let mut plain = BTreeSet::new();
         let mut own = BTreeMap::new();
-        let has_column_empties = {
+        let column_fields: Vec<String> = {
             let mut statement = connection.prepare("PRAGMA table_info(Columns)")?;
             let names = statement.query_map([], |r| r.get::<_, String>(1))?.collect::<Result<Vec<_>, _>>()?;
-            names.iter().any(|n| n == "emptyValuesJson")
+            names
         };
+        let has_column_empties = column_fields.iter().any(|n| n == "emptyValuesJson");
+        // JASP reads a column as codes when Columns.hasLabels says so (files without that field: when it has labels)
+        let has_labels_sql =
+            if column_fields.iter().any(|n| n == "hasLabels") { "hasLabels <> 0" } else { "EXISTS (SELECT 1 FROM Labels WHERE columnId = Columns.id)" };
         let own_empties = |id: i64| -> Vec<String> {
             if !has_column_empties {
                 return Vec::new();
@@ -94,16 +137,21 @@ impl Data {
                 .unwrap_or_default()
         };
         let mut categorical = BTreeSet::new();
+        let mut labelled = BTreeSet::new();
+        let mut column_types = BTreeMap::new();
         let columns = {
-            let mut statement = connection.prepare(
+            let mut statement = connection.prepare(&format!(
                 "SELECT id, name, columnType IN ('nominal', 'ordinal', 'nominalText'), \
-                 EXISTS (SELECT 1 FROM Labels WHERE columnId = Columns.id) FROM Columns WHERE dataSet = ?1",
-            )?;
+                 EXISTS (SELECT 1 FROM Labels WHERE columnId = Columns.id), {has_labels_sql}, COALESCE(columnType, '') \
+                 FROM Columns WHERE dataSet = ?1"
+            ))?;
             let rows = statement
-                .query_map([data_set], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?, r.get::<_, bool>(3)?)))?
+                .query_map([data_set], |r| {
+                    Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, bool>(2)?, r.get::<_, bool>(3)?, r.get::<_, bool>(4)?, r.get::<_, String>(5)?))
+                })?
                 .collect::<Result<Vec<_>, _>>()?;
             let mut columns = Vec::new();
-            for (id, name, is_group, has_labels) in rows {
+            for (id, name, is_group, has_labels, codes, column_type) in rows {
                 let stored_as = if !old_layout {
                     format!("Column_{id}")
                 } else if is_group && has_labels {
@@ -115,6 +163,10 @@ impl Data {
                 if is_group {
                     categorical.insert(stored_as.clone());
                 }
+                if if old_layout { stored_as.ends_with("_INT") } else { codes } {
+                    labelled.insert(stored_as.clone());
+                }
+                column_types.insert(stored_as.clone(), column_type);
                 if stored.contains(&stored_as) {
                     own.insert(stored_as.clone(), own_empties(id));
                     columns.push((name, stored_as, id));
@@ -122,18 +174,31 @@ impl Data {
             }
             columns
         };
-        let mut empty_values: Vec<String> = ["", "NaN", "nan", ".", "NA"].iter().map(|s| s.to_string()).collect();
+        // JASP uses the file's own list and nothing else (EmptyValues::fromJson), plus empty text: a value the user
+        // took off the list ("NA" for Namibia) is a value. Only a file without a list gets JASP's default list.
         let settings: Option<String> = connection
             .query_row("SELECT emptyValuesJson FROM DataSets WHERE id = ?1", [data_set], |r| r.get(0))
             .ok()
             .flatten();
-        if let Some(list) = settings
-            .and_then(|json| serde_json::from_str::<Value>(&json).ok())
-            .and_then(|v| v.get("strings").and_then(Value::as_array).cloned())
-        {
-            empty_values.extend(list.iter().filter_map(|v| v.as_str().map(str::to_string)));
-        }
-        Ok(Data { connection, table, filter, columns, categorical, plain, own_empties: own, empty_values })
+        let list: Vec<String> = match settings.and_then(|json| serde_json::from_str::<Value>(&json).ok()).filter(Value::is_object) {
+            Some(v) => v.get("strings").and_then(Value::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect(),
+            None => DEFAULT_EMPTY_VALUES.iter().map(|s| s.to_string()).collect(),
+        };
+        let empty_values = std::iter::once(String::new()).chain(list).collect();
+        Ok(Data {
+            connection,
+            table,
+            filter,
+            columns,
+            categorical,
+            plain,
+            own_empties: own,
+            empty_values,
+            labelled,
+            column_types,
+            as_scale: RefCell::new(BTreeSet::new()),
+            texts: RefCell::new(BTreeMap::new()),
+        })
     }
 
     fn stored(&self, name: &str) -> Option<&str> {
@@ -158,6 +223,40 @@ impl Data {
             .filter(|n| n.is_finite())
             .map(|n| format!("{n:?}"))
             .collect();
+        // What JASP reads as a number (an analysis gets a scale variable as numbers, Column::dataAsRDoubles)
+        let scale = self.as_scale.borrow().contains(column);
+        let numbers_only = if self.labelled.contains(column) {
+            // codes: the label's original value must be a number (a text label such as "unknown" is NaN)
+            if scale {
+                let text_codes = self.text_codes(column);
+                if text_codes.is_empty() {
+                    String::new()
+                } else {
+                    format!(" AND \"{column}\" NOT IN ({})", text_codes.join(", "))
+                }
+            } else {
+                String::new()
+            }
+        } else {
+            // values: text that is NaN to JASP ("nan") is always missing; as a scale, so is text that isn't a number
+            let (nan, numeric) = self.value_texts(column);
+            let nan = if nan.is_empty() {
+                String::new()
+            } else {
+                format!(" AND NOT (typeof(\"{column}\") = 'text' AND \"{column}\" IN ({}))", nan.iter().map(quote).collect::<Vec<_>>().join(", "))
+            };
+            let text = if !scale {
+                String::new()
+            } else if numeric.is_empty() {
+                format!(" AND typeof(\"{column}\") <> 'text'")
+            } else {
+                format!(
+                    " AND (typeof(\"{column}\") <> 'text' OR \"{column}\" IN ({}))",
+                    numeric.iter().map(quote).collect::<Vec<_>>().join(", ")
+                )
+            };
+            nan + &text
+        };
         // Coded columns (nominal, ordinal, or any column with value labels) mark a missing value with -1,
         // unless -1 is a real code
         if self.plain.contains(column) {
@@ -168,7 +267,7 @@ impl Data {
                 format!(" AND NOT (typeof(\"{column}\") IN ('real', 'integer') AND \"{column}\" IN ({}))", numbers.join(", "))
             };
             return format!(
-                "\"{column}\" IS NOT NULL AND NOT (typeof(\"{column}\") = 'text' AND \"{column}\" IN ({empties})){numbers}"
+                "\"{column}\" IS NOT NULL AND NOT (typeof(\"{column}\") = 'text' AND \"{column}\" IN ({empties})){numbers}{numbers_only}"
             );
         }
         let coded = self.categorical.contains(column)
@@ -193,8 +292,62 @@ impl Data {
         format!(
             "\"{column}\" IS NOT NULL AND \"{column}\" <> {MISSING_INT} \
              AND NOT (typeof(\"{column}\") = 'text' AND \"{column}\" IN ({empties})) \
-             AND \"{column}\" NOT IN (SELECT value FROM Labels WHERE columnId = {id} AND (label IN ({empty_labels}){number_labels})){no_level}"
+             AND \"{column}\" NOT IN (SELECT value FROM Labels WHERE columnId = {id} AND (label IN ({empty_labels}){number_labels})){no_level}{numbers_only}"
         )
+    }
+
+    /// The codes of a labelled column whose label isn't a number (NaN when the column is read as a scale)
+    fn text_codes(&self, column: &str) -> Vec<String> {
+        let id = self.columns.iter().find(|(_, s, _)| s == column).map_or(-1, |(_, _, id)| *id);
+        let Ok(mut statement) = self.connection.prepare("SELECT value, originalValueJson FROM Labels WHERE columnId = ?1") else {
+            return Vec::new();
+        };
+        let rows = statement.query_map([id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?)));
+        rows.map(|rows| rows.flatten().filter(|(_, json)| label_number(json.as_deref()).is_nan()).map(|(code, _)| code.to_string()).collect())
+            .unwrap_or_default()
+    }
+
+    /// The texts in a value column (not codes) that JASP reads as NaN, and those it reads as numbers ("inf")
+    fn value_texts(&self, column: &str) -> (Vec<String>, Vec<String>) {
+        if let Some(known) = self.texts.borrow().get(column) {
+            return known.clone();
+        }
+        let mut found = (Vec::new(), Vec::new());
+        let sql = format!("SELECT DISTINCT \"{column}\" FROM \"{}\" WHERE typeof(\"{column}\") = 'text'", self.table);
+        if let Ok(mut statement) = self.connection.prepare(&sql) {
+            if let Ok(rows) = statement.query_map([], |r| r.get::<_, String>(0)) {
+                for text in rows.flatten() {
+                    match jasp_number(&text) {
+                        Some(n) if n.is_nan() => found.0.push(text),
+                        Some(_) => found.1.push(text),
+                        None => {}
+                    }
+                }
+            }
+        }
+        self.texts.borrow_mut().insert(column.to_string(), found.clone());
+        found
+    }
+
+    /// Marks the stored columns the analysis reads as scale: the type its options ask for (`types` next to each
+    /// variable), or the column's own type when they don't say (JASP's rbridge_readDataSet)
+    fn read_types(&self, options: &Value) {
+        let mut requested: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        requested_types(options, &mut requested);
+        let scale = self
+            .columns
+            .iter()
+            .filter(|(name, stored, _)| {
+                let asked: BTreeSet<&str> = requested.get(name).into_iter().flatten().map(String::as_str).filter(|t| *t != "unknown").collect();
+                if asked.is_empty() {
+                    self.column_types.get(stored).is_some_and(|t| t == "scale")
+                } else {
+                    asked.contains("scale")
+                }
+            })
+            .map(|(_, stored, _)| stored.clone())
+            .collect();
+        *self.as_scale.borrow_mut() = scale;
     }
 
     fn count(&self, columns: &[&str]) -> rusqlite::Result<u64> {
@@ -260,16 +413,34 @@ impl Data {
         )
     }
 
-    /// Meta-analyses: studies (rows with an effect size and its precision), effects in multilevel models,
-    /// and the total N when a column gives each study's sample size
+    /// Meta-analyses: studies (rows with every variable the analysis drops rows on), effects in multilevel
+    /// models, and the total N when a column gives each study's sample size
     fn meta_analysis(&self, options: &Value) -> Option<SampleSize> {
-        let effect = self.columns_in(options.get("effectSize")).into_iter().next()?;
-        let precision = self.columns_in(options.get("effectSizeStandardError")).into_iter().next();
+        self.columns_in(options.get("effectSize")).first()?;
         let sizes = self.columns_in(options.get("sampleSize")).into_iter().next();
-        let mut used = vec![self.stored(&effect)?];
-        if let Some(c) = precision.as_ref().or(sizes.as_ref()) {
-            used.push(self.stored(c)?);
+        // Classical, multilevel and Bayesian meta-analyses (.maCheckData, .mammCheckData in jaspMetaAnalysis) drop
+        // rows missing the effect size, its standard error, the clustering, study-level, subgroup or moderator
+        // variables (and the random-effects ones); PET-PEESE, WAAP-WLS, selection models and penalized
+        // meta-analysis (na.omit) drop rows missing any of their variables. Only the study labels never drop a row.
+        let mut names = BTreeSet::new();
+        variables(options, &mut names);
+        for key in ["effectSize", "effectSizeStandardError", "effectSizeSe", "clustering", "studyLevelMultilevel", "subgroup", "predictors"] {
+            names.extend(self.columns_in(options.get(key)));
         }
+        if options.get("effectSizeSe").is_some() {
+            names.extend(sizes.clone());
+        }
+        // without a standard error the analysis weighs by sample size (the classical case has no sampleSize option)
+        if options.get("effectSizeStandardError").is_none() && options.get("effectSizeSe").is_none() {
+            names.extend(sizes.clone());
+        }
+        // Prediction model performance (metamisc) drops no rows itself: it works out each study's precision from
+        // the standard error, the confidence interval or the event counts, whichever is there ("Based on 23 studies.")
+        if options.get("effectSizeCi").is_some() {
+            names = self.columns_in(options.get("effectSize")).into_iter().collect();
+        }
+        let labels = self.columns_in(options.get("studyLabels"));
+        let used: Vec<&str> = names.iter().filter(|n| !labels.contains(n)).filter_map(|n| self.stored(n)).collect();
         let rows = self.count(&used).ok()?;
         let total = match &sizes {
             Some(c) => Some(self.sum(self.stored(c)?, &used).ok()?),
@@ -291,6 +462,13 @@ impl Data {
         if let Some(n) = user_data_n(options) {
             return Some(SampleSize::N(n));
         }
+        // SEM, factor analyses and PCA can read a variance-covariance matrix: its rows are variables, and the
+        // number of cases is the sample size the user typed
+        if options.get("dataType").and_then(Value::as_str) == Some("varianceCovariance") {
+            let n = options.get("sampleSize")?;
+            return n.as_u64().or_else(|| n.as_str().and_then(|s| s.trim().parse().ok())).filter(|n| *n > 0).map(SampleSize::N);
+        }
+        self.read_types(options);
         // (an effect size variable, not the "effect size" checkbox of t-tests and correlations)
         if !self.columns_in(options.get("effectSize")).is_empty() {
             return self.meta_analysis(options);
@@ -325,6 +503,18 @@ impl Data {
         }
 
         let stored: Vec<&str> = known.iter().filter_map(|n| self.stored(n)).collect();
+
+        // Mixed models: rows are observations, and a participant has several. N is the number of levels of the
+        // random-effects grouping factor among the rows the model uses. With more than one grouping factor
+        // (crossed or nested) which one holds the participants isn't known, so there is no data N.
+        let groups = self.columns_in(options.get("randomVariables"));
+        if !groups.is_empty() {
+            let [group] = groups.as_slice() else { return None };
+            let observations = self.count(&stored).ok()?;
+            let n = self.count_distinct(self.stored(group)?, &stored).ok()?;
+            return Some(SampleSize::Grouped { n, observations });
+        }
+
         let complete = self.count(&stored).ok()?;
         let rows = self.count(&[]).ok()?;
         let any_missing = stored.iter().any(|c| self.count(&[c]).map_or(true, |n| n != rows));
@@ -351,13 +541,15 @@ impl Data {
                     .collect()
             })
             .unwrap_or_default();
-        if na_action == Some("perDependent") && !pairs.is_empty() {
+        // the one-sample t-test calls it "perVariable", the other t-tests "perDependent"
+        let per_variable = matches!(na_action, Some("perDependent" | "perVariable"));
+        if per_variable && !pairs.is_empty() {
             // Paired tests: each pair of measures has its own rows
             for pair in &pairs {
                 let columns: Vec<&str> = pair.iter().filter_map(|n| self.stored(n)).collect();
                 sizes.push(self.count(&columns).ok()?);
             }
-        } else if na_action == Some("perDependent") && !dependents.is_empty() {
+        } else if per_variable && !dependents.is_empty() {
             let others: Vec<&str> = known.iter().filter(|n| !dependents.contains(n)).filter_map(|n| self.stored(n)).collect();
             for dependent in &dependents {
                 let mut columns = others.clone();
@@ -391,6 +583,55 @@ fn user_data_n(options: &Value) -> Option<u64> {
     let (names, values) = (column("Parameter")?, column("R Code")?);
     let i = names.iter().position(|v| matches!(v.as_str(), Some("n" | "N")))?;
     values.get(i)?.as_str()?.trim().parse().ok()
+}
+
+/// The type each variable is asked for, from every { types, value } object in the options (the types run
+/// alongside the values, also into nested lists, rows and interaction terms)
+fn requested_types(value: &Value, out: &mut BTreeMap<String, BTreeSet<String>>) {
+    fn pair(types: &Value, value: &Value, out: &mut BTreeMap<String, BTreeSet<String>>) {
+        match (types, value) {
+            (Value::String(t), Value::String(v)) => {
+                out.entry(v.clone()).or_default().insert(t.clone());
+            }
+            (Value::String(_), Value::Array(values)) => values.iter().for_each(|v| pair(types, v, out)),
+            (Value::Array(ts), Value::String(_)) if ts.len() == 1 => pair(&ts[0], value, out),
+            (Value::Array(ts), Value::Array(values)) if ts.len() == values.len() => ts.iter().zip(values).for_each(|(t, v)| pair(t, v, out)),
+            (_, Value::Object(row)) => {
+                // a row of a list with extra columns: the variable is under its optionKey (or "value")
+                let key = row.get("optionKey").and_then(Value::as_str).unwrap_or("value");
+                if let Some(v) = row.get(key).or_else(|| row.get("value")) {
+                    pair(types, v, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    match value {
+        Value::Object(map) => {
+            if let (Some(types), Some(v)) = (map.get("types"), map.get("value")) {
+                match (types, v) {
+                    // rows with extra columns: their own optionKey names the variable
+                    (Value::Array(ts), Value::Array(rows)) if ts.len() == rows.len() && map.get("optionKey").is_some() => {
+                        let key = map.get("optionKey").and_then(Value::as_str).unwrap_or("value");
+                        for (t, row) in ts.iter().zip(rows) {
+                            match row.get(key) {
+                                Some(v) => pair(t, v, out),
+                                None => pair(t, row, out),
+                            }
+                        }
+                    }
+                    _ => pair(types, v, out),
+                }
+            }
+            for (key, v) in map {
+                if key != ".meta" {
+                    requested_types(v, out);
+                }
+            }
+        }
+        Value::Array(items) => items.iter().for_each(|v| requested_types(v, out)),
+        _ => {}
+    }
 }
 
 /// Strings in every { types, value } object anywhere in the options: JASP's format for lists of variables
@@ -680,6 +921,165 @@ pub(crate) mod tests {
         sample_db(&path);
         let data = Data::open(&path).unwrap();
         assert_eq!(data.sample_size(&options(json!({ "types": [], "value": [] }), None)), None);
+    }
+
+    /// A JASP 0.98 dataset (Columns.hasLabels, the file's own missing-value list) from SQL for its rows
+    fn db_098(sql: &str) -> (tempfile::TempDir, Data) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("d.sqlite");
+        let c = Connection::open(&path).unwrap();
+        c.execute_batch(
+            "CREATE TABLE DataSets (id INTEGER PRIMARY KEY, emptyValuesJson TEXT);
+             CREATE TABLE Filters (id INTEGER PRIMARY KEY, dataSet INT);
+             CREATE TABLE Columns (id INTEGER PRIMARY KEY, dataSet INT, name TEXT, columnType TEXT, emptyValuesJson TEXT, hasLabels INT DEFAULT 0);
+             CREATE TABLE Labels (id INTEGER PRIMARY KEY, columnId INT, value INT, label TEXT, originalValueJson TEXT);
+             INSERT INTO Filters VALUES (1, 1);",
+        )
+        .unwrap();
+        c.execute_batch(sql).unwrap();
+        drop(c);
+        let data = Data::open(&path).unwrap();
+        (dir, data)
+    }
+
+    #[test]
+    fn only_the_files_own_missing_values_count() {
+        // the user took NA and . off the list (NA is Namibia): JASP keeps them as levels
+        let (_dir, data) = db_098(
+            r#"INSERT INTO DataSets VALUES (1, '{"custom": true, "strings": ["NaN", "nan"]}');
+             INSERT INTO Columns VALUES (1, 1, 'country', 'nominal', NULL, 1), (2, 1, 'score', 'scale', NULL, 0), (3, 1, 'x', 'scale', NULL, 0);
+             INSERT INTO Labels VALUES (1, 1, 0, 'MT', '"MT"'), (2, 1, 1, 'NA', '"NA"'), (3, 1, 2, '.', '"."');
+             CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT, Column_1 INT, Column_2 NUM, Column_3 NUM);
+             INSERT INTO DataSet_1 VALUES (1, 1, 0, 1.0, 1), (2, 1, 1, 2.0, 'nan'), (3, 1, 1, 3.0, 3), (4, 1, 2, 4.0, ''), (5, 1, 0, 5.0, 5);"#,
+        );
+        let o = json!({ ".meta": { "dependent": { "shouldEncode": true }, "fixedFactors": { "shouldEncode": true } },
+            "dependent": { "types": ["scale"], "value": "score" }, "fixedFactors": { "types": ["nominal"], "value": ["country"] } });
+        assert_eq!(data.sample_size(&o), Some(SampleSize::N(5)));
+        // the text nan (how JASP stores NaN) and empty text are missing whatever the list says
+        assert_eq!(data.sample_size(&options(json!({ "types": ["scale"], "value": ["x"] }), None)), Some(SampleSize::N(3)));
+        // a file without a list gets JASP's default one
+        let (_dir, data) = db_098(
+            "INSERT INTO DataSets VALUES (1, NULL);
+             INSERT INTO Columns VALUES (1, 1, 'country', 'nominal', NULL, 1);
+             INSERT INTO Labels VALUES (1, 1, 0, 'MT', '\"MT\"'), (2, 1, 1, 'NA', '\"NA\"');
+             CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT, Column_1 INT);
+             INSERT INTO DataSet_1 VALUES (1, 1, 0), (2, 1, 1), (3, 1, 0);",
+        );
+        assert_eq!(data.sample_size(&options(json!({ "types": ["nominal"], "value": ["country"] }), None)), Some(SampleSize::N(2)));
+    }
+
+    #[test]
+    fn text_in_a_variable_read_as_scale_is_missing() {
+        // ages with "unknown": as labels (age) and as plain values (age2); "inf" is a number to JASP
+        let (_dir, data) = db_098(
+            r#"INSERT INTO DataSets VALUES (1, '{"custom": true, "strings": [".", "NA", "NaN", "nan"]}');
+             INSERT INTO Columns VALUES (1, 1, 'age', 'scale', NULL, 1), (2, 1, 'score', 'scale', NULL, 0), (3, 1, 'age2', 'scale', NULL, 0), (4, 1, 'code', 'nominal', NULL, 1);
+             INSERT INTO Labels VALUES (1, 1, 0, '25', '25'), (2, 1, 1, '31', '"31"'), (3, 1, 2, 'unknown', '"unknown"'),
+                                       (4, 4, 0, 'a', '"a"'), (5, 4, 1, '2', '2');
+             CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT, Column_1 INT, Column_2 NUM, Column_3 NUM, Column_4 INT);
+             INSERT INTO DataSet_1 VALUES (1, 1, 0, 1.0, 25, 0), (2, 1, 1, 2.0, 'inf', 1), (3, 1, 2, 3.0, 'unknown', 0), (4, 1, 2, 4.0, 'unknown', 1), (5, 1, 0, 5.0, 25, 1);"#,
+        );
+        for age in ["age", "age2"] {
+            let o = json!({ ".meta": { "dependent": { "shouldEncode": true }, "covariates": { "shouldEncode": true } },
+                "dependent": { "types": ["scale"], "value": "score" }, "covariates": { "types": ["scale"], "value": [age] } });
+            assert_eq!(data.sample_size(&o), Some(SampleSize::N(3)), "{age}");
+        }
+        // a nominal column: its text labels are groups, unless the analysis asks for it as a scale
+        assert_eq!(data.sample_size(&options(json!({ "types": ["nominal"], "value": ["code"] }), None)), Some(SampleSize::N(5)));
+        assert_eq!(data.sample_size(&options(json!({ "types": ["scale"], "value": ["code"] }), None)), Some(SampleSize::N(3)));
+        // with no type in the options the column's own type counts ("unknown" says nothing)
+        let o = json!({ ".meta": { "variables": { "shouldEncode": true } }, "variables": ["age2"] });
+        assert_eq!(data.sample_size(&o), Some(SampleSize::N(3)));
+        let o = json!({ ".meta": { "variables": { "shouldEncode": true } }, "variables": { "types": ["unknown"], "value": ["code"] } });
+        assert_eq!(data.sample_size(&o), Some(SampleSize::N(5)));
+    }
+
+    #[test]
+    fn meta_analyses_drop_studies_missing_any_variable_they_use() {
+        let (_dir, data) = db_098(
+            r#"INSERT INTO DataSets VALUES (1, '{"custom": true, "strings": [".", "NA", "NaN", "nan"]}');
+             INSERT INTO Columns VALUES (1, 1, 'es', 'scale', NULL, 0), (2, 1, 'se', 'scale', NULL, 0), (3, 1, 'year', 'scale', NULL, 0), (4, 1, 'n', 'scale', NULL, 0), (5, 1, 'study', 'nominal', NULL, 0);
+             CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT, Column_1 NUM, Column_2 NUM, Column_3 NUM, Column_4 NUM, Column_5 NUM);
+             INSERT INTO DataSet_1 VALUES (1, 1, 0.1, 0.05, 2001, 50, NULL), (2, 1, 0.2, 0.04, NULL, 60, 2), (3, 1, 0.3, NULL, 2003, 70, 3), (4, 1, 0.4, 0.06, 2004, 80, 4);"#,
+        );
+        // classical, with year as moderator: studies 1 and 4 (the study labels drop nothing)
+        let o = json!({ ".meta": { "effectSize": { "shouldEncode": true }, "studyLabels": { "shouldEncode": true } },
+            "effectSize": { "types": ["scale"], "value": "es" }, "effectSizeStandardError": { "types": ["scale"], "value": "se" },
+            "predictors": { "types": ["scale"], "value": ["year"] }, "sampleSize": { "types": ["scale"], "value": "n" },
+            "studyLabels": { "types": ["nominal"], "value": "study" } });
+        assert_eq!(data.sample_size(&o), Some(SampleSize::Meta { studies: Some(2), effects: None, total: Some(130) }));
+        // PET-PEESE (effectSizeSe): studies 1, 2 and 4
+        let o = json!({ "effectSize": { "types": ["scale"], "value": "es" }, "effectSizeSe": { "types": ["scale"], "value": "se" },
+            "sampleSize": { "types": ["scale"], "value": "n" } });
+        assert_eq!(data.sample_size(&o), Some(SampleSize::Meta { studies: Some(3), effects: None, total: Some(190) }));
+        // prediction model performance drops no studies for a missing standard error
+        let o = json!({ "effectSize": { "types": ["scale"], "value": "es" }, "effectSizeSe": { "types": ["scale"], "value": "se" },
+            "effectSizeCi": { "types": [["scale", "scale"]], "value": [["year", "n"]] } });
+        assert_eq!(data.sample_size(&o), Some(SampleSize::Meta { studies: Some(4), effects: None, total: None }));
+    }
+
+    #[test]
+    fn mixed_models_count_participants_and_observations() {
+        // 3 participants, 2 rows each; participant 3's second row has no score; row 6 is filtered out
+        let (_dir, data) = db_098(
+            r#"INSERT INTO DataSets VALUES (1, '{"custom": true, "strings": [".", "NA", "NaN", "nan"]}');
+             INSERT INTO Columns VALUES (1, 1, 'subject', 'nominal', NULL, 1), (2, 1, 'score', 'scale', NULL, 0), (3, 1, 'time', 'nominal', NULL, 1), (4, 1, 'item', 'nominal', NULL, 1);
+             INSERT INTO Labels VALUES (1, 1, 0, 's1', '"s1"'), (2, 1, 1, 's2', '"s2"'), (3, 1, 2, 's3', '"s3"'), (4, 3, 0, 'am', '"am"'), (5, 3, 1, 'pm', '"pm"'), (6, 4, 0, 'i1', '"i1"');
+             CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT, Column_1 INT, Column_2 NUM, Column_3 INT, Column_4 INT);
+             INSERT INTO DataSet_1 VALUES (1, 1, 0, 1.0, 0, 0), (2, 1, 0, 2.0, 1, 0), (3, 1, 1, 3.0, 0, 0), (4, 1, 1, 4.0, 1, 0), (5, 1, 2, 5.0, 0, 0), (6, 0, 2, 6.0, 1, 0), (7, 1, 2, NULL, 1, 0);"#,
+        );
+        let mut o = json!({ ".meta": { "dependent": { "shouldEncode": true }, "fixedVariables": { "shouldEncode": true }, "randomVariables": { "shouldEncode": true } },
+            "dependent": { "types": ["scale"], "value": "score" }, "fixedVariables": { "types": ["nominal"], "value": ["time"] },
+            "randomVariables": { "types": ["nominal"], "value": ["subject"] } });
+        assert_eq!(data.sample_size(&o), Some(SampleSize::Grouped { n: 3, observations: 5 }));
+        assert_eq!(serde_json::to_value(data.sample_size(&o)).unwrap(), json!({ "n": 3, "observations": 5 }));
+        // crossed grouping factors (participants and items): which holds the participants isn't known
+        o["randomVariables"] = json!({ "types": ["nominal", "nominal"], "value": ["subject", "item"] });
+        assert_eq!(data.sample_size(&o), None);
+    }
+
+    #[test]
+    fn one_sample_t_tests_give_the_range_per_variable() {
+        let (_dir, data) = db_098(
+            r#"INSERT INTO DataSets VALUES (1, '{"custom": true, "strings": [".", "NA", "NaN", "nan"]}');
+             INSERT INTO Columns VALUES (1, 1, 'x', 'scale', NULL, 0), (2, 1, 'y', 'scale', NULL, 0);
+             CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT, Column_1 NUM, Column_2 NUM);
+             INSERT INTO DataSet_1 VALUES (1, 1, 1.0, 1.0), (2, 1, NULL, 2.0), (3, 1, 3.0, 3.0), (4, 1, 4.0, 4.0);"#,
+        );
+        let o = json!({ ".meta": { "dependent": { "shouldEncode": true } }, "naAction": "perVariable",
+            "dependent": { "types": ["scale", "scale"], "value": ["x", "y"] } });
+        assert_eq!(data.sample_size(&o), Some(SampleSize::Range { min: 3, max: 4 }));
+    }
+
+    #[test]
+    fn a_covariance_matrix_takes_n_from_the_sample_size_option() {
+        let (_dir, data) = db_098(
+            r#"INSERT INTO DataSets VALUES (1, '{"custom": true, "strings": [".", "NA", "NaN", "nan"]}');
+             INSERT INTO Columns VALUES (1, 1, 'x1', 'scale', NULL, 0), (2, 1, 'x2', 'scale', NULL, 0), (3, 1, 'x3', 'scale', NULL, 0);
+             CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT, Column_1 NUM, Column_2 NUM, Column_3 NUM);
+             INSERT INTO DataSet_1 VALUES (1, 1, 1.0, 0.5, 0.4), (2, 1, 0.5, 1.0, 0.3), (3, 1, 0.4, 0.3, 1.0);"#,
+        );
+        let mut o = json!({ ".meta": { "factors": { "shouldEncode": true } }, "dataType": "varianceCovariance", "sampleSize": 300,
+            "factors": [{ "indicators": { "types": ["scale", "scale", "scale"], "value": ["x1", "x2", "x3"] }, "name": "Factor1" }] });
+        assert_eq!(data.sample_size(&o), Some(SampleSize::N(300)));
+        o["dataType"] = json!("raw");
+        assert_eq!(data.sample_size(&o), Some(SampleSize::N(3)));
+    }
+
+    #[test]
+    fn requested_types_follow_the_values() {
+        let o = json!({ "randomEffects": [{ "randomComponents": { "optionKey": "value", "types": ["unknown", "nominal", ["nominal", "scale"]],
+            "value": [{ "value": ["Intercept"] }, { "value": ["a"] }, { "value": ["b", "c"] }] }, "value": { "types": ["nominal"], "value": ["s"] } }],
+            "pairs": { "types": [["scale", "ordinal"]], "value": [["p", "q"]] } });
+        let mut out = BTreeMap::new();
+        requested_types(&o, &mut out);
+        let of = |n: &str| out.get(n).map(|s| s.iter().cloned().collect::<Vec<_>>()).unwrap_or_default();
+        assert_eq!(of("a"), ["nominal"]);
+        assert_eq!(of("b"), ["nominal"]);
+        assert_eq!(of("c"), ["scale"]);
+        assert_eq!(of("s"), ["nominal"]);
+        assert_eq!(of("p"), ["scale"]);
+        assert_eq!(of("q"), ["ordinal"]);
     }
 
     #[test]
