@@ -31,13 +31,7 @@ pub enum Error {
 
 /// Where Coralline keeps its working files (the R scripts, a copy of jaspTools, the pictures)
 pub fn work_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("coralline").join("figures")
+    crate::jasp::cache_dir().join("figures")
 }
 
 /// Whether this computer has a JASP that Coralline can redraw plots with
@@ -83,23 +77,32 @@ fn render_with(jasp: &Path, start: &[String], work: &Path) -> Result<serde_json:
     // a copy of the file inside the work folder, so JASP's sandbox only needs access to that one folder
     let input = work.join(format!("input-{run}.jasp"));
     let log = work.join(format!("log-{run}.txt"));
-    let result = run_r(start, work, &scripts, &input, &log, jasp, &out);
+    // R's own temporary files (it unpacks the data there) go in the work folder too, not in /tmp
+    let temp = work.join(format!("tmp-{run}"));
+    // JASP's R unpacks the file without limits, and reads some of it with libarchive, which also takes a tar or
+    // compressed stream hidden in front of the zip. So R gets a fresh zip that Coralline writes itself from the
+    // entries it read within its limits, never the file as it is.
+    let result = crate::jasp::rewrite(jasp, &input)
+        .map_err(Error::from)
+        .and_then(|()| std::fs::create_dir_all(&temp).map_err(|e| Error::Work(workplace, e)))
+        .and_then(|()| run_r(start, work, &scripts, &input, &log, &temp, &out));
     // checked against the copy that was rerun, not the file as it is now: JASP may have saved it during the run
     let figures = result.and_then(|()| collect(&input, &out));
     let _ = std::fs::remove_dir_all(&out);
+    let _ = std::fs::remove_dir_all(&temp);
     let _ = std::fs::remove_file(&input);
     let _ = std::fs::remove_file(&log);
     figures
 }
 
 /// Removes what runs that were stopped (the app closed, the computer slept) left behind: files of a run are named
-/// out-*, input-* and log-*, and anything of those older than a day can't belong to a run still going.
+/// out-*, input-*, log-* and tmp-*, and anything of those older than a day can't belong to a run still going.
 fn clear_leftovers(work: &Path) {
     let Ok(entries) = std::fs::read_dir(work) else { return };
     let day = std::time::Duration::from_secs(24 * 60 * 60);
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let ours = ["out-", "input-", "log-"].iter().any(|p| name.starts_with(p)) || name == "out" || name == "input.jasp";
+        let ours = ["out-", "input-", "log-", "tmp-"].iter().any(|p| name.starts_with(p)) || name == "out" || name == "input.jasp";
         let old = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day);
         if ours && (old || name == "out" || name == "input.jasp") {
             let path = entry.path();
@@ -112,10 +115,10 @@ fn clear_leftovers(work: &Path) {
 /// busy inside a compiled library, so the app stops the whole run here instead of waiting for ever.
 const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
-fn run_r(start: &[String], work: &Path, scripts: &Path, input: &Path, log: &Path, jasp: &Path, out: &Path) -> Result<(), Error> {
-    std::fs::copy(jasp, input).map_err(|e| Error::Work("couldn't copy the file into Coralline's work folder", e))?;
+fn run_r(start: &[String], work: &Path, scripts: &Path, input: &Path, log: &Path, temp: &Path, out: &Path) -> Result<(), Error> {
     let mut command = Command::new(&start[0]);
     command.args(&start[1..]);
+    command.arg(env_arg("TMPDIR", temp));
     command.arg(filesystem_arg(work));
     command.arg("org.jaspstats.JASP");
     command.arg(scripts.join("figures.R")).arg(input).arg(out).arg(work);
@@ -149,6 +152,13 @@ fn run_r(start: &[String], work: &Path, scripts: &Path, input: &Path, log: &Path
         return Err(Error::R(format!("R finished without writing its results (figures.json){detail}")));
     }
     Ok(())
+}
+
+/// An `--env=NAME=VALUE` option for Flatpak, with the path passed as bytes like `filesystem_arg`
+fn env_arg(name: &str, path: &Path) -> std::ffi::OsString {
+    let mut arg = std::ffi::OsString::from(format!("--env={name}="));
+    arg.push(path.as_os_str());
+    arg
 }
 
 /// The `--filesystem` option that shares the work folder with JASP's sandbox. Flatpak reads anything after a `:` as
@@ -256,7 +266,8 @@ fn add_trust(jasp: &Path, figures: &mut serde_json::Value) {
     let saved: serde_json::Value = std::fs::File::open(jasp)
         .ok()
         .and_then(|f| zip::ZipArchive::new(f).ok())
-        .and_then(|mut a| a.by_name("analyses.json").ok().and_then(|e| serde_json::from_reader(e).ok()))
+        .and_then(|mut a| crate::jasp::read_entry(&mut a, "analyses.json").ok().flatten())
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
     let rerun = figures.get("rerun").cloned().unwrap_or_default();
     let analyses = figures.get("analyses").cloned().unwrap_or_default();
@@ -486,10 +497,12 @@ fn same_tables(saved: &serde_json::Value, rerun: &serde_json::Value) -> Result<(
 fn add_originals(jasp: &Path, figures: &mut serde_json::Value) {
     let Ok(file) = std::fs::File::open(jasp) else { return };
     let Ok(mut archive) = zip::ZipArchive::new(file) else { return };
-    let analyses: serde_json::Value = match archive.by_name("analyses.json") {
-        Ok(entry) => serde_json::from_reader(entry).unwrap_or_default(),
-        Err(_) => return,
+    let analyses: serde_json::Value = match crate::jasp::read_entry(&mut archive, "analyses.json") {
+        Ok(Some(bytes)) => serde_json::from_slice(&bytes).unwrap_or_default(),
+        _ => return,
     };
+    // JASP's pictures go to the window as data URIs: each within the picture limit, all of them within MAX_PICTURES
+    let mut budget = MAX_PICTURES;
     let Some(list) = figures.get_mut("figures").and_then(|f| f.as_array_mut()) else { return };
     let saved = analyses.get("analyses").and_then(|a| a.as_array()).map(Vec::as_slice).unwrap_or_default();
     let of = |f: &serde_json::Value| f.get("analysis").and_then(|a| a.as_u64()).unwrap_or(0) as usize;
@@ -509,7 +522,7 @@ fn add_originals(jasp: &Path, figures: &mut serde_json::Value) {
                 .or_else(|| (0..found.len()).find(|&k| !used[k] && same_letters(&found[k].0, &name)));
             if let Some(k) = hit {
                 used[k] = true;
-                attach(&mut archive, figure, found[k].1);
+                attach(&mut archive, figure, found[k].1, &mut budget);
                 figure["containerTitles"] = serde_json::json!(found[k].2);
                 // JASP's own title as shown (the rerun's can lack a level name the container adds)
                 if let Some(t) = found[k].1.get("title").filter(|t| t.as_str().is_some_and(|t| !t.is_empty())) {
@@ -525,7 +538,7 @@ fn add_originals(jasp: &Path, figures: &mut serde_json::Value) {
                 "analysis": i + 1, "name": key, "title": image.get("title").cloned().unwrap_or_default(),
                 "containerTitles": titles, "error": "the rerun didn't draw this plot", "facts": null,
             });
-            attach(&mut archive, &mut figure, image);
+            attach(&mut archive, &mut figure, image, &mut budget);
             if figure.get("original").is_some() {
                 drawn.push(figure);
             }
@@ -548,12 +561,16 @@ fn same_letters(a: &str, b: &str) -> bool {
     a.len() == b.len() && sorted(a) == sorted(b)
 }
 
-fn attach<R: std::io::Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>, figure: &mut serde_json::Value, image: &serde_json::Value) {
+/// The most picture data one file's figures may bring back from JASP's saved plots
+const MAX_PICTURES: u64 = 512 << 20;
+
+fn attach<R: std::io::Read + std::io::Seek>(archive: &mut zip::ZipArchive<R>, figure: &mut serde_json::Value, image: &serde_json::Value, budget: &mut u64) {
     let Some(path) = image.get("data").and_then(|d| d.as_str()) else { return };
     let Ok(mut entry) = archive.by_name(path) else { return };
     let mut bytes = Vec::new();
-    if std::io::Read::read_to_end(&mut entry, &mut bytes).is_err() || bytes.is_empty() {
-        return;
+    match crate::jasp::copy_capped(&mut entry, crate::jasp::LIMITS.picture.min(*budget), &mut bytes) {
+        Ok(n) if n > 0 => *budget -= n,
+        _ => return,  // too large or unreadable: the figure is left without JASP's picture
     }
     figure["original"] = serde_json::Value::String(format!("data:image/png;base64,{}", base64(&bytes)));
     // JASP's size in CSS pixels (72 per inch), on the same scale as figures.R: a 530 px plot becomes 5 in
@@ -759,7 +776,7 @@ mod tests {
     }
 
     /// Runs `render_with` with a shell script in place of JASP's R: it gets the same arguments (after
-    /// `--filesystem` and the app id: figures.R, the input copy, the out folder, the work folder)
+    /// `--env=TMPDIR`, `--filesystem` and the app id: figures.R, the input copy, the out folder, the work folder)
     #[cfg(unix)]
     fn fake_run(name: &str, script: &str, jasp_v: i64) -> (Result<serde_json::Value, super::Error>, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
@@ -770,7 +787,7 @@ mod tests {
         let jasp = dir.join("file.jasp");
         write_jasp(&jasp, jasp_v);
         let fake = dir.join("fake-r.sh");
-        std::fs::write(&fake, format!("#!/bin/sh\nshift 2\ninput=\"$2\"; out=\"$3\"; jasp='{}'\n{script}\n", jasp.display())).unwrap();
+        std::fs::write(&fake, format!("#!/bin/sh\nshift 3\ninput=\"$2\"; out=\"$3\"; jasp='{}'\n{script}\n", jasp.display())).unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
         let result = super::render_with(&jasp, &[fake.to_string_lossy().into_owned()], &work);
         (result, dir)

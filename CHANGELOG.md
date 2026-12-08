@@ -55,6 +55,7 @@
 - **Contingency tables with a layer variable rerun** instead of failing with "no data!".
 - **An analysis that runs out of time says so.** When the rerun stops an analysis after 3 minutes, the reason given is that it took longer than 3 minutes, not the error the analysis made of being stopped.
 - **A long error no longer fills a figure card.** The card shows its first line, cut short; the whole text is in the tooltip and in `coralline --figures`.
+- **A small file can't fill the memory or the disk.** A .jasp file is a zip, and a few megabytes can unpack to gigabytes. Coralline now stops reading at generous limits (256 MB of results, 1 GB of data, 64 MB per plot picture, far above real JASP files) and says the file is too large. The data is unpacked into Coralline's cache folder instead of the system's temporary folder, and deleted straight after.
 
 ## 0.3.0 - 2026-11-23
 
