@@ -1598,35 +1598,31 @@ facetLetters <- function(p, changes) {
   }
   if (place == "stack") {
     # a heading wider than its panel: wrapped at its spaces first, then after a hyphen it already has
-    # ("Between-" / "Study"), and only as a last resort a long word split with a hyphen of its own
+    # ("Between-" / "Study"); a word that still doesn't fit stays whole and the change log asks for a to-do (#56:
+    # never below 8 pt, and no hyphen Coralline made up, "Between-ness")
     # (the heading is left-aligned 1 pt in from the panel's edge; 10% kept free so a line's last letter, or a hyphen,
     # never runs into the next panel)
     wide <- function(h, pt = headPt) textWidthIn(h, pt, apaFamily) > panelW * 0.9 - 1 / 72
-    # before any word is split, the heading shrinks (to 7 pt at the least) until its longest word fits
+    # before any word is split, the heading shrinks (to 8 pt at the least, B2) until its longest word fits
     words0 <- unlist(strsplit(unprefix(as.character(shownHeads)), "[ \n-]"))
     words0 <- words0[nzchar(words0)]
     if (length(words0) && any(vapply(words0, wide, FALSE))) {
-      for (pt in seq(headPt, 7, by = -0.5)) { headPt <- pt; if (!any(vapply(words0, wide, FALSE, pt = pt))) break }
+      for (pt in seq(headPt, min(headPt, 8), by = -0.5)) { headPt <- pt; if (!any(vapply(words0, wide, FALSE, pt = pt))) break }
+      tooWide <- unique(words0[vapply(words0, wide, FALSE)])
+      if (length(tooWide)) {
+        attr(p, "apaTodos") <- c(attr(p, "apaTodos"), sprintf("shorten the panel heading%s %s or make the figure wider: at 8 pt %s wider than %s panel",
+          if (length(tooWide) > 1) "s" else "", paste0("\u201c", tooWide, "\u201d", collapse = ", "), if (length(tooWide) > 1) "they are" else "it is", if (length(tooWide) > 1) "their" else "its"))
+        changes$add(paste("to-do:", tail(attr(p, "apaTodos"), 1)))
+      }
       p <- setElement(p, "strip.text.x", ggplot2::element_text(size = headPt / apaScaleK))
     }
-    vowel <- function(x) grepl("[aeiouyAEIOUY]", x)
     split <- function(h) {
       if (!wide(h)) return(h)
       words <- unlist(lapply(strsplit(h, " ", fixed = TRUE)[[1]], function(w) {
         if (!wide(w)) return(w)
         parts <- regmatches(w, gregexpr("[^-]+-?", w))[[1]]   # "Between-", "Study"
         if (length(parts) > 1 && !any(vapply(parts, wide, FALSE))) return(paste(parts, collapse = "\u0001"))
-        # the last resort: a hyphen of its own, at a suffix if there is one, and only where both halves have a vowel
-        # ("Between-ness", never "Stre-ngth"); a word with no such place stays whole
-        m <- regexpr("(ness|ment|tion|sion|ity|ance|ence|ing|ship|ality)$", w)
-        ks <- unique(c(if (m > 3) m - 1, ceiling(nchar(w) / 2) + c(0, -1, 1, -2, 2, -3, 3)))
-        ks <- ks[ks >= 2 & ks <= nchar(w) - 2]
-        # (the first half, with its hyphen, may use the panel's whole width: the strip doesn't clip it)
-        ok <- ks[vapply(ks, function(k) vowel(substr(w, 1, k)) && vowel(substr(w, k + 1, nchar(w))) &&
-          textWidthIn(paste0(substr(w, 1, k), "-"), headPt, apaFamily) <= panelW - 1 / 72, FALSE)]
-        if (!length(ok)) return(w)
-        k <- ok[1]
-        paste0(substr(w, 1, k), "-\u0001", substr(w, k + 1, nchar(w)))
+        w   # too wide even at 8 pt: whole (the to-do above asks for a shorter heading)
       }))
       # greedy lines: pieces joined by a space, or with nothing after a hyphen (\u0001 marks such a break)
       tokens <- unlist(lapply(words, function(w) { t <- strsplit(w, "\u0001", fixed = TRUE)[[1]]; if (length(t) > 1) c(paste0(head(t, -1), "\u0002"), tail(t, 1)) else t }))
@@ -1820,18 +1816,27 @@ plotFacts <- function(p) {
     th <- tryCatch(ggplot2:::plot_theme(g), error = function(e) NULL)
     hidden <- function(a) !is.null(th) && isTRUE(tryCatch(inherits(ggplot2::calc_element(paste0("axis.text.", a), th), "element_blank"), error = function(e) FALSE))
     tag <- g$labels$tag
-    list(geoms = unique(geoms), x = lab("x"), y = lab("y"), colour = lab("colour"), fill = lab("fill"), shape = lab("shape"),
+    # lines drawn dashed or dotted in one style for the whole layer (reference lines drawn as plain line layers:
+    # the profile likelihood plot's estimate, #60), so the note can ask what they show
+    dashed <- unique(unlist(lapply(g$layers, function(l) {
+      lt <- l$aes_params$linetype
+      if (!grepl("Line|Path|Segment|Vline|Hline|Abline|Step", class(l$geom)[1]) || "linetype" %in% names(layerMapping(l)) || is.null(lt)) return(NULL)
+      if (length(lt) == 1 && !(lt %in% c(1, "solid", "1"))) class(l$geom)[1]
+    })))
+    list(geoms = unique(geoms), dashedLines = dashed, x = lab("x"), y = lab("y"), colour = lab("colour"), fill = lab("fill"), shape = lab("shape"),
          linetype = lab("linetype"), text = unique(txt), xHidden = hidden("x"), yHidden = hidden("y"), boxOutliers = boxOutliers,
          panelLetter = if (is.character(tag) && length(tag) == 1) tag else NULL)
   }
+  # to-dos only the redraw can see (a panel heading too wide even at 8 pt), for the figure's to-do list
+  todos <- unique(c(attr(p, "apaTodos"), if (inherits(p, "jaspGraphsPlot")) unlist(lapply(p$subplots, function(s) attr(s, "apaTodos")))))
   if (inherits(p, "ggplot")) return(list(panels = 1L, plots = list(one(p)), panelLetters = attr(p, "apaPanelLetters"),
-    panelHeadings = attr(p, "apaPanelHeadings"), panelHeadingsJasp = attr(p, "apaPanelHeadingsJasp")))
+    panelHeadings = attr(p, "apaPanelHeadings"), panelHeadingsJasp = attr(p, "apaPanelHeadingsJasp"), todos = todos))
   if (inherits(p, "jaspGraphsPlot")) {
     subs <- Filter(function(s) inherits(s, "ggplot"), p$subplots)
     # unnamed: jaspGraphsPlot names its subplots (mainPlot, ...), and a named list becomes a JSON object, not an array
     # panelLetters: the capital letters drawn at the panels' top left (owner decision 3), in order, for the note
     return(list(panels = length(subs), plots = unname(lapply(subs, one)), panelLetters = attr(p, "apaPanelLetters"),
-      panelHeadings = attr(p, "apaPanelHeadings"), panelHeadingsJasp = attr(p, "apaPanelHeadingsJasp")))
+      panelHeadings = attr(p, "apaPanelHeadings"), panelHeadingsJasp = attr(p, "apaPanelHeadingsJasp"), todos = todos))
   }
   list(panels = NA, plots = list(), class = class(p)[1])
 }
@@ -1844,8 +1849,9 @@ factsArrays <- function(f) {
   # one heading per letter, null where unknown (written with na = "null")
   if (!is.null(f$panelHeadings)) f$panelHeadings <- I(as.character(f$panelHeadings))
   if (!is.null(f$panelHeadingsJasp)) f$panelHeadingsJasp <- I(as.character(f$panelHeadingsJasp))
+  if (!is.null(f$todos)) f$todos <- I(as.character(f$todos))
   f$plots <- unname(lapply(f$plots, function(p) {
-    for (k in c("geoms", "text")) if (!is.null(p[[k]])) p[[k]] <- I(as.character(p[[k]]))
+    for (k in c("geoms", "text", "dashedLines")) if (!is.null(p[[k]])) p[[k]] <- I(as.character(p[[k]]))
     p
   }))
   f

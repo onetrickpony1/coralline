@@ -103,6 +103,7 @@
 - **Correlations written in figures have two decimals**, as APA reports them: r = .40, 95% CI [.22, .55], not r = .397.
 - **Tick labels of 1,000 or more get commas** (1,000 2,000), except for years and the other exceptions APA lists, and tick labels that would run into each other on a narrow panel are thinned. The last column's end label is no longer cut at the picture's edge.
 - **No panel letter for a time series plot's side histogram.** It is part of the plot, so the figure gets no letters A and B where B was never shown.
+- **Panel headings stay at 8 pt or more.** A heading too wide for a narrow panel is no longer shrunk to 7 pt or split with a made-up hyphen (Between-ness); it stays whole.
 
 ## 0.3.0 - 2026-11-23
 

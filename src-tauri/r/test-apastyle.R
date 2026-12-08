@@ -453,9 +453,9 @@ np <- apaPlot(nar)
 ng <- ggplotGrob(np)
 nstrips <- unlist(lapply(ng$grobs[grepl("strip", ng$layout$name)], function(g) { tx <- NULL; walk <- function(x) { if (inherits(x, "text")) tx <<- c(tx, x$label); for (ch in c(x$children, x$grobs)) walk(ch) }; walk(g); tx }))
 check(sort(gsub("-\n", "", sub("^\n", "", nstrips))), c("Betweenness", "Closeness", "Strength"), "narrow panels: headings left on a line below the letters' line")
-pieces <- unlist(strsplit(nstrips, "-\n"))
-check(all(grepl("[aeiouy]", pieces, ignore.case = TRUE)), TRUE, "very narrow panels: a word split only where both halves have a vowel")
-check(calc_element("strip.text.x", ggplot2:::plot_theme(np))$size * apaScaleK >= 7 - 1e-9, TRUE, "very narrow panels: headings shrink to 7 pt at the least")
+check(any(grepl("-\n", nstrips)), FALSE, "#56: very narrow panels: no word split with a hyphen Coralline made up")
+check(abs(calc_element("strip.text.x", ggplot2:::plot_theme(np))$size * apaScaleK - 8) < 1e-9, TRUE, "#56: very narrow panels: headings shrink to 8 pt, not below")
+check(any(grepl("Betweenness", plotFacts(np)$todos)), TRUE, "#56: a heading too wide even at 8 pt is a to-do in the facts")
 check(calc_element("strip.clip", ggplot2:::plot_theme(np)), "off", "very narrow panels: a heading's hyphen is never cut off")
 # a word fits at a smaller size: shrunk, not split
 apaPanelIn <- 2.6
@@ -748,6 +748,9 @@ apaPanelIn <- 1.6
 check(length(crowdedXTicks(apaScales(big), 1.6)$scales$get_scales("x")$breaks) < 6, TRUE, "#53: crowded on a narrow panel: thinned")
 check(length(crowdedXTicks(apaScales(big), 6)$scales$get_scales("x")$breaks), 6L, "#53: a wide panel keeps its ticks")
 apaPanelIn <- Inf
+# #60: reference lines drawn as plain line layers in one dashed or dotted style are in the facts
+refl <- ggplot(data.frame(x = 1:3, y = 1:3), aes(x, y)) + geom_line() + geom_line(aes(y = 2), linetype = "dotted") + geom_vline(xintercept = 2, linetype = 2)
+check(plotFacts(refl)$plots[[1]]$dashedLines, c("GeomLine", "GeomVline"), "#60: dashed and dotted line layers")
 devBefore <- list(grDevices::dev.cur(), grDevices::dev.list())
 invisible(apaPlot(fw))
 check(list(grDevices::dev.cur(), grDevices::dev.list()), devBefore, "apaPlot keeps the caller's devices and current device")
