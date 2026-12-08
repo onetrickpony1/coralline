@@ -597,6 +597,9 @@ fn add_originals(jasp: &Path, figures: &mut serde_json::Value) {
                 .or_else(|| (0..found.len()).find(|&k| !used[k] && found[k].0.to_lowercase() == name.to_lowercase()));
             if let Some(k) = hit {
                 used[k] = true;
+                // the file's name for the plot, whatever order the rerun gave its parts: the window keys copy marks
+                // by it, and a failed rerun gives the file's name
+                figure["name"] = serde_json::json!(found[k].0);
                 attach(&mut archive, figure, found[k].1, &mut budget);
                 figure["containerTitles"] = serde_json::json!(found[k].2);
                 // JASP's own title as shown (the rerun's can lack a level name the container adds)
@@ -894,6 +897,31 @@ mod tests {
         std::fs::remove_file(&path).unwrap();
         let with_picture = figures["figures"].as_array().unwrap().iter().filter(|f| f.get("original").is_some()).count();
         assert_eq!(with_picture, (super::MAX_PICTURES / (16 << 20)) as usize);
+    }
+
+    #[test]
+    fn a_plot_keeps_the_files_name_when_the_rerun_orders_its_parts_otherwise() {
+        use std::io::Write;
+        let analyses = json!({ "analyses": [{ "name": "TTestPairedSamples", "results": {
+            "pairs_Box Office-Freshness_scatterPlot": { "title": "Box Office - Freshness", "data": "p.png" } } }] });
+        let path = std::env::temp_dir().join(format!("coralline-pair-name-{}.jasp", std::process::id()));
+        {
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let options = zip::write::SimpleFileOptions::default();
+            z.start_file("analyses.json", options).unwrap();
+            z.write_all(analyses.to_string().as_bytes()).unwrap();
+            z.start_file("p.png", options).unwrap();
+            z.write_all(b"saved").unwrap();
+            z.finish().unwrap();
+        }
+        let mut drawn = json!({ "figures": [{ "analysis": 1, "name": "pairs_Freshness-Box Office_scatterPlot", "src": "data:," }] });
+        super::add_originals(&path, &mut drawn);
+        let mut failed = json!({ "figures": [] });
+        super::add_originals(&path, &mut failed);
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(drawn["figures"].as_array().unwrap().len(), 1, "{drawn}");
+        assert_eq!(drawn["figures"][0]["name"], failed["figures"][0]["name"], "the same name, redrawn or not");
+        assert_eq!(drawn["figures"][0]["name"], "pairs_Box Office-Freshness_scatterPlot");
     }
 
     /// A .jasp holding one analysis with one table (`v`) and one saved plot

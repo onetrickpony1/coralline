@@ -295,12 +295,27 @@
 
 	// A short fingerprint of a table's copy, without its number: tells whether Coralline's APA version changed
 	function contentHash(item) { return hashText(item.apa.text.split("\n").slice(1).join("\n")); }
-	// A fingerprint of JASP's own values for the table or figure (item.source): tells whether JASP's results changed
-	// since a copy. Coralline's output can change with an app update while JASP's values stay the same.
+	// A fingerprint of JASP's own values for the table or figure: tells whether JASP's results changed since a copy.
+	// Coralline's output can change with an app update while JASP's values stay the same. Taken from the values as
+	// they came, before markup.cleanData (see rawHashes), so a change in the cleaning isn't taken for one in JASP.
 	function jaspHash(item) {
 		if (item.jaspHash === undefined)
 			item.jaspHash = hashText(stableJSON(item.source || null));
 		return item.jaspHash;
+	}
+	// The fingerprints of JASP's values per table and figure object of a file or figures run, made before cleaning
+	const rawHashes = new WeakMap();
+	function tableSource(t) { return { title: t.title, subtitle: t.subtitle, schema: t.schema, data: t.data, footnotes: t.footnotes }; }
+	function figureSource(fig) { return { title: fig.title, picture: fig.original || null }; }
+	function hashRaw(objects, source) {
+		for (const o of objects)
+			if (o && typeof o === "object" && !rawHashes.has(o))
+				rawHashes.set(o, hashText(stableJSON(source(o))));
+	}
+	// A figures run, fingerprinted and then cleaned
+	function figuresData(data) {
+		hashRaw(data && Array.isArray(data.figures) ? data.figures : [], figureSource);
+		return markup.cleanData(data);
 	}
 
 	// What became of a copied table: null (not copied), "ok", "renumbered", "changed" (JASP's values), "updated"
@@ -344,6 +359,8 @@
 	// Returns [{ title, items: [{ key, number, title, apa | error | failed, left, check }] }]. Tables are numbered across
 	// the whole file, from the first number set for this file, skipping tables left out of the report.
 	function build(file, firstNumber) {
+		for (const analysis of file.analyses || [])
+			hashRaw(analysis && Array.isArray(analysis.tables) ? analysis.tables : [], tableSource);
 		markup.cleanData(file);
 		const prefs = fileSettings();
 		let number = (firstNumber || prefs.start) - 1;
@@ -374,7 +391,8 @@
 					item.number = ++number;
 				item.model = model;
 				item.plain = plain[j];
-				item.source = { title: entry.t.title, subtitle: entry.t.subtitle, schema: entry.t.schema, data: entry.t.data, footnotes: entry.t.footnotes };
+				item.source = tableSource(entry.t);
+				item.jaspHash = rawHashes.get(entry.t);
 				try {
 					item.apa = buildAPATable(apaRenderTable(model), {
 						title: model.get("title"),
@@ -1548,7 +1566,7 @@
 				if (token !== figures.token)
 					return;  // another file, or a newer save, took over
 				figures.status = "done";
-				figures.data = markup.cleanData(data);  // titles and notes from the file and from R
+				figures.data = figuresData(data);  // titles and notes from the file and from R
 				renderFigures();
 			}, function (e) {
 				if (token !== figures.token)
@@ -1604,7 +1622,7 @@
 			// Keyed like tables, by the analysis's id and the plot's name, so a copy mark stays on its figure
 			const analysis = (state.file.analyses || [])[fig.analysis - 1];
 			const key = uniqueKey(used, "f" + (analysis ? analysis.id ?? fig.analysis : fig.analysis) + "-" + (fig.name || k));
-			const item = { key: key, fig: fig, number: ++number, redrawn: !!(fig.trusted && fig.src), source: { title: fig.title, picture: fig.original || null } };
+			const item = { key: key, fig: fig, number: ++number, redrawn: !!(fig.trusted && fig.src), source: figureSource(fig), jaspHash: rawHashes.get(fig) };
 			try {
 				item.apa = buildAPAFigure(figureInfo(fig, data), item.number);
 				// the title for the list and card head, without the to-do placeholder the figure itself carries
@@ -1618,11 +1636,12 @@
 	}
 
 	// A reason short enough for a card: R's errors can run to pages (a deparsed call, a long model formula). Its first
-	// line, cut at a sentence's length; the whole text stays in the card's tooltip and the command line's output.
+	// line, cut at a sentence's length and ended with an ellipsis; the whole text stays in the card's tooltip and the
+	// command line's output.
 	function shortReason(text) {
 		const first = String(text || "").split("\n").map(function (l) { return l.trim(); }).filter(Boolean)[0] || "";
 		const line = first.replace(/\s+/g, " ");
-		return line.length > 160 ? line.slice(0, 157).replace(/\s+\S*$/, "") + "..." : line;
+		return line.length > 160 ? line.slice(0, 159).replace(/\s+\S*$/, "").replace(/[\s.,;:]+$/, "") + "\u2026" : line;
 	}
 
 	function figureCard(item) {
@@ -1652,9 +1671,11 @@
 		});
 		head.appendChild(el("div", { class: "actions" }, [picture, button]));
 		const why = String(item.fig.why || item.fig.error || "");
+		// the reason in the sentence: without its own full stop (a cut reason ends with an ellipsis instead)
+		const reason = why ? shortReason(why).replace(/([^.])\.$/, "$1") : "";
 		const source = el("p", { class: "figure-source" + (item.redrawn ? " redrawn" : ""), text: item.redrawn
 			? "Redrawn in APA style from your data, and checked against JASP's results."
-			: "JASP's own picture" + (why ? ", because " + shortReason(why).replace(/([^.])\.$/, "$1") : "") + ". The title and note around it are APA style." });
+			: "JASP's own picture" + (reason ? ", because " + reason : "") + (/\u2026$/.test(reason) ? " " : ". ") + "The title and note around it are APA style." });
 		if (!item.redrawn && shortReason(why) !== why)
 			source.title = why;
 		node.appendChild(source);
@@ -2395,7 +2416,7 @@
 		}
 		else if (data) {
 			figures.status = "done";
-			figures.data = markup.cleanData(data);
+			figures.data = figuresData(data);
 		}
 		renderFigures();
 	};

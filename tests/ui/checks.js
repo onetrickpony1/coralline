@@ -42,6 +42,31 @@
 	var copy = function (x) { return JSON.parse(JSON.stringify(x)); };
 	var find = function (groups, title) { return itemsOf(groups).find(function (i) { return i.rawTitle === title; }); };
 
+	// A copy mark's fingerprint of JASP's values is taken from the table as it came, before markup in it is cleaned,
+	// so a change in the cleaning isn't taken for a change in JASP
+	if (byName["Beer Goggles"]) {
+		var fingerprint = function (v) {
+			var json = function (x) {
+				if (Array.isArray(x)) return "[" + x.map(json).join(",") + "]";
+				if (x && typeof x === "object") return "{" + Object.keys(x).sort().map(function (k) { return JSON.stringify(k) + ":" + json(x[k]); }).join(",") + "}";
+				return JSON.stringify(x === undefined ? null : x);
+			};
+			var text = json(v), h = 0;
+			for (var i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) | 0;
+			return (h >>> 0).toString(36);
+		};
+		var marked = copy(window.FIXTURES["Beer Goggles"]);
+		var first = marked.analyses[0].tables[0];
+		first.title = "ANOVA <span onclick=\"x()\">Attractiveness</span>";
+		first.footnotes = [{ text: "p < .05 <b data-x=\"1\">here</b>" }];
+		var expected = fingerprint({ title: first.title, subtitle: first.subtitle, schema: first.schema, data: first.data, footnotes: first.footnotes });
+		var built = itemsOf(window.coralline.show(marked, "Raw values.jasp"))[0];
+		expect(first.title.indexOf("onclick") === -1, "the file's markup is cleaned (" + first.title + ")");
+		expect(built && built.jaspHash === expected, "a table's fingerprint of JASP's values is taken before cleaning (" + (built && built.jaspHash) + " vs " + expected + ")");
+		var again = itemsOf(window.coralline.show(marked, "Raw values.jasp"))[0];
+		expect(again && again.jaspHash === expected, "the fingerprint stays the same when the cleaned file is shown again");
+	}
+
 	// #3: tables keep their settings when an analysis before them is deleted in JASP
 	if (byName["Beer Goggles"] && byName["Directed Reading Activities"]) {
 		var beer = window.FIXTURES["Beer Goggles"], reading = window.FIXTURES["Directed Reading Activities"];
@@ -293,7 +318,7 @@
 		app.showFigures({ figures: [{ analysis: 1, name: "p", title: "Plot", error: longError, why: longError, original: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", widthIn: 4, heightIn: 3 }], options: [{}] });
 		var longItem = app.state.figureItems[0];
 		var source = longItem && longItem.card.querySelector(".figure-source");
-		expect(!!source && source.textContent.length < 300 && source.textContent.indexOf("Calls:") === -1 && /\.\.\. The title/.test(source.textContent), "#25: a long error is cut short on the card (" + (source && source.textContent.length) + " characters)");
+		expect(!!source && source.textContent.length < 300 && source.textContent.indexOf("Calls:") === -1 && /\u2026 The title/.test(source.textContent) && !/\.\.|\u2026\./.test(source.textContent), "#25: a long error is cut short on the card (" + (source && source.textContent.length) + " characters)");
 		expect(!!source && source.title === longError, "#25: the whole error is in the tooltip");
 		app.showFigures({ figures: [{ analysis: 1, name: "p", title: "Plot", why: "the rerun took longer than 3 minutes", original: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", widthIn: 4, heightIn: 3 }], options: [{}] });
 		source = app.state.figureItems[0] && app.state.figureItems[0].card.querySelector(".figure-source");
