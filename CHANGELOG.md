@@ -100,6 +100,7 @@
 - **Survival plots' risk tables print at 8 pt**, not 6.4 pt: text made smaller with a scale factor now counts at its real size.
 - **Path diagrams and networks drawn with qgraph print their labels at 8 pt or more.** The variable names and loadings of a CFA or SEM path diagram were about 6 pt.
 - **Bayes factors in figures are written as powers of ten**: BF₀₁ = 1.61 × 10⁻⁴⁵ instead of R's 1.61e-45 with a hyphen.
+- **Correlations written in figures have two decimals**, as APA reports them: r = .40, 95% CI [.22, .55], not r = .397.
 
 ## 0.3.0 - 2026-11-23
 

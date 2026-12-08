@@ -728,6 +728,12 @@ check(sciNotation(c("BF01 = 1.61e-45", "6.22e+44", "x1e5", "abc", NA)), c("BF01 
 check(plotmathSci(c("BF[0][1] == 1.61e-45", "BF[1][0] == 6.22e+44", "x == 1e0")), c("BF[0][1] == 1.61 %*% 10^{-45}", "BF[1][0] == 6.22 %*% 10^{44}", "x == 1"), "#61: plotmath")
 bfPlot <- ggplot(data.frame(x = 1, y = 1, lab = "BF[0][1] == 1.61e-45"), aes(x, y, label = lab)) + geom_text(parse = TRUE)
 check(ggplot_build(apaText(bfPlot))$data[[1]]$label, "BF[0][1] == 1.61 %*% 10^{-45}", "#61: a parsed text layer")
+# #50: correlations and their intervals in the image with two decimals; p keeps three
+check(corrDecimals(c('italic(r) ~ "=" ~ ".397"', "95% CI [−.585, −.271]", "p = .023", "ρ = .130"), TRUE),
+  c('italic(r) ~ "=" ~ ".40"', "95% CI [−.59, −.27]", "p = .023", "ρ = .13"), "#50: r, rho and the interval")
+check(corrDecimals("95% CI [.112, .154]", FALSE), "95% CI [.112, .154]", "#50: an interval of something else keeps its decimals")
+rPlot <- ggplot(data.frame(x = 1, y = 1:2, lab = c("r = 0.397", "95% CI: [0.220, 0.548]")), aes(x, y, label = lab)) + geom_text()
+check(ggplot_build(apaText(rPlot))$data[[1]]$label, c("r = .40", "95% CI [.22, .55]"), "#50: a correlation's text layer")
 devBefore <- list(grDevices::dev.cur(), grDevices::dev.list())
 invisible(apaPlot(fw))
 check(list(grDevices::dev.cur(), grDevices::dev.list()), devBefore, "apaPlot keeps the caller's devices and current device")

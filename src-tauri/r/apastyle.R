@@ -1854,6 +1854,30 @@ apaTitleCaseAny <- function(x) {
   }
   if (is.expression(x)) as.expression(lapply(x, walk)) else walk(x)
 }
+# Correlations in the image with two decimals, as APA reports them (6.36, B19): "r = .397" -> "r = .40", and the limits
+# of its interval, "95% CI [.220, .548]" -> "[.22, .55]" (#50). p values keep their three.
+corrStat <- function(l) is.character(l) & grepl("^\\s*(italic\\()?(r|rho|tau|ρ|τ|r_s|r\\[s\\])\\)?\\s*(~\\s*[\"']?)?\\s*(=|==|<|>)", l)
+twoDecimals <- function(x) {
+  m <- gregexpr("(?<![0-9.])(−|-)?([0-9]*)\\.([0-9]{3,})(?![0-9])", x, perl = TRUE)
+  regmatches(x, m) <- list(vapply(regmatches(x, m)[[1]], function(n) {
+    neg <- grepl("^(−|-)", n); body <- sub("^(−|-)", "", n)
+    r <- formatC(round(as.numeric(body) + 1e-9, 2), format = "f", digits = 2)   # (.585 -> .59: the written decimals, not the binary value)
+    if (startsWith(body, ".")) r <- sub("^0", "", r)
+    if (neg && as.numeric(r) != 0) paste0(substr(n, 1, 1), r) else r
+  }, ""))
+  x
+}
+corrDecimals <- function(v, layerCorr) {
+  if (!is.character(v)) return(v)
+  for (i in which(!is.na(v))) {
+    if (corrStat(v[i])) v[i] <- twoDecimals(v[i])
+    else if (layerCorr && grepl("CI\\W*\\[", v[i])) {
+      m <- regexpr("CI\\W*\\[[^]]*\\]", v[i]); x <- v[i]
+      regmatches(x, m) <- twoDecimals(regmatches(x, m)); v[i] <- x
+    }
+  }
+  v
+}
 # "r = 0.578", "p < 0.001", and plotmath like italic(r) ~ "=" ~ "0.578"
 boundedStat <- function(l) is.character(l) & grepl("^\\s*(italic\\()?(r|rho|tau|p|R\\^2|R\\^\\{2\\}|R²|ρ|τ)\\)?\\s*(~\\s*\"?)?\\s*(=|==|<|>)", l)
 noLeadingZero <- function(l) {
@@ -2021,10 +2045,12 @@ apaText <- function(p) {
     corrHeatmap(p)
   for (l in texts) {
     corr <- corrCell || any(boundedStat(labelsOf(l)))
+    rLayer <- any(corrStat(labelsOf(l))) || (corrCell && any(vapply(texts, function(t) any(corrStat(labelsOf(t))), FALSE)))
     fix <- function(v) {
       v <- noLeadingZero(v)
       if (!is.character(v)) return(v)
       if (corr) v <- ciZero(v)
+      v <- corrDecimals(v, rLayer)
       parse <- isTRUE(l$geom_params$parse)
       v <- if (parse) plotmathColon(v) else ciColon(v)
       v <- if (parse) quotedMinus(plotmathSci(v)) else trueMinus(sciNotation(v))
