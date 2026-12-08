@@ -63,6 +63,10 @@
 - **Math functions keep their lower case in axis titles**: log(Frequency) and sin⁻¹ no longer become Log(Frequency) and Sin⁻¹.
 - **Statistic letters keep their case in hyphenated words** in figures: p-value and t-test no longer become P-Value and T-Test. A word after a bracket now gets its capital too: Time (Log Scale).
 - **Variable names in axis and legend titles are written readably**, the way tables write them: TimeOfDay becomes Time of Day and exam_score becomes Exam Score. Short names only you can write out, such as drp, stay as they are. **What changed** no longer lists axis titles that stayed the same.
+- **Math functions keep their lower case in axis titles**: log(Frequency) and sin⁻¹ no longer become Log(Frequency) and Sin⁻¹. The word inside the brackets gets its capital: log(Income Level).
+- **Statistics and units keep their case in figures**: p-value and t-test are written p Value and t Test, as the APA manual writes them, and df, SD and units in brackets such as (ms) and (mg/L) are no longer capitalised. A word after a bracket gets its capital: Time (Log Scale).
+- **Variable names in figures are written readably**, the way tables write them, in axis titles, legend titles and figure titles alike: TimeOfDay becomes Time of Day, exam_score becomes Exam Score and height_cm becomes Height (cm). Short names only you can write out, such as drp, stay as they are. **What changed** no longer lists axis titles that stayed the same, and shows the variable's name instead of JASP's internal code.
+- **Safer figure titles.** A title with quotes or HTML in it can no longer break the copied figure's picture or run anything in the window.
 
 ## 0.3.0 - 2026-11-23
 

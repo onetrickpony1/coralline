@@ -1112,24 +1112,32 @@ function test_buildAPAFigure() {
 	t(note(marginalRug).indexOf("The dashed lines show the 95% prediction interval. Tick marks along the x axis show the observed values.") !== -1, true, "figure: prediction lines alone, and rug marks, explained");
 	var qqReg = buildAPAFigure({ title: "Q-Q Plot Standardized Residuals", plotName: "modelContainer_residualsQQPlot", analysisName: "RegressionLinear", options: { dependent: "sales" },
 		facts: { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomLine"], x: "Theoretical quantiles", y: "Observed quantiles" }] }, variables: ["sales", "adverts"] }, 1);
-	t(qqReg.text.split("\n")[1], "Q-Q Plot of Standardized Residuals for sales", "figure: a regression Q-Q plot gets a title naming the outcome");
+	t(qqReg.text.split("\n")[1], "Q-Q Plot of Standardized Residuals for Sales", "figure: a regression Q-Q plot gets a title naming the outcome");
 	var partial = buildAPAFigure({ title: "", plotName: "partialPlotContainer_adverts", analysisName: "RegressionLinear", options: { dependent: "sales" },
 		facts: { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomLine"], x: "Residuals adverts", y: "Residuals sales" }] }, variables: ["sales", "adverts"] }, 1);
-	t(partial.text.split("\n")[1], "Partial Regression Plot for adverts", "figure: partial regression plots name their predictor");
+	t(partial.text.split("\n")[1], "Partial Regression Plot for Adverts", "figure: partial regression plots name their predictor");
 	var jaspPicture = buildAPAFigure({ title: "Mischief", plotName: "ttestDescriptives_plots_Mischief", analysisName: "TTestIndependentSamples", options: { descriptivesPlot: true, descriptivesPlotCiLevel: 0.95 }, facts: null, variables: ["Mischief"] }, 1);
 	t(note(jaspPicture).indexOf("Error bars represent 95% confidence intervals.") !== -1, true, "figure: JASP's own picture still gets its error bars explained");
 	var dots = buildAPAFigure({ title: "sales", plotName: "DotPlots_sales", analysisName: "Descriptives", options: {}, facts: { panels: 1, plots: [{ geoms: ["GeomDotplot"], x: "sales", y: null, yHidden: true }] }, variables: ["sales"] }, 1);
 	t(dots.todo.indexOf("say what the y axis shows"), -1, "figure: a hidden axis needs no title");
 	var box = buildAPAFigure({ title: "sales", plotName: "boxPlot_sales", analysisName: "Descriptives", options: {}, facts: { panels: 1, plots: [{ geoms: ["GeomBoxplot", "GeomPoint"], x: "Total", y: "sales" }] }, variables: ["sales"] }, 1);
-	t(box.text.split("\n")[1] + " | " + (note(box).indexOf("Dots show individual scores.") !== -1), "Distribution of sales | true", "figure: an ungrouped box plot is a distribution, its dots explained");
+	t(box.text.split("\n")[1] + " | " + (note(box).indexOf("Dots show individual scores.") !== -1), "Distribution of Sales | true", "figure: an ungrouped box plot is a distribution, its dots explained");
 	var boxOut = buildAPAFigure({ title: "sales", plotName: "boxPlot_sales", analysisName: "Descriptives", options: {}, facts: { panels: 1, plots: [{ geoms: ["GeomErrorbar", "GeomBoxplot", "GeomPoint"], x: "Total", y: "sales", boxOutliers: true }] }, variables: ["sales"] }, 1);
 	t((note(boxOut).indexOf("Dots show outliers, scores beyond the whiskers.") !== -1) + " | " + (note(boxOut).indexOf("individual scores") !== -1), "true | false", "figure: JASP's outlier dots in a box plot are named as outliers, not as every score");
 	var boxJit = buildAPAFigure({ title: "sales", plotName: "boxPlot_sales", analysisName: "Descriptives", options: {}, facts: { panels: 1, plots: [{ geoms: ["GeomBoxplot", "GeomPoint"], x: "Total", y: "sales", boxOutliers: false }] }, variables: ["sales"] }, 1);
 	t(note(boxJit).indexOf("Dots show individual scores.") !== -1, true, "figure: jittered dots in a box plot are the scores");
 	var densityTitle = buildAPAFigure({ title: "", plotName: "densityPlot_sales", analysisName: "Descriptives", options: {}, facts: { panels: 1, plots: [{ geoms: ["GeomRibbon"], x: "sales", y: "Density" }] }, variables: ["sales"] }, 1);
-	t(densityTitle.text.split("\n")[1], "Distribution of sales", "figure: variable names keep their spelling in suggested titles");
+	t(densityTitle.text.split("\n")[1], "Distribution of Sales", "figure: variable names in suggested titles are written as the tables write them");
+	var tidyTitle = buildAPAFigure({ title: "Mean TimeOfDay and drp: exam_score", plotName: "plot", analysisName: "Descriptives", options: {}, facts: { panels: 1, plots: [] }, variables: ["TimeOfDay", "drp", "exam_score", "x"] }, 1);
+	t(tidyTitle.text.split("\n")[1], "Mean Time of Day and drp: Exam Score", "figure titles: variable names tidied as the axes are, short unclear names kept as written");
+	t(_apaTidyVariableNames("x by TimeOfDay", ["x", "TimeOfDay", "Time"]), "x by Time of Day", "figure titles: one-letter names and names inside longer ones are left alone");
+	var quoted = buildAPAFigure({ title: 'Scores "high" & low', plotName: "plot", analysisName: "Descriptives", options: {}, facts: { panels: 1, plots: [] }, variables: [], image: { src: "data:image/png;base64,AAAA\"x", widthIn: 5, heightIn: 3.75 } }, 1);
+	var quotedImg = new DOMParser().parseFromString(quoted.html, "text/html").querySelector("img");
+	t(quotedImg.getAttribute("alt") + " | " + quotedImg.attributes.length + " | " + (quoted.html.indexOf('alt="Scores "') === -1), 'Scores "High" & Low | 5 | true', "figure: quotes in the title can't leave the alt attribute");
+	t(_apaAttribute("a\"b'c<d&"), "a&quot;b&#39;c&lt;d&amp;", "apa: attribute values escape both quotes");
+	t(_apaPlain('Title<img src="x" onerror="alert(1)">'), "Title", "apa: plain text from HTML without loading or running anything");
 	var two = buildAPAFigure({ title: "Correlation plot", plotName: "matrixPlot", analysisName: "Descriptives", options: { variables: { value: ["sales", "adverts"] } }, facts: { panels: 4, plots: [] }, variables: ["adverts", "sales"] }, 1);
-	t(two.text.split("\n")[1], "Correlation Between sales and adverts", "figure: two variables, in the plot's order");
+	t(two.text.split("\n")[1], "Correlation Between Sales and Adverts", "figure: two variables, in the plot's order");
 	var oneTitle = buildAPAFigure({ title: "", plotName: "ttestDescriptives_plots_Difference", analysisName: "TTestOneSample", options: { testValue: 16, descriptivesPlotCiLevel: 0.95 }, facts: { panels: 1, plots: [{ geoms: ["GeomPoint"], x: null, y: "Difference" }] }, variables: ["Difference"] }, 1);
 	t(oneTitle.text.split("\n")[1], "Mean Difference Compared With the Test Value of 16", "figure: one-sample plot title");
 	var pairTitle = buildAPAFigure({ title: "Moon - Other", containerTitles: ["Descriptives", "Descriptives Plots"], plotName: "ttestDescriptives_plots_Moon - Other", analysisName: "TTestPairedSamples", options: {}, facts: { panels: 1, plots: [{ geoms: ["GeomPoint"], x: null, y: null }] }, variables: ["Moon", "Other"] }, 1);
@@ -1139,11 +1147,11 @@ function test_buildAPAFigure() {
 	var oneRain = buildAPAFigure({ title: "", plotName: "ttestDescriptives_plotsRainCloud_Difference", analysisName: "TTestOneSample", options: { testValue: 16 }, facts: { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomPolygon", "GeomBoxplot", "GeomHline"], x: null, y: "Difference" }] }, variables: ["Difference"] }, 1);
 	t(oneRain.text.split("\n")[1], "Distribution of Difference", "figure: a one-sample raincloud is a distribution");
 	var marginalTitle = buildAPAFigure({ title: "", plotName: "Container_marginalPlotsContainer_adverts", analysisName: "RegressionLinear", options: { dependent: "sales" }, facts: { panels: 1, plots: [{ geoms: ["GeomLine"], x: "adverts", y: "sales" }] }, variables: ["adverts", "sales"] }, 1);
-	t(marginalTitle.text.split("\n")[1] + " | " + (note(marginalTitle).indexOf("The line shows predicted values of sales, with the other predictors held at their means.") !== -1), "Predicted sales by adverts | true", "figure: marginal plots show predictions");
+	t(marginalTitle.text.split("\n")[1] + " | " + (note(marginalTitle).indexOf("The line shows predicted values of sales, with the other predictors held at their means.") !== -1), "Predicted Sales by Adverts | true", "figure: marginal plots show predictions");
 	var qqNote = buildAPAFigure({ title: "", plotName: "modelContainer_residualsQQPlot", analysisName: "RegressionLinear", options: { dependent: "sales" }, facts: { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomLine"], x: "Theoretical Quantiles", y: "Observed Quantiles" }] }, variables: [] }, 1);
 	t(note(qqNote).indexOf("The diagonal line shows where") !== -1, true, "figure: the Q-Q diagonal explained");
 	var matrix = buildAPAFigure({ title: "Correlation plot", plotName: "matrixPlot", analysisName: "Descriptives", options: {}, facts: { panels: 9, plots: [] }, variables: ["sales", "adverts", "airplay"] }, 1);
-	t(matrix.text.split("\n")[1], "Correlations Among sales, adverts, and airplay", "figure: correlation matrix title lists the variables");
+	t(matrix.text.split("\n")[1], "Correlations Among Sales, Adverts, and Airplay", "figure: correlation matrix title lists the variables");
 	// Lists from R's JSON writer that aren't arrays: a jaspGraphsPlot's named subplots become an object, a list of one a bare value
 	var named = buildAPAFigure({ title: "x1 - y1", containerTitles: ["Descriptives Plots"], plotName: "modelContainer_descriptivePlotsContainer_x1 - y1", analysisName: "RegressionLinear",
 		options: { descriptivePlotErrorBar: true, descriptivePlotErrorBarType: "ci", descriptivePlotCiLevel: 0.95 },
@@ -1168,7 +1176,7 @@ function test_buildAPAFigure() {
 		&& note(priorPost).indexOf("The pie chart shows the posterior probability of each hypothesis") !== -1, true, "figure kinds: prior and posterior lines, the credible interval from the image, the pie");
 	t(priorPost.todo.indexOf("say what the error bars show") + " | " + (note(priorPost).indexOf("confidence interval") !== -1), "-1 | false", "figure kinds: a Bayesian interval is a credible interval, with no error-bar to-do");
 	t(note(priorPost).indexOf("BF₀₋ = Bayes factor in favour of the null hypothesis over a negative effect; BF₋₀ = Bayes factor in favour of a negative effect over the null hypothesis; CI = credible interval.") !== -1, true, "figure abbreviations: signed Bayes factors from plotmath, and CI as a credible interval, in the order they appear");
-	t(priorPost.text.split("\n")[1], "Prior and Posterior Distributions of Effect Size δ for CriticalRecall", "figure titles: prior and posterior plots titled by kind, for their variable");
+	t(priorPost.text.split("\n")[1], "Prior and Posterior Distributions of Effect Size δ for Critical Recall", "figure titles: prior and posterior plots titled by kind, for their variable");
 
 	var pdf = buildAPAFigure({ title: "", containerTitles: ["Probability Density Function"], plotName: "plotPDF_pdfPlot", analysisName: "LDgaussianunivariate", options: {},
 		facts: { panels: 1, plots: [{ geoms: ["GeomFunction", "GeomArea", "GeomText", "GeomSegment", "GeomLinerange", "GeomJaspPoint", "GeomRangeFrame"], x: null, y: "Density", text: ["0.08"] }] } }, 1);
@@ -1381,7 +1389,7 @@ function test_buildAPAFigure() {
 	t(month.text.split("\n")[1].indexOf("August") !== -1, true, "figure titles: a panel's label from the plot name keeps neighbouring titles apart");
 	var binom = buildAPAFigure({ title: "", containerTitles: ["Inferential Plots", "contBinom - 0"], plotName: "inferentialPlots_contBinom - 0_contBinom0priorposterior", analysisName: "BinomialTestBayesian", options: {},
 		facts: { panels: 1, plots: [{ geoms: ["GeomJaspLine", "GeomPoint", "GeomErrorbar"], x: "paste(\"Population Proportion\", ~theta)", y: "Density" }] }, variables: ["contBinom"] }, 1);
-	t(binom.text.split("\n")[1], "Prior and Posterior Distributions of Population Proportion θ for contBinom - 0", "figure titles: a variable name isn't split, and the level stays in the title");
+	t(binom.text.split("\n")[1], "Prior and Posterior Distributions of Population Proportion θ for Cont Binom - 0", "figure titles: a variable name is split as tables split it, and the level stays in the title");
 	t(apaTidyLabel("Inferential Plots: contBinom - 0", true, ["contBinom"]).text, "Inferential plots: contBinom - 0", "apa: a known variable name isn't split at its capitals");
 	var postLine = _apaSuggestFigureTitle({ plots: [{ geoms: ["GeomLine", "GeomSegment"], x: "Population Misstatement", y: "Density" }] });
 	t(postLine, null, "figure titles: a density curve of a prior isn't 'Distribution of' the parameter");

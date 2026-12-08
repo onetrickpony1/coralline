@@ -945,11 +945,17 @@ function _apaEscape(text) {
 		.replace(/>/g, "&gt;");
 }
 
+function _apaAttribute(text) {
+	// Text for an attribute value in double or single quotes
+	return _apaEscape(text).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+}
+
 function _apaPlain(html) {
-	// HTML fragment to plain text, keeping subscripts glued to their symbol (p<sub>bonf</sub> -> pbonf)
-	let div = document.createElement("div");
-	div.innerHTML = html === undefined || html === null ? "" : String(html);
-	return div.textContent.replace(/ /g, " ").replace(/\s+/g, " ").trim();
+	// HTML fragment to plain text, keeping subscripts glued to their symbol (p<sub>bonf</sub> -> pbonf). Parsed in a
+	// template, which is inert: titles come from the file, and an <img onerror> in one must not run.
+	let template = document.createElement("template");
+	template.innerHTML = html === undefined || html === null ? "" : String(html);
+	return template.content.textContent.replace(/ /g, " ").replace(/\s+/g, " ").trim();
 }
 
 function _apaLabel(cell) {
@@ -1459,6 +1465,28 @@ function apaTidyLabel(text, isFirst, keep) {
 			return space + word.charAt(0).toUpperCase() + word.slice(1);
 		});
 	return { text: prefix + text, unclear: unclear };
+}
+
+function _apaUnclearName(name) {
+	// A short name without vowels ("drp"): an abbreviation only the student can write out (as in apaTidyLabel)
+	return /^[a-zà-ÿ][a-zà-ÿ'-]*$/.test(name) && !/[aeiouyà-ÿ]/.test(name) && name.length <= 5;
+}
+
+function _apaTidyVariableNames(text, variables) {
+	/**
+	 * The data's variable names in a figure title written as the tables write them, in title case, so the title uses
+	 * the same words as the axes (APA 7, 7.28): "Mean TimeOfDay" -> "Mean Time of Day", "exam_score" -> "Exam Score".
+	 * Short names without vowels ("drp") stay as written.
+	 */
+	let names = (variables || []).filter(function (v) { return typeof v === "string" && v.length >= 2 && !_apaUnclearName(v); })
+		.sort(function (a, b) { return b.length - a.length; });
+	let held = [];
+	for (let name of names)
+		text = text.replace(new RegExp("(^|[^\\p{L}\\p{N}_\uE000])" + name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=$|[^\\p{L}\\p{N}_\uE001])", "gu"), function (all, before) {
+			held.push(apaTitleCase(apaTidyLabel(name, false).text));
+			return before + "\uE000" + (held.length - 1) + "\uE001";
+		});
+	return text.replace(/\uE000(\d+)\uE001/g, function (all, i) { return held[+i]; });
 }
 
 function _apaHighlightWords(cell, words) {
@@ -3511,7 +3539,10 @@ function buildAPAFigure(info, figureNumber) {
 	if (!(info.title || "").trim() && /^[A-Z][a-z]+( [A-Za-z0-9]+)*$/.test(lastName) && variables.indexOf(lastName) === -1 && parts.join(" ").indexOf(lastName) === -1)
 		parts.push(lastName);
 	let raw = parts.join(": ");
-	let title = apaTitleCase(apaTidyLabel(raw, true, variables).text).replace(/\bT-Test\b/g, "t Test");
+	// variable names tidied like the axes (keeping only the names that can't be guessed as written)
+	let title = apaTitleCase(apaTidyLabel(_apaTidyVariableNames(raw, variables), true, variables.filter(_apaUnclearName)).text).replace(/\bT-Test\b/g, "t Test");
+	for (let name of variables.filter(_apaUnclearName))  // title case gave them a capital: they stay as written
+		title = title.replace(new RegExp("(^|[^\\p{L}\\p{N}_])" + name.charAt(0).toUpperCase() + name.slice(1).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(?=$|[^\\p{L}\\p{N}_])", "gu"), "$1" + name);
 	let titleHtml = _apaEscape(title);
 	let namesVariable = variables.some(function (v) { return v && new RegExp("(^|\\W)" + v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "(\\W|$)", "i").test(raw); });
 	// Titles made of JASP's section names around a variable ("Descriptives: Descriptives Plots: Mischief") say little:
@@ -3520,6 +3551,8 @@ function buildAPAFigure(info, figureNumber) {
 	let meaningful = (info.containerTitles || []).concat(info.title ? [info.title] : []).map(_apaPlain).filter(function (t) { return t.trim() !== "" && !generic.test(t.trim()); });
 	let onlyNames = meaningful.length > 0 && meaningful.every(function (t) { return variables.indexOf(t.trim()) !== -1 || /^\S+ - \S+$/.test(t.trim()); });
 	let suggested = _apaFigureTitleFromKind(info) || _apaSuggestFigureTitle(info.facts, info);
+	if (suggested)
+		suggested = _apaTidyVariableNames(suggested, variables);
 	if (namesVariable && onlyNames && suggested)
 		namesVariable = false;
 	if (!namesVariable || raw.trim() === "") {
@@ -3627,7 +3660,7 @@ function buildAPAFigure(info, figureNumber) {
 	let image = info.image || {};
 	let w = image.widthIn || 5, h = image.heightIn || 3.75;
 	let px = function (inches) { return Math.round(inches * 96); };
-	let img = '<img src="' + _apaEscape(image.src || "") + '" width="' + px(w) + '" height="' + px(h) + '" style="width: ' + w.toFixed(2) + 'in; height: ' + h.toFixed(2) + 'in;" alt="' + _apaEscape(title) + '">';
+	let img = '<img src="' + _apaAttribute(image.src || "") + '" width="' + px(w) + '" height="' + px(h) + '" style="width: ' + w.toFixed(2) + 'in; height: ' + h.toFixed(2) + 'in;" alt="' + _apaAttribute(title) + '">';
 
 	// Wider than a portrait page's text (6.27 in): the figure keeps its size, so its text stays readable, and a
 	// reminder asks for a landscape page, as for tables. Wider than a landscape page's text (9 in): a reminder

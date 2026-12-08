@@ -3,12 +3,25 @@ apaVariables <- character()   # the data's column names, set by figures.R: title
 # APA 7 touches on a finished JASP plot (ggplot or jaspGraphsPlot), applied after the rerun.
 apaFamily <- "Liberation Sans"
 minorWords <- c("a","an","and","as","at","but","by","for","if","in","nor","of","off","on","or","per","so","the","to","up","via","vs.","vs","yet")
-# Math functions keep their lower case in titles: "log(Frequency)", plotmath sin^-1 * sqrt(x)
+# Math functions keep their lower case in titles: "log(Income Level)", plotmath sin^-1 * sqrt(x)
 mathFunctions <- c("sin", "cos", "tan", "asin", "acos", "atan", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh",
   "log", "ln", "lg", "exp", "sqrt", "logit", "probit", "cloglog")
-mathFunctionWord <- paste0("^[(\\[]*(", paste(mathFunctions, collapse = "|"), ")[(^_]")
+mathFunctionWord <- paste0("^([(\\[]*(?:", paste(mathFunctions, collapse = "|"), ")[(^_])(.*)$")
+# Statistic abbreviations keep their case anywhere (APA 6.44, Table 6.5); unit symbols keep it in brackets,
+# "(ms)", "(mg/L)" (APA 6.27, 6.28), where a word that happens to be a unit ("min" and max) can't be meant
+statAbbreviations <- c("df", "sd", "se", "ns", "mdn", "SD", "SE", "Mdn")
+unitSymbols <- c("ms", "s", "sec", "min", "h", "hr", "hrs", "d", "wk", "mo", "yr", "yrs", "kg", "g", "mg", "µg", "μg",
+  "ng", "lb", "lbs", "oz", "km", "m", "cm", "mm", "nm", "µm", "μm", "ft", "L", "l", "mL", "ml", "dL", "dl", "µL",
+  "μL", "Hz", "hz", "kHz", "khz", "MHz", "dB", "db", "bpm", "rpm", "mmHg", "mol", "mmol", "µmol", "μmol", "cal",
+  "kcal", "kJ", "J", "ppm", "ppb", "mV", "µV", "μV", "V", "W", "kW", "Pa", "kPa", "px", "pt", "°C", "°F", "%")
+# Single letters that are statistics: in a hyphenated word they keep their case ("k-Means", "n-Back"), other letters
+# are plain parts ("X-Ray", "E-Mail"). With these nouns APA drops the hyphen: "t Test", "p Value", "z Score"
+# (Table 6.1, Table 7.8, Figure 7.18), as table.js writes "t Test" in titles.
+statLetters <- c("t", "p", "z", "F", "r", "R", "d", "n", "N", "M", "b", "B", "g", "k", "W", "U", "H", "Q", "V", "f", "q")
+statNouns <- c("test", "tests", "value", "values", "score", "scores", "statistic", "statistics", "distribution",
+  "distributions", "ratio", "ratios")
 apaTitleCase <- function(s, keepNames = apaVariables) {
-  if (!is.character(s) || length(s) != 1 || !nzchar(trimws(s))) return(s)
+  if (!is.character(s) || length(s) != 1 || is.na(s) || !nzchar(trimws(s))) return(s)
   # spaces at the ends stay (in plotmath they separate the parts: paste("Mean of the ", italic(x)))
   # (regmatches, not sub: "." skips line breaks, so sub("^.*?(\\s*)$", ...) gave a wrapped title back whole, doubled)
   lead <- regmatches(s, regexpr("^\\s*", s)); trail <- regmatches(s, regexpr("\\s*$", s))
@@ -23,22 +36,39 @@ apaTitleCase <- function(s, keepNames = apaVariables) {
     if (n <= length(w)) for (k in seq_len(length(w) - n + 1))
       if (identical(gsub("[^[:alnum:] $()%-]", "", w[k:(k + n - 1)]), vw) || identical(w[k:(k + n - 1)], vw)) keep[k:(k + n - 1)] <- TRUE
   }
-  cap <- function(x) sub("^([(\\[\"']*)(\\p{Ll})", "\\1\\U\\2", x, perl = TRUE)   # also after a bracket: "(one-sided)"
-  for (i in seq_along(w)) {
-    x <- w[i]
-    if (keep[i]) next
-    if (grepl("[A-Z].*[A-Z]|[0-9_]", x) || grepl("^[(\\[\"']*[a-z]+[A-Z]", x)) next   # acronyms, codes, camelCase names stay
-    if (grepl(mathFunctionWord, x)) next                                      # log(Frequency), exp(x), sin^-1
-    afterColon <- i > 1 && grepl(":$", w[i - 1])
-    if (tolower(x) == "a" && (i == 1 || afterColon)) { w[i] <- "A"; next }   # the article, not a symbol
-    if (nchar(gsub("[^A-Za-z]", "", x)) <= 1) next                          # symbols: n and N, z, x mean different things
-    if (i > 1 && !afterColon && tolower(x) %in% minorWords) { w[i] <- tolower(x); next }
-    # each part of a hyphenated word ("Self-Esteem"), minor words inside it too only when they are long (APA: 4+ letters)
+  open <- "^[(\\[{\"'‘“]*"
+  # (also after a bracket: "(one-sided)"; Greek letters are symbols and keep their case)
+  cap <- function(x) sub("^([(\\[{\"'‘“]*)(?!\\p{Greek})(\\p{Ll})", "\\1\\U\\2", x, perl = TRUE)
+  # one word; `minor` says whether a minor word here goes to lower case
+  one <- function(x, first, minor) {
+    # t-test -> t Test, p-values -> p Values
+    st <- regmatches(x, regexec(paste0("^(", substr(open, 2, nchar(open)), ")([A-Za-z])-(\\p{L}+)(.*)$"), x, perl = TRUE))[[1]]
+    if (length(st) && (st[3] %in% statLetters || st[3] %in% c("T", "P", "Z")) && tolower(st[4]) %in% statNouns)
+      return(paste0(st[2], if (st[3] %in% c("T", "P", "Z")) tolower(st[3]) else st[3], " ", cap(st[4]), st[5]))   # T-Test -> t Test, as table.js
+    if (grepl("[A-Z].*[A-Z]|[0-9_]", x) || grepl(paste0(open, "\\p{Ll}+\\p{Lu}"), x, perl = TRUE)) return(x)   # acronyms, codes, camelCase names stay
+    # log(income Level): the function stays, its argument is a word of its own
+    m <- regmatches(x, regexec(mathFunctionWord, x, perl = TRUE))[[1]]
+    if (length(m)) return(paste0(m[2], if (nzchar(m[3])) one(m[3], FALSE, FALSE) else ""))
+    core <- gsub("^[(\\[{\"'‘“]+|[)\\]}\"'’”.,:;!?]+$", "", x, perl = TRUE)
+    if (core %in% statAbbreviations) return(x)                                            # df, sd, SE
+    bracketed <- grepl("^[(\\[]|[)\\]][.,:;]*$", x, perl = TRUE)
+    if (bracketed && nzchar(core) && all(strsplit(core, "/", fixed = TRUE)[[1]] %in% unitSymbols)) return(x)   # (ms), (mg/L)
+    if (grepl("^[(\\[].*[)\\]][.,:;]*$", x, perl = TRUE) && core %in% mathFunctions) return(x)   # (sqrt), [log]
+    if (first && tolower(x) == "a") return("A")                                           # the article, not a symbol
+    if (nchar(gsub("[^\\p{L}]|\\p{Greek}", "", x, perl = TRUE)) <= 1) return(x)                     # symbols: n and N, z, x mean different things
+    if (!first && minor && tolower(core) %in% minorWords) return(tolower(x))                # also in brackets: "(per cent)"
+    # each part of a hyphenated word ("Self-Esteem"), minor words inside it too only when they are long (APA: 4+ letters);
+    # a statistic letter keeps its case (k-Means)
     parts <- strsplit(x, "-", fixed = TRUE)[[1]]
-    # (a part of one letter is a statistic and keeps its case: p-value, t-test, z-score)
-    w[i] <- paste(vapply(seq_along(parts), function(k)
-      if ((k > 1 && tolower(parts[k]) %in% minorWords) || nchar(gsub("[^A-Za-z]", "", parts[k])) <= 1) parts[k] else cap(parts[k]), ""),
-      collapse = "-")
+    paste(vapply(seq_along(parts), function(k) {
+      pk <- parts[k]; letters1 <- gsub("[^\\p{L}]", "", pk, perl = TRUE)
+      if ((k > 1 && tolower(pk) %in% minorWords) || (nchar(letters1) == 1 && letters1 %in% statLetters) || !nzchar(letters1)) pk else cap(pk)
+    }, ""), collapse = "-")
+  }
+  for (i in seq_along(w)) {
+    if (keep[i]) next
+    afterColon <- i > 1 && grepl(":$", w[i - 1])
+    w[i] <- one(w[i], i == 1 || afterColon, TRUE)
   }
   paste0(lead, paste0(w, c(seps, ""), collapse = ""), trail)
 }
@@ -266,12 +296,18 @@ builtScale <- function(built, a) tryCatch(if (a %in% c("x", "y")) built$layout[[
 unclearName <- function(v) grepl("^[a-z]{1,5}$", v) && !grepl("[aeiouy]", v)
 apaTidyName <- function(v) {
   if (unclearName(v)) return(v)
-  # identifiers with underscores or dots, but not decimals (1.5) or initials ("A.")
-  v <- gsub("(?<=[A-Za-z0-9])[_.]+(?=[A-Za-z])", " ", v, perl = TRUE)
-  # camelCase and PascalCase, but not names such as McDonald or MacKinnon
+  # a unit at the end goes in brackets, as APA writes units in axis titles (6.27): "height_cm" -> "height (cm)"
+  units <- unitSymbols[nchar(unitSymbols) >= 2 & grepl("^\\p{L}+$", unitSymbols, perl = TRUE)]
+  v <- sub(paste0("^(.*\\p{L}.*)[_.](", paste(units, collapse = "|"), ")$"), "\\1 (\\2)", v, perl = TRUE)
+  # identifiers with underscores or dots, as table.js's apaTidyLabel: "exam_score_2" -> "exam score 2", but names with
+  # a decimal ("Score.1", "v1.5") stay whole
+  id <- "\\p{L}[\\p{L}\\p{N}]*(?:[_.][\\p{L}\\p{N}]+)+"
+  m <- gregexpr(paste0("(?<![\\p{L}\\p{N}_.])", id, "(?![\\p{L}\\p{N}_])"), v, perl = TRUE)
+  regmatches(v, m) <- list(vapply(regmatches(v, m)[[1]], function(x) if (grepl("\\.\\d", x, perl = TRUE)) x else gsub("[_.]+", " ", x), ""))
+  # camelCase and PascalCase ("naïveScore"), but not names such as McDonald or MacKinnon
   words <- strsplit(v, " ", fixed = TRUE)[[1]]
-  words <- vapply(words, function(w) if (grepl("^[A-Za-z][a-z]+([A-Z][a-z]+)+$", w) && !grepl("^Ma?c[A-Z]", w))
-    gsub("([a-z])([A-Z])", "\\1 \\2", w) else w, "", USE.NAMES = FALSE)
+  words <- vapply(words, function(w) if (grepl("^\\p{L}\\p{Ll}+(\\p{Lu}\\p{Ll}+)+$", w, perl = TRUE) && !grepl("^Ma?c\\p{Lu}", w, perl = TRUE))
+    gsub("(\\p{Ll})(\\p{Lu})", "\\1 \\2", w, perl = TRUE) else w, "", USE.NAMES = FALSE)
   paste(words, collapse = " ")
 }
 # Axis and legend titles: JASP's label still holds the encoded column name (decoded only when the plot is drawn),
@@ -889,7 +925,8 @@ apaGgplot <- function(p, changes) {
       p$layers[[i]]$aes_params$family <- partFamily(glyphs, list(bl, p$layers[[i]]$aes_params$label))
     }
   }
-  show <- function(v) if (is.character(v)) v else paste(deparse(v), collapse = " ")
+  # (JASP's encoded names decoded, as the plot shows them)
+  show <- function(v) if (is.character(v)) unname(get0(".decodeColNamesLax", envir = globalenv(), ifnotfound = identity)(v)) else paste(deparse(v), collapse = " ")
   for (a in c("x", "y", "colour", "fill", "shape", "linetype")) {
     what <- if (a %in% c("x", "y")) "axis title" else "legend title"
     old <- p$labels[[a]]
@@ -1726,7 +1763,7 @@ apaTitleCaseAny <- function(x) {
     }
     if (is.symbol(e)) {
       nm <- as.character(e)
-      if (!grepl("^[A-Za-z]{2,}$", nm) || tolower(nm) %in% c(plotmathNames, mathFunctions) || nm %in% apaVariables) { if (nzchar(nm)) first <<- FALSE; return(e) }
+      if (!grepl("^[A-Za-z]{2,}$", nm) || tolower(nm) %in% plotmathNames || nm %in% apaVariables) { if (nzchar(nm)) first <<- FALSE; return(e) }
       out <- if (!first && tolower(nm) %in% minorWords) tolower(nm) else paste0(toupper(substr(nm, 1, 1)), substr(nm, 2, nchar(nm)))
       first <<- FALSE
       return(as.symbol(out))
@@ -1734,7 +1771,11 @@ apaTitleCaseAny <- function(x) {
     if (is.call(e)) {
       f <- as.character(e[[1]])[1]
       # the arguments of a call; the function name itself stays (italic, hat, ...)
-      if (length(e) > 1) for (k in 2:length(e)) if (!is.null(e[[k]])) e[[k]] <- walk(e[[k]])
+      # (a math function as the base of a power stays: sin^-1; as a word of its own it is a word: log ~ "odds")
+      if (length(e) > 1) for (k in 2:length(e)) if (!is.null(e[[k]])) {
+        if (k == 2 && identical(f, "^") && is.symbol(e[[2]]) && as.character(e[[2]]) %in% mathFunctions) { first <<- FALSE; next }
+        e[[k]] <- walk(e[[k]])
+      }
       return(e)
     }
     e
