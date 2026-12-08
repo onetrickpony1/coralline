@@ -8,7 +8,7 @@ Coralline opens a saved [JASP](https://jasp-stats.org) file and turns every resu
 
 **Windows** (10 or 11): download [install.cmd](https://github.com/onetrickpony1/coralline/releases/latest/download/install.cmd) and double-click it. Windows warns about apps from small developers that few people have downloaded yet: choose **Run** (or **More info**, then **Run anyway**). Run it again whenever you want to update.
 
-**Mac:** download [coralline-install-mac.zip](https://github.com/onetrickpony1/coralline/releases/latest/download/coralline-install-mac.zip), open it, then right-click **install.command** and choose **Open** (a double-click is blocked the first time for apps from outside the App Store). Run it again to update.
+**Mac:** download [coralline-install-mac.zip](https://github.com/onetrickpony1/coralline/releases/latest/download/coralline-install-mac.zip), open it, then right-click **install.command** and choose **Open** (a double-click is blocked the first time for apps from outside the App Store). On macOS 15 or newer that is blocked too: after the warning, open **System Settings › Privacy & Security** and click **Open Anyway** next to install.command. Run it again to update.
 
 **Linux**, or from Terminal on a Mac: paste this line and press Return. Run it again to update.
 
@@ -24,11 +24,11 @@ powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/one
 
 - Windows: Coralline goes in `%LOCALAPPDATA%\Programs\coralline`, with a Start menu entry.
 - Linux: Coralline goes in `~/.local/share/coralline`, with an app menu entry and the `coralline` command in `~/.local/bin`. It needs WebKitGTK 4.1 (`libwebkit2gtk-4.1-0` on Debian and Ubuntu, `webkit2gtk4.1` on Fedora, `webkit2gtk-4.1` on Arch); the installer tells you if it's missing.
-- macOS: installed like on Linux, started with `coralline`.
+- macOS: installed in `~/.local/share/coralline` like on Linux, but with no Launchpad or Applications entry yet. Start it from Terminal with `~/.local/bin/coralline` (or `coralline` if `~/.local/bin` is in your PATH).
 
 **Which JASP version**
 
-- **Tables:** Coralline reads `.jasp` files saved by JASP 0.97 or newer. It's tested with files from JASP 0.97, 0.97.1, 0.98 and 0.98.1. Files from older versions may work but aren't tested. You don't need JASP installed to copy tables.
+- **Tables:** Coralline reads `.jasp` files saved by JASP 0.97 or newer. It's tested with files from JASP 0.97, 0.97.1, 0.98 and 0.98.1. Files from JASP 0.95 and 0.96 are read too, but fewer of them have been tried. Older files may work but aren't tested. You don't need JASP installed to copy tables.
 - **Figures** (plots as APA figures): Linux only for now, with JASP installed from [Flathub](https://flathub.org/apps/org.jaspstats.JASP). It's tested with JASP 0.98.1 and 0.99.0. Coralline reruns your analyses in that JASP to redraw the plots. On Windows and Mac, and without JASP, you get the tables only.
 
 ## Before you use it
