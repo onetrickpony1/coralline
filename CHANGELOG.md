@@ -41,6 +41,9 @@
 - **Text in a scale variable is missing in the sample size**, as it is in JASP's analysis (for example "unknown" in an age column that was changed to Scale).
 - **Meta-analyses count only the studies the analysis uses:** a study missing a moderator, the clustering, subgroup or study-level variable, or the standard error of PET-PEESE, WAAP-WLS, selection models or penalized meta-analysis no longer counts towards the number of studies and the total N.
 - **Mixed models give the number of participants as N** (the levels of the random-effects grouping factor), not the number of rows. With more than one grouping factor there is no N from the data.
+- **Participants and clusters are counted by their label**, as JASP counts groups: two codes with the same label are one participant (or one study in a clustered meta-analysis).
+- **A standalone forest plot counts every study with an effect size**, as JASP draws it, not only those with every other variable filled in.
+- **A value column with leftover labels** (JASP's "has labels" switched off) is counted by its values, both in the sample size and in redrawn figures.
 - **One-sample t tests with missing values** get the range of N, as the other t tests do, instead of "sample sizes differ".
 - **SEM, factor analyses and PCA on a covariance matrix** take N from the sample size you typed, not from the matrix's rows.
 - **File names that aren't UTF-8** no longer crash Coralline at start (`coralline FILE`, `--json`, opening from the file manager).

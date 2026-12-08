@@ -270,11 +270,9 @@ impl Data {
                 "\"{column}\" IS NOT NULL AND NOT (typeof(\"{column}\") = 'text' AND \"{column}\" IN ({empties})){numbers}{numbers_only}"
             );
         }
-        let coded = self.categorical.contains(column)
-            || self
-                .connection
-                .query_row("SELECT EXISTS (SELECT 1 FROM Labels WHERE columnId = ?1)", [id], |r| r.get::<_, bool>(0))
-                .unwrap_or(false);
+        // codes only when the column holds them (Columns.hasLabels): leftover labels of a value column mean nothing
+        let labelled = self.labelled.contains(column);
+        let coded = self.categorical.contains(column) || labelled;
         let no_level = if coded {
             format!(" AND (\"{column}\" <> -1 OR EXISTS (SELECT 1 FROM Labels WHERE columnId = {id} AND value = -1))")
         } else {
@@ -289,10 +287,14 @@ impl Data {
                 numbers.join(", ")
             )
         };
+        let empty_label = if labelled {
+            format!(" AND \"{column}\" NOT IN (SELECT value FROM Labels WHERE columnId = {id} AND (label IN ({empty_labels}){number_labels}))")
+        } else {
+            String::new()
+        };
         format!(
             "\"{column}\" IS NOT NULL AND \"{column}\" <> {MISSING_INT} \
-             AND NOT (typeof(\"{column}\") = 'text' AND \"{column}\" IN ({empties})) \
-             AND \"{column}\" NOT IN (SELECT value FROM Labels WHERE columnId = {id} AND (label IN ({empty_labels}){number_labels})){no_level}{numbers_only}"
+             AND NOT (typeof(\"{column}\") = 'text' AND \"{column}\" IN ({empties})){empty_label}{no_level}{numbers_only}"
         )
     }
 
@@ -406,8 +408,19 @@ impl Data {
         if let Some(filter) = &self.filter {
             conditions.push(format!("\"{filter}\" = 1"));
         }
+        // Codes are groups by their label's text: JASP makes codes that share a label one level (Column::dataAsRLevels).
+        // A label stored empty repeats its number, so the number is the text then.
+        let group = if self.labelled.contains(column) {
+            let id = self.columns.iter().find(|(_, s, _)| s == column).map_or(-1, |(_, _, id)| *id);
+            format!(
+                "COALESCE((SELECT CASE WHEN label <> '' THEN 'l' || label ELSE 'v' || CAST(trim(originalValueJson, ' \"' || char(10)) AS REAL) END \
+                 FROM Labels WHERE columnId = {id} AND value = \"{column}\" LIMIT 1), 'c' || \"{column}\")"
+            )
+        } else {
+            format!("\"{column}\"")
+        };
         self.connection.query_row(
-            &format!("SELECT COUNT(DISTINCT \"{column}\") FROM \"{}\" WHERE {}", self.table, conditions.join(" AND ")),
+            &format!("SELECT COUNT(DISTINCT {group}) FROM \"{}\" WHERE {}", self.table, conditions.join(" AND ")),
             [],
             |r| r.get(0),
         )
@@ -436,7 +449,9 @@ impl Data {
         }
         // Prediction model performance (metamisc) drops no rows itself: it works out each study's precision from
         // the standard error, the confidence interval or the event counts, whichever is there ("Based on 23 studies.")
-        if options.get("effectSizeCi").is_some() {
+        // The standalone forest plot (.fpStandaloneCheckData) drops no rows either: only a missing effect size leaves
+        // a study out of the plot. "visualizationType" is an option only it has.
+        if options.get("effectSizeCi").is_some() || options.get("visualizationType").is_some() {
             names = self.columns_in(options.get("effectSize")).into_iter().collect();
         }
         let labels = self.columns_in(options.get("studyLabels"));
@@ -969,6 +984,19 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn leftover_labels_of_a_value_column_mean_nothing() {
+        // hasLabels 0: the column holds values; a leftover "." label with code 2 doesn't make the value 2 missing
+        let (_dir, data) = db_098(
+            r#"INSERT INTO DataSets VALUES (1, '{"custom": true, "strings": ["."]}');
+             INSERT INTO Columns VALUES (1, 1, 'v', 'scale', NULL, 0);
+             INSERT INTO Labels VALUES (1, 1, 2, '.', '"."');
+             CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT, Column_1 NUM);
+             INSERT INTO DataSet_1 VALUES (1, 1, 1.0), (2, 1, 2.0), (3, 1, 3.0);"#,
+        );
+        assert_eq!(data.sample_size(&options(json!({ "types": ["scale"], "value": ["v"] }), None)), Some(SampleSize::N(3)));
+    }
+
+    #[test]
     fn text_in_a_variable_read_as_scale_is_missing() {
         // ages with "unknown": as labels (age) and as plain values (age2); "inf" is a number to JASP
         let (_dir, data) = db_098(
@@ -1016,6 +1044,10 @@ pub(crate) mod tests {
         let o = json!({ "effectSize": { "types": ["scale"], "value": "es" }, "effectSizeSe": { "types": ["scale"], "value": "se" },
             "effectSizeCi": { "types": [["scale", "scale"]], "value": [["year", "n"]] } });
         assert_eq!(data.sample_size(&o), Some(SampleSize::Meta { studies: Some(4), effects: None, total: None }));
+        // the standalone forest plot leaves out only studies without an effect size
+        let o = json!({ "effectSize": { "types": ["scale"], "value": "es" }, "effectSizeStandardError": { "types": ["scale"], "value": "se" },
+            "subgroup": { "types": ["nominal"], "value": "year" }, "visualizationType": "forest" });
+        assert_eq!(data.sample_size(&o), Some(SampleSize::Meta { studies: Some(4), effects: None, total: None }));
     }
 
     #[test]
@@ -1033,6 +1065,18 @@ pub(crate) mod tests {
             "randomVariables": { "types": ["nominal"], "value": ["subject"] } });
         assert_eq!(data.sample_size(&o), Some(SampleSize::Grouped { n: 3, observations: 5 }));
         assert_eq!(serde_json::to_value(data.sample_size(&o)).unwrap(), json!({ "n": 3, "observations": 5 }));
+        // two codes with the same label are one participant
+        let (_dir2, merged) = db_098(
+            r#"INSERT INTO DataSets VALUES (1, '{"custom": true, "strings": ["."]}');
+             INSERT INTO Columns VALUES (1, 1, 'subject', 'nominal', NULL, 1), (2, 1, 'score', 'scale', NULL, 0), (3, 1, 'num', 'nominal', NULL, 1);
+             INSERT INTO Labels VALUES (1, 1, 0, 's1', '"s1"'), (2, 1, 1, 's1', '"S1"'), (3, 1, 2, 's2', '"s2"'), (4, 3, 0, '', '1'), (5, 3, 1, '', '1.0'), (6, 3, 2, '', '2');
+             CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT, Column_1 INT, Column_2 NUM, Column_3 INT);
+             INSERT INTO DataSet_1 VALUES (1, 1, 0, 1.0, 0), (2, 1, 1, 2.0, 1), (3, 1, 2, 3.0, 2), (4, 1, 2, 4.0, 2);"#,
+        );
+        assert_eq!(merged.sample_size(&o), Some(SampleSize::Grouped { n: 2, observations: 4 }));
+        let mut by_number = o.clone();
+        by_number["randomVariables"] = json!({ "types": ["nominal"], "value": ["num"] });
+        assert_eq!(merged.sample_size(&by_number), Some(SampleSize::Grouped { n: 2, observations: 4 }), "1 and 1.0 are one level");
         // crossed grouping factors (participants and items): which holds the participants isn't known
         o["randomVariables"] = json!({ "types": ["nominal", "nominal"], "value": ["subject", "item"] });
         assert_eq!(data.sample_size(&o), None);

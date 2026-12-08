@@ -88,7 +88,8 @@ readJaspData <- function(jaspFile) {
     if (is.list(j)) as.character(unlist(j$strings)) else c("NaN", "nan", ".", "NA")
   })
   cf <- DBI::dbListFields(con, "Columns")
-  colInfo <- DBI::dbGetQuery(con, sprintf("SELECT id%s%s FROM Columns", if ("emptyValuesJson" %in% cf) ", emptyValuesJson" else "", if ("dropLevels" %in% cf) ", dropLevels" else ""))
+  colInfo <- DBI::dbGetQuery(con, sprintf("SELECT id%s%s%s FROM Columns", if ("emptyValuesJson" %in% cf) ", emptyValuesJson" else "", if ("dropLevels" %in% cf) ", dropLevels" else "",
+    if ("hasLabels" %in% cf) ", hasLabels" else ""))
   out  <- data.frame(row.names = seq_len(sum(keep)))
   for (i in seq_len(nrow(cols))) {
     id <- cols$id[i]; name <- cols$name[i]; type <- cols$columnType[i]
@@ -134,7 +135,10 @@ readJaspData <- function(jaspFile) {
       v <- codes[keep]
     } else {
       v <- num[keep]
-      if (nrow(l) == 0) {
+      # JASP 0.98 reads a column as label codes only when Columns.hasLabels says so (Column::hasLabels), whatever
+      # rows Labels has; files without the field: when it has labels (as data.rs)
+      codesStored <- if (!is.null(ci$hasLabels) && length(ci$hasLabels) && !is.na(ci$hasLabels[1])) ci$hasLabels[1] != 0 else nrow(l) > 0
+      if (!codesStored) {
         v[v == -2147483648] <- NA   # 0.98.1 keeps numbers on the missing-value list as values here
         out[[name]] <- v
         next

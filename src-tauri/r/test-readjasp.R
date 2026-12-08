@@ -126,6 +126,16 @@ check(d$age2, c(25, NA, NA), "text in a scale column without labels is missing")
 d <- readJaspData(makeJasp(naCols, naLabs, naSql, emptyValues = NA_character_))
 check(as.character(d$country), c("MT", NA, NA), "a file without a list uses JASP's default list")
 
+## 4c. Columns.hasLabels decides whether a column holds codes: leftover labels of a column without it don't count,
+##     and a column with it whose code has no label is missing
+hlCols <- rbind(column(1, "plain", "scale"), column(2, "coded", "scale")); hlCols$hasLabels <- c(0L, 1L)
+hlLabs <- idLabels(rbind(label(1, 0:1, "", c("100", "200")), label(2, 0:1, "", c("100", "200"))))
+d <- readJaspData(makeJasp(hlCols, hlLabs, c(
+  "CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT NOT NULL DEFAULT 1, Column_1 NUM NULL, Column_2 NUM NULL)",
+  "INSERT INTO DataSet_1 VALUES (1, 1, 0, 0), (2, 1, 1, 1), (3, 1, 7.5, 2)")))
+check(d$plain, c(0, 1, 7.5), "hasLabels 0: the stored numbers are the values, leftover labels or not")
+check(d$coded, c(100, 200, NA), "hasLabels 1: codes through their labels, a code without a label is missing")
+
 ## 5. A real 0.96 file from JASP's own examples (jaspRegression, AGPL), when a copy of the module sources is there
 ex <- file.path(Sys.getenv("HOME"), "Apps/jAPAsp/scratch/figcorpus/upstream/jaspRegression/examples/Titanic.jasp")
 if (file.exists(ex)) {
