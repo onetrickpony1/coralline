@@ -788,6 +788,13 @@ apaContrast <- function(p, built, changes) {
     # the layers that draw this aesthetic; groups that also differ in shape or line type are told apart already
     uses <- aesLayers(built$plot$layers, a)
     if (!length(uses)) next
+    # colour that tells no groups apart is left as JASP drew it (D4 is about colour that does; A9, D5: no shading
+    # without a meaning): every group in one colour (JASP's one-colour box plots), or groups the x axis already
+    # names with no legend for the colour
+    if (length(unique(toupper(cols))) == 1) next
+    th <- tryCatch(ggplot2:::plot_theme(p), error = function(e) NULL)
+    noLegend <- identical(tryCatch(th$legend.position, error = function(e) NULL), "none") || identical(bs$guide, "none") || inherits(bs$guide, "GuideNone")
+    if (noLegend && identical(aesVariable(built$plot$layers, a), aesVariable(built$plot$layers, "x"))) next
     # groups named by text in the plot (ML's data split: "Train: 96" on its bar) are labelled directly, and text
     # drawn on a fill needs the fill light
     if (a == "fill" && any(vapply(built$plot$layers, function(l) grepl("Text|Label", class(l$geom)[1]), FALSE))) next

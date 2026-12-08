@@ -688,6 +688,13 @@ invisible(apaPlot(fw))
 check(grDevices::dev.cur(), c("null device" = 1L), "apaPlot leaves no device open")
 # with a device already open, apaPlot leaves the devices and the current one as they were
 ragg::agg_png(tempfile(fileext = ".png")); grDevices::pdf(NULL); ragg::agg_png(tempfile(fileext = ".png")); grDevices::dev.set(3)
+# #42: fills that tell no groups apart are left alone (all one colour; or groups the x axis names, no legend)
+oneFill <- ggplot(data.frame(g = rep(c("a", "b", "c", "d"), each = 3), y = 1:12), aes(g, y, fill = g)) + geom_boxplot() +
+  scale_fill_manual(values = rep("#BEBEBE", 4)) + theme(legend.position = "none")
+check(unique(ggplot_build(apaGgplot(oneFill, noChanges))$data[[1]]$fill), "#BEBEBE", "#42: one fill for every group stays")
+xFill <- ggplot(data.frame(g = rep(c("a", "b", "c", "d"), each = 3), y = 1:12), aes(g, y, fill = g)) + geom_boxplot() +
+  scale_fill_manual(values = c("#BEBEBE", "#C0C0C0", "#C8C8C8", "#D0D0D0")) + theme(legend.position = "none")
+check(unique(ggplot_build(apaGgplot(xFill, noChanges))$data[[1]]$fill), c("#BEBEBE", "#C0C0C0", "#C8C8C8", "#D0D0D0"), "#42: fills of the x axis's groups, no legend: kept")
 devBefore <- list(grDevices::dev.cur(), grDevices::dev.list())
 invisible(apaPlot(fw))
 check(list(grDevices::dev.cur(), grDevices::dev.list()), devBefore, "apaPlot keeps the caller's devices and current device")
