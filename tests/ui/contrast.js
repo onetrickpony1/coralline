@@ -1,7 +1,7 @@
 // Contrast check, page side. Opens a scene (theme, Reduce effects, menu, hover...) from the settings in
-// location.hash, then either lists every visible piece of text with its colour (mode "measure", into #result)
-// or makes all text transparent (mode "hide") so a screenshot shows the real background under each text box.
-// contrast.py compares the two.
+// location.hash. contrast.py then calls contrastMeasure(), which lists every visible piece of text (and the
+// outlines that mark controls) with its colour, and contrastHide(), which makes all text transparent so a
+// screenshot of the same page shows the real background under each box.
 (function () {
 	var opt = JSON.parse(decodeURIComponent(location.hash.slice(1)));
 	var $ = function (s) { return document.querySelector(s); };
@@ -52,20 +52,31 @@
 		document.querySelectorAll("button, a, li, summary, label, .bar-progress").forEach(function (e) { e.classList.add("f-hover"); });
 	document.querySelectorAll(".enter, .leaving").forEach(function (e) { e.classList.remove("enter", "leaving"); });
 
-	if (opt.mode === "hide") {
+	if (opt.scene === "focus") {
+		// The focus ring on a button in a card, a field and a menu item
+		var target = document.querySelector(opt.focus);
+		if (target)
+			target.focus({ focusVisible: true });
+	}
+
+	// Text made transparent; returns where the text boxes are, so contrast.py can check nothing moved
+	window.contrastHide = function () {
+		var before = window.contrastLayout();
 		var style = document.createElement("style");
 		style.textContent = "*, *::before, *::after { color: transparent !important; -webkit-text-fill-color: transparent !important; text-shadow: none !important; caret-color: transparent !important; } ::placeholder { color: transparent !important; -webkit-text-fill-color: transparent !important; }";
 		document.head.appendChild(style);
-		return;
-	}
+		return before === window.contrastLayout();
+	};
+	window.contrastLayout = function () {
+		return Array.from(document.querySelectorAll("body *")).slice(0, 4000).map(function (e) { var r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map(Math.round).join(","); }).join(";");
+	};
 
 	// Measure, once the fonts are in (before that the text boxes have the fallback font's sizes)
-	(function wait() {
-		if (document.fonts.status === "loaded" && document.fonts.check("14px 'Inter Coralline'"))
-			measure();
-		else
-			setTimeout(wait, 50);
-	})();
+	window.contrastMeasure = function () {
+		return document.fonts.ready.then(function () {
+			return new Promise(function (done) { requestAnimationFrame(function () { requestAnimationFrame(function () { done(measure()); }); }); });
+		});
+	};
 	function measure() {
 	// The toast lets clicks through but still covers what is under it
 	var through = document.createElement("style");
@@ -110,6 +121,8 @@
 			box: [Math.round(r.left), Math.round(r.top), Math.round(r.right), Math.round(r.bottom)]
 		});
 	};
+	// Disabled items (the menu's copy commands with no file open) are held to 4.5:1 too, although WCAG exempts
+	// them: they still tell the reader what the menu can do.
 	var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
 	for (var node = walker.nextNode(); node; node = walker.nextNode()) {
 		var text = node.textContent.trim();
@@ -156,17 +169,19 @@
 	// Outlines that mark a control or its state (WCAG 1.4.11: 3:1 against what is next to them): the off
 	// switch's outline and knob, and the outline of the chosen option in the table filter. Measured against
 	// thin strips just outside and inside the outline.
-	var edgeColour = function (el) {
+	var edgeColour = function (el, token) {
 		var probe = document.createElement("span");
-		probe.style.color = "var(--control-edge)";
+		probe.style.color = "var(" + (token || "--control-edge") + ")";
 		el.appendChild(probe);
 		var c = getComputedStyle(probe).color;
 		probe.remove();
 		return c;
 	};
 	var strip = function (el, box, colour, what) {
-		var r = visibleIn(el, box);
-		if (r && on_top(el, { left: r.left, top: r.top, right: r.right, bottom: r.bottom }) !== false)
+		var r = visibleIn(el.parentElement || el, box);   // from the parent: a field clips to its own box
+		var hit = r && document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+		var layer = function (e) { return e.closest(".menu, .card-menu, .keys, .toast") || document.body; };
+		if (hit && layer(hit) === layer(el))   // not under a menu or dialog that isn't the control's own
 			add(el, r, colour, what, true);
 	};
 	document.querySelectorAll(".switch input:not(:checked) + i").forEach(function (track) {
@@ -174,17 +189,33 @@
 		strip(track, { left: b.left - 4, top: mid - 4, right: b.left - 1, bottom: mid + 4 }, edgeColour(track), "outline: off switch (outside)");
 		strip(track, { left: b.right - 12, top: mid - 4, right: b.right - 3, bottom: mid + 4 }, getComputedStyle(track, "::after").backgroundColor, "knob: off switch (against its track)");
 	});
-	document.querySelectorAll('.filters [aria-checked="true"]').forEach(function (button) {
+	document.querySelectorAll('.filters [aria-checked="true"]:not(:focus-visible)').forEach(function (button) {
 		var b = button.getBoundingClientRect(), mid = (b.top + b.bottom) / 2;
 		var colour = edgeColour(button);
 		strip(button, { left: b.right + 1, top: mid - 4, right: b.right + 4, bottom: mid + 4 }, colour, "outline: chosen filter (outside)");
 		strip(button, { left: b.left + 2, top: mid - 4, right: b.left + 6, bottom: mid + 4 }, colour, "outline: chosen filter (inside)");
 	});
+	// The edges of fields (WCAG 1.4.11): the search box, the number field and the preview-size stepper
+	document.querySelectorAll("#searchWrap:not(:focus-within), .menu input[type=number]:not(:focus), .stepper").forEach(function (field) {
+		var b = field.getBoundingClientRect(), mid = (b.top + b.bottom) / 2;
+		var colour = edgeColour(field.parentElement);
+		strip(field, { left: b.left - 4, top: mid - 4, right: b.left - 1, bottom: mid + 4 }, colour, "edge: " + (field.id || field.className || field.type) + " (outside)");
+		strip(field, { left: b.left + 1, top: mid - 4, right: b.left + 4, bottom: mid + 4 }, colour, "edge: " + (field.id || field.className || field.type) + " (inside)");
+	});
+	// The focus ring: against what is just outside it (the gap inside is the same background)
+	var focused = document.activeElement;
+	var searchWrap = document.getElementById("searchWrap");
+	if (focused && searchWrap.contains(focused)) {
+		// The search box shows focus with an accent ring along its inside edge
+		var sb = searchWrap.getBoundingClientRect(), smid = (sb.top + sb.bottom) / 2;
+		strip(searchWrap, { left: sb.left + 2, top: smid - 4, right: sb.left + 5, bottom: smid + 4 }, edgeColour(searchWrap, "--accent"), "focus ring: search box");
+	}
+	else if (focused && focused !== document.body && focused.matches(":focus-visible")) {
+		var fs = getComputedStyle(focused), fb = focused.getBoundingClientRect(), fmid = (fb.top + fb.bottom) / 2;
+		var ringLeft = fb.left - parseFloat(fs.outlineOffset) - parseFloat(fs.outlineWidth);
+		strip(focused, { left: ringLeft - 4, top: fmid - 4, right: ringLeft - 1, bottom: fmid + 4 }, fs.outlineColor, "focus ring: " + label(focused));
+	}
 	through.remove();
-	var out = document.createElement("pre");
-	out.id = "result";
-	out.hidden = true;
-	out.textContent = JSON.stringify({ items: items, dpr: devicePixelRatio, size: [innerWidth, innerHeight] });
-	document.body.appendChild(out);
+	return JSON.stringify({ items: items, dpr: devicePixelRatio, size: [innerWidth, innerHeight], layout: window.contrastLayout() });
 	}
 })();

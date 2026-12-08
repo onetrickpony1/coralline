@@ -11,7 +11,7 @@ cargo test --no-default-features             # the .jasp reader, no WebKit neede
 ```
 
 `tests/ui/run.sh` uses JSON dumps in `tests/ui/fixtures/`, made with `coralline --json`. They aren't in the repo.
-It ends with `tests/ui/contrast.py`, which checks every piece of interface text outside the table paper against its real background (read from a screenshot with the text hidden), in all four themes, with and without Reduce effects, including hover, the menus and the shortcuts sheet: 4.5:1, or 3:1 for large text, icons and the outlines that mark a control's state (WCAG AA). `--all` lists every ratio; `CONTRAST_SHOTS=DIR` keeps the screenshots.
+It ends with `tests/ui/contrast.py`, which checks every piece of interface text outside the table paper against its real background (read from a screenshot of the same page with the text hidden, through Chrome's DevTools pipe), in all four themes, with and without Reduce effects, including hover, focus, the menus, the shortcuts sheet and cards further down: 4.5:1, or 3:1 for large text, icons, field edges, the focus ring and the outlines that mark a control's state (WCAG AA). A box passes when its 10th percentile does, so the light top of a gradient counts. `--all` lists every ratio; `CONTRAST_SHOTS=DIR` keeps the screenshots.
 
 Figures need Linux and JASP from [Flathub](https://flathub.org/apps/org.jaspstats.JASP): Coralline reruns the analyses in that JASP's own R. `coralline --figures FILE.jasp` prints a file's figures as JSON. The figure helpers (`apastyle.R`) and the data reader (`readjasp.R`) have their own tests, run from `src-tauri/r` with JASP's R:
 

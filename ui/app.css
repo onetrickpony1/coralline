@@ -44,7 +44,12 @@
 :root {
 	--edge-low-rim: color-mix(in srgb, var(--edge) 35%, transparent);
 	--lit: color-mix(in srgb, var(--edge) 70%, transparent);
-	--control-edge: color-mix(in srgb, var(--ink-3) 80%, transparent);   /* outlines that mark a control or its state: 3:1 or more */
+	/* Quiet text. Once a separate, lighter shade; at 4.5:1 on the panes it came out the same as --ink-2, so it is --ink-2. */
+	--ink-3: var(--ink-2);
+	--control-edge: color-mix(in srgb, var(--ink-2) 88%, transparent);   /* outlines that mark a control or its state: 3:1 or more */
+	/* Left-out cards: faint diagonal hatching over the pane (fainter in dark, where a light tint stands out more) */
+	--left-out-hatch: repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--ink) var(--hatch), transparent) 9px 18px);
+	--hatch: 4%;
 }
 
 :root, [data-theme="light"] {
@@ -53,8 +58,7 @@
 	--blob2: oklch(0.80 0.10 60);
 	--blob3: oklch(0.80 0.10 180);
 	--ink: #0f1b3d;
-	--ink-2: #4b5675;
-	--ink-3: #515a76;  /* 4.5:1 or more on the panes (WCAG AA), checked by tests/ui/contrast.py */
+	--ink-2: #4b5675;   /* 4.5:1 or more on the panes (WCAG AA), checked by tests/ui/contrast.py */
 	--glass: rgba(255, 255, 255, 0.5);
 	--glass-solid: rgba(250, 251, 255, 0.92);
 	--edge: rgba(255, 255, 255, 0.78);
@@ -72,7 +76,7 @@
 	--todo: #ffe24a;
 	--todo-ink: #4d3d00;
 	--todo-strong: #d99a00;
-	--ok: #127a58;
+	--ok: #0f6f50;
 	--danger: #b3261e;
 	color-scheme: light;
 }
@@ -85,7 +89,7 @@
 	--blob3: oklch(0.30 0.010 200);
 	--ink: #eceef2;
 	--ink-2: #c0c4cc;   /* light enough for the raised menu and its tinted controls too */
-	--ink-3: #b6bac3;
+	--hatch: 2.5%;
 	--glass: rgba(46, 48, 55, 0.55);
 	--glass-solid: rgba(58, 61, 69, 0.97);   /* raised surfaces are lighter: shadows barely show in the dark */
 	--edge: rgba(255, 255, 255, 0.12);
@@ -115,7 +119,6 @@
 	--blob3: oklch(0.82 0.11 20);
 	--ink: #4a0e2c;
 	--ink-2: #76345a;
-	--ink-3: #7f3f5d;
 	--glass: rgba(255, 245, 250, 0.48);
 	--glass-solid: rgba(255, 246, 250, 0.94);
 	--edge: rgba(255, 255, 255, 0.82);
@@ -126,14 +129,14 @@
 	--shadow-float: 0 2px 4px rgba(74, 14, 44, 0.07), 0 4px 24px rgba(160, 40, 100, 0.15), 0 24px 56px -12px rgba(160, 40, 100, 0.34);
 	--well-shade: rgba(74, 14, 44, 0.07);
 	--press-shade: rgba(74, 14, 44, 0.12);
-	--accent: #c92a6e;   /* white text on the main button: 4.5:1 or more, also at its lighter top and on hover */
+	--accent: #c92a6e;   /* deep enough for white text on the main button (4.5:1 or more over its whole gradient) */
 	--accent-2: #a91f58;
 	--on-accent: #ffffff;
 	--accent-soft: rgba(217, 47, 119, 0.12);
 	--todo: #ffe24a;
 	--todo-ink: #5a3c00;
 	--todo-strong: #d99a00;
-	--ok: #17795a;
+	--ok: #136b4f;   /* 4.5:1 or more on the pink panes */
 	--danger: #b3261e;
 	color-scheme: light;
 }
@@ -146,7 +149,6 @@
 	--blob3: oklch(0.84 0.09 160);
 	--ink: #16300e;
 	--ink-2: #4a6440;
-	--ink-3: #4d6443;
 	--glass: rgba(250, 255, 244, 0.5);
 	--glass-solid: rgba(247, 252, 241, 0.94);
 	--edge: rgba(255, 255, 255, 0.8);
@@ -263,13 +265,13 @@ body {
 /* Pressed in: the top highlight goes and a soft shade falls inside the top edge */
 .btn:not(.primary):active { box-shadow: inset 0 1px 2px var(--press-shade), inset 0 0 0 1px var(--hair); }
 .btn.primary {
-	background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, white) 0%, var(--accent) 55%, color-mix(in srgb, var(--accent) 70%, var(--accent-2)) 100%);
-	background: linear-gradient(in oklch 180deg, color-mix(in oklch, var(--accent) 86%, white) 0%, var(--accent) 55%, color-mix(in oklch, var(--accent) 70%, var(--accent-2)) 100%);
+	background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 93%, white) 0%, var(--accent) 55%, color-mix(in srgb, var(--accent) 70%, var(--accent-2)) 100%);
+	background: linear-gradient(in oklch 180deg, color-mix(in oklch, var(--accent) 93%, white) 0%, var(--accent) 55%, color-mix(in oklch, var(--accent) 70%, var(--accent-2)) 100%);
 	color: var(--on-accent);
 	box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 14px -4px color-mix(in srgb, var(--accent) 70%, transparent);
 }
-.btn.primary:hover { filter: brightness(1.06); }
-.btn.primary:active { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18), 0 1px 3px -1px color-mix(in srgb, var(--accent) 50%, transparent); filter: brightness(0.96); }
+.btn.primary:hover { filter: brightness(0.96); }   /* darker, not lighter: white text keeps its contrast */
+.btn.primary:active { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.18), 0 1px 3px -1px color-mix(in srgb, var(--accent) 50%, transparent); filter: brightness(0.92); }
 /* Dark: the accent is a light blue, so a shadow in its colour would glow. Cast a black one instead. */
 [data-theme="dark"] .btn.primary { box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 4px 12px -4px rgba(0, 0, 0, 0.6); }
 [data-theme="dark"] .btn.primary:active { box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.3), 0 1px 2px rgba(0, 0, 0, 0.5); }
@@ -340,7 +342,7 @@ body {
 	padding: 0 8px 0 10px;
 	border-radius: var(--r-sm);
 	background: var(--accent-soft);
-	box-shadow: inset 0 1px 2px var(--well-shade), inset 0 0 0 1px var(--hair);
+	box-shadow: inset 0 1px 2px var(--well-shade), inset 0 0 0 1px var(--control-edge);
 	color: var(--ink-3);
 }
 .search:focus-within { box-shadow: inset 0 1px 2px var(--well-shade), inset 0 0 0 1.5px var(--accent); }
@@ -424,7 +426,7 @@ body {
 	border: 0;
 	border-radius: 8px;
 	background: var(--accent-soft);
-	box-shadow: inset 0 1px 2px var(--well-shade), inset 0 0 0 1px var(--hair);
+	box-shadow: inset 0 1px 2px var(--well-shade), inset 0 0 0 1px var(--control-edge);
 	font: inherit;
 	color: var(--ink);
 	text-align: right;
@@ -459,7 +461,7 @@ body {
 .switch input:not(:checked) + i::after { background: var(--ink-3); box-shadow: none; }
 .switch input:checked + i::after { transform: translateX(16px); }
 .switch input:focus-visible + i { outline: 2px solid var(--accent); outline-offset: 2px; }
-.stepper { display: flex; align-items: center; gap: 2px; border-radius: 8px; background: var(--accent-soft); box-shadow: inset 0 1px 2px var(--well-shade), inset 0 0 0 1px var(--hair); }
+.stepper { display: flex; align-items: center; gap: 2px; border-radius: 8px; background: var(--accent-soft); box-shadow: inset 0 1px 2px var(--well-shade), inset 0 0 0 1px var(--control-edge); }
 .stepper button { width: 30px; height: 28px; border-radius: 7px; font-size: 16px; }
 .stepper button:hover { background: var(--accent-soft); }
 .stepper output { min-width: 4.2ch; text-align: center; font-variant-numeric: tabular-nums; font-size: 13px; }
@@ -829,7 +831,7 @@ body.dragging .dropping { opacity: 1; }
 .titlebar > .btn, .titlebar > .icon-btn, .titlebar > .search, .titlebar > .themes { border-radius: var(--r-bar-inner); }
 .titlebar > .themes button { border-radius: calc(var(--r-bar-inner) - 3px); }
 .titlebar > .brand { padding-left: 4px; }
-[data-theme="dark"] .card.current { background: rgba(58, 61, 69, 0.66); }
+[data-theme="dark"] .card.current { --card-base: rgba(58, 61, 69, 0.66); background: var(--card-base); }
 [data-theme="dark"] .tray { background: rgba(0, 0, 0, 0.3); }
 
 /* Scrolling lists fade at their edges instead of being cut */
@@ -883,12 +885,12 @@ html.reduced { --sheen: transparent; --lit: transparent; --well-shade: transpare
 .btn.quiet:hover { color: var(--ink); }
 .card.left-out .card-head .num { color: var(--ink-2); }
 /* Left out of the report: a dashed edge and faint hatching, so it reads as set aside while its text keeps full contrast */
-.card.left-out {
+.card.left-out, [data-theme] .card.left-out.current {
 	border-style: dashed;
 	border-color: color-mix(in srgb, var(--ink) 28%, transparent);
-	background: repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--ink) 4%, transparent) 9px 18px), var(--glass);
+	background: var(--left-out-hatch), var(--card-base, var(--glass));
 }
-.reduced .card.left-out { background: repeating-linear-gradient(135deg, transparent 0 9px, color-mix(in srgb, var(--ink) 4%, transparent) 9px 18px), var(--glass-solid); }
+.reduced .card { --card-base: var(--glass-solid); }
 .left-note { margin: 0 18px 14px; color: var(--ink-2); font-size: 13px; }
 .todo button[aria-expanded="true"] { box-shadow: inset 0 1px 0 var(--lit), inset 0 0 0 1.5px var(--accent); }
 /* Pressed in, after the hover and open rules so a real press (hover and active together) shows */

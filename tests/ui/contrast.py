@@ -2,14 +2,16 @@
 without Reduce effects, in the main view, its hover states, the menus, the shortcuts sheet, a toast and the
 open What changed and to-do help. WCAG AA: 4.5:1, or 3:1 for large text.
 
-Each scene is opened twice in headless Chrome: once listing the text boxes and their colours (contrast.js,
-"measure"), once with all text transparent and screenshotted ("hide"), so each box's real background (glass
-over the coloured field) can be read pixel by pixel. The text colour, with the opacity of everything above
-it, is blended over each pixel and the median ratio over the box is taken.
+Each scene is opened in headless Chrome (driven over its DevTools pipe). The page lists the text boxes and
+their colours (contrast.js), then all text is made transparent and the same page is screenshotted, so each
+box's real background (glass over the coloured field) can be read pixel by pixel. The text colour, with the
+opacity of everything above it, is blended over each pixel. A box passes when its 10th percentile ratio does:
+the median would hide the lighter top of a gradient. Also checked at 3:1 (WCAG 1.4.11): icons, field edges,
+the focus ring, the off switch and the chosen filter.
 
 Usage: python3 -I tests/ui/contrast.py [--json OUT.json] [--all]   (--all lists passing text too)
 Needs the fixtures in tests/ui/fixtures and Chrome. Exit code 1 when any text is below the limit."""
-import concurrent.futures, html, urllib.parse, json, os, pathlib, re, shutil, struct, subprocess, sys, tempfile, zlib
+import base64, concurrent.futures, html, urllib.parse, json, os, pathlib, re, shutil, struct, subprocess, sys, tempfile, zlib
 
 here = pathlib.Path(__file__).resolve().parent
 root = here.parent.parent
@@ -104,7 +106,7 @@ def ratio_of(item, png):
     if not ratios:
         return None
     ratios.sort()
-    return ratios[len(ratios) // 2]
+    return ratios[len(ratios) // 10], ratios[len(ratios) // 2]   # 10th percentile, median
 
 
 def scenes():
@@ -123,6 +125,11 @@ def scenes():
                 dict(base, scene="keys", fixture="Beer Goggles"),
                 dict(base, scene="empty"),
                 dict(base, scene="menu"),   # no file: disabled items
+                dict(base, scene="main", fixture="Exam Anxiety", height=2400),   # the cards further down
+                dict(base, scene="main", fixture="Album Sales", height=2400),
+                dict(base, scene="focus", fixture="Beer Goggles", focus=".card .btn.primary"),
+                dict(base, scene="focus", fixture="Beer Goggles", focus="#search"),
+                dict(base, scene="focus", fixture="Beer Goggles", focus=".filters [aria-checked=true]"),
             ]
     return out
 
@@ -141,43 +148,98 @@ def build_page():
     return path
 
 
-def extra_height(browser):
-    """--dump-dom lays the page out in the window minus the browser's bars; --screenshot uses the whole window.
-    The height of those bars, so both see a W x H page."""
-    with tempfile.TemporaryDirectory() as tmp:
-        probe = pathlib.Path(tmp, "probe.html")
-        probe.write_text("<script>document.write('<p id=size>' + innerHeight + '</p>')</script>")
-        dom = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-first-run", "--hide-scrollbars", "--force-device-scale-factor=1",
-                              "--window-size=%d,%d" % (W, H), "--user-data-dir=" + tmp + "/p", "--dump-dom", probe.as_uri()], capture_output=True, text=True, timeout=60).stdout
-    return H - int(re.search(r"<p id=\"?size\"?>(\d+)", dom).group(1))
+class DevTools:
+    """Chrome's DevTools protocol over --remote-debugging-pipe (fd 3 in, fd 4 out, messages end in NUL)."""
+    def __init__(self, browser, profile):
+        r_in, w_in = os.pipe()     # we write, Chrome reads (its fd 3)
+        r_out, w_out = os.pipe()   # Chrome writes (its fd 4), we read
+        def fds():
+            os.dup2(r_in, 3)
+            os.dup2(w_out, 4)
+        self.proc = subprocess.Popen([browser, "--headless=new", "--disable-gpu", "--no-first-run", "--hide-scrollbars",
+                                      "--allow-file-access-from-files", "--remote-debugging-pipe", "--user-data-dir=" + profile],
+                                     preexec_fn=fds, pass_fds=(3, 4), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.close(r_in)
+        os.close(w_out)
+        self.w, self.r = os.fdopen(w_in, "wb", buffering=0), os.fdopen(r_out, "rb", buffering=0)
+        self.buf, self.next, self.events = b"", 0, []
+
+    def _read(self):
+        while b"\0" not in self.buf:
+            chunk = self.r.read(1 << 16)
+            if not chunk:
+                raise RuntimeError("Chrome closed the pipe")
+            self.buf += chunk
+        msg, self.buf = self.buf.split(b"\0", 1)
+        return json.loads(msg)
+
+    def call(self, method, session=None, **params):
+        self.next += 1
+        msg = {"id": self.next, "method": method, "params": params}
+        if session:
+            msg["sessionId"] = session
+        self.w.write(json.dumps(msg).encode() + b"\0")
+        while True:
+            m = self._read()
+            if m.get("id") == self.next:
+                if "error" in m:
+                    raise RuntimeError(method + ": " + m["error"].get("message", ""))
+                return m["result"]
+            self.events.append(m)
+
+    def wait_event(self, name):
+        while True:
+            for i, m in enumerate(self.events):
+                if m.get("method") == name:
+                    return self.events.pop(i)
+            self.events.append(self._read())
+
+    def close(self):
+        try:
+            self.call("Browser.close")
+        except Exception:
+            pass
+        self.proc.wait(timeout=30)
 
 
-def run(page, opt, browser, extra):
-    name = "-".join([opt["theme"], "reduced" if opt["reduced"] else "full", opt["scene"]] + (["hover"] if opt.get("hover") else []) + ([opt["fixture"].replace(" ", "")] if opt.get("fixture") else []))
-    common = ["--headless=new", "--disable-gpu", "--no-first-run", "--hide-scrollbars", "--allow-file-access-from-files",
-              "--force-device-scale-factor=1", "--window-size=%d,%d" % (W, H), "--virtual-time-budget=5000"]
-    with tempfile.TemporaryDirectory() as profile, tempfile.TemporaryDirectory() as shots:
-        url = "file://" + str(page) + "#" + urllib.parse.quote(json.dumps(dict(opt, mode="measure")))
-        measure = [a if not a.startswith("--window-size") else "--window-size=%d,%d" % (W, H + extra) for a in common]
-        dom = subprocess.run([browser] + measure + ["--user-data-dir=" + profile + "/m", "--dump-dom", url], capture_output=True, text=True, timeout=120).stdout
-        m = re.search(r'<pre id="result"[^>]*>(.*?)</pre>', dom, re.S)
-        if not m:
-            return name, None, "the page did not finish"
-        result = json.loads(html.unescape(m.group(1)))
-        if result["size"] != [W, H]:
-            return name, None, "the page was measured at %s, not %dx%d" % (result["size"], W, H)
-        shot = os.path.join(shots, "s.png")
-        url = "file://" + str(page) + "#" + urllib.parse.quote(json.dumps(dict(opt, mode="hide")))
-        subprocess.run([browser] + common + ["--user-data-dir=" + profile + "/h", "--screenshot=" + shot, url], capture_output=True, timeout=120)
-        png = read_png(pathlib.Path(shot).read_bytes())
-        if os.environ.get("CONTRAST_SHOTS"):   # keep the text-less screenshots, to look at
-            shutil.copy(shot, os.path.join(os.environ["CONTRAST_SHOTS"], name + ".png"))
+def run(args):
+    page, opt, browser = args
+    name = "-".join([opt["theme"], "reduced" if opt["reduced"] else "full", opt["scene"]] + (["hover"] if opt.get("hover") else [])
+                    + ([re.sub(r"\W", "", opt["focus"])] if opt.get("focus") else []) + (["tall"] if opt.get("height") else [])
+                    + ([opt["fixture"].replace(" ", "")] if opt.get("fixture") else []))
+    height = opt.get("height", H)
+    with tempfile.TemporaryDirectory() as profile:
+        dt = DevTools(browser, profile)
+        try:
+            target = dt.call("Target.createTarget", url="about:blank")["targetId"]
+            session = dt.call("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
+            dt.call("Emulation.setDeviceMetricsOverride", session, width=W, height=height, deviceScaleFactor=1, mobile=False)
+            dt.call("Page.enable", session)
+            dt.call("Page.navigate", session, url=page.as_uri() + "#" + urllib.parse.quote(json.dumps(opt)))
+            dt.wait_event("Page.loadEventFired")
+            js = lambda expr: dt.call("Runtime.evaluate", session, expression=expr, awaitPromise=True, returnByValue=True)["result"].get("value")
+            raw = js("window.contrastMeasure ? window.contrastMeasure() : null")
+            if not raw:
+                return name, None, "the page did not finish"
+            result = json.loads(raw)
+            if result["size"] != [W, height]:
+                return name, None, "the page was measured at %s, not %dx%d" % (result["size"], W, height)
+            if not js("window.contrastHide()"):
+                return name, None, "hiding the text moved something"
+            js("new Promise(function (done) { requestAnimationFrame(function () { requestAnimationFrame(done); }); })")
+            shot = base64.b64decode(dt.call("Page.captureScreenshot", session, format="png")["data"])
+        finally:
+            dt.close()
+    if os.environ.get("CONTRAST_SHOTS"):   # keep the text-less screenshots, to look at
+        pathlib.Path(os.environ["CONTRAST_SHOTS"], name + ".png").write_bytes(shot)
+    png = read_png(shot)
     rows = []
     for item in result["items"]:
         item["dpr"] = result["dpr"]
         r = ratio_of(item, png)
         if r is not None:
-            rows.append({"scene": name, "text": item["text"], "where": item["where"], "ratio": round(r, 2), "need": 3.0 if item["large"] else 4.5, "box": item["box"], "color": item["color"], "opacity": round(item["opacity"], 3)})
+            rows.append({"scene": name, "text": item["text"], "where": item["where"], "ratio": round(r[0], 2), "median": round(r[1], 2),
+                         "need": 3.0 if item["large"] else 4.5, "box": item["box"], "color": item["color"], "opacity": round(item["opacity"], 3)})
     return name, rows, None
 
 
@@ -188,11 +250,12 @@ def main():
         return 0
     browser = chrome()
     page = build_page()
-    extra = extra_height(browser)
     everything, problems = [], []
     try:
-        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-            for name, rows, error in pool.map(lambda o: run(page, o, browser, extra), scenes()):
+        # Separate processes: the PNG decoding and the ratios are plain Python, which threads can't share out
+        workers = max(1, min(6, (os.cpu_count() or 2) - 1))
+        with concurrent.futures.ProcessPoolExecutor(max_workers=workers) as pool:
+            for name, rows, error in pool.map(run, [(page, o, browser) for o in scenes()]):
                 if error:
                     problems.append(name + ": " + error)
                     continue
@@ -202,9 +265,9 @@ def main():
     low = [r for r in everything if r["ratio"] < r["need"]]
     if "--json" in args:
         pathlib.Path(args[args.index("--json") + 1]).write_text(json.dumps(everything, indent=1, ensure_ascii=False), encoding="utf-8")
-    print("contrast: %d text boxes checked, %d below the limit" % (len(everything), len(low)))
+    print("contrast: %d boxes checked (text, icons, edges), %d below the limit at their 10th percentile" % (len(everything), len(low)))
     for r in sorted(low if "--all" not in args else everything, key=lambda r: r["ratio"]):
-        print("  %5.2f (needs %.1f)  %-40s %-28s %s" % (r["ratio"], r["need"], r["scene"], r["text"][:28], r["where"]))
+        print("  %5.2f (median %5.2f, needs %.1f)  %-40s %-28s %s" % (r["ratio"], r["median"], r["need"], r["scene"], r["text"][:28], r["where"]))
     for p in problems:
         print("  FAIL", p)
     return 1 if low or problems else 0
