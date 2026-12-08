@@ -532,6 +532,51 @@ impl Data {
         Some(SampleSize::Meta { studies: Some(rows), effects: None, total })
     }
 
+    /// N of each group of a split analysis (Descriptives' `splitBy`), by the group's label as JASP shows it: the
+    /// rows `sample_size` counts as N, per group. Plots of one group (correlation and Likert plots, one per group)
+    /// get their group's N. Call after `sample_size` gave an N (it sets the types the analysis reads).
+    pub fn split_sizes(&self, options: &Value) -> Option<BTreeMap<String, u64>> {
+        let split = self.columns_in(options.get("splitBy"));
+        let [split] = split.as_slice() else { return None };
+        // N counted some other way (summed counts, rows with any value) isn't rows per group
+        let counted = ["counts", "count", "frequency", "frequencyVariable", "countVariable"].iter().any(|k| !self.columns_in(options.get(*k)).is_empty());
+        if counted || options.get("naAction").and_then(Value::as_str) == Some("fiml") {
+            return None;
+        }
+        let column = self.stored(split)?;
+        let mut names = BTreeSet::new();
+        variables(options, &mut names);
+        let mut conditions: Vec<String> = names.iter().filter_map(|n| self.stored(n)).map(|c| self.present(c)).collect();
+        conditions.push(self.present(column));
+        if let Some(filter) = &self.filter {
+            conditions.push(format!("\"{filter}\" = 1"));
+        }
+        // a code is shown as its label, else its original value (a label stored empty); a value as itself
+        let group = if self.labelled.contains(column) {
+            let id = self.columns.iter().find(|(_, s, _)| s == column).map_or(-1, |(_, _, id)| *id);
+            format!(
+                "COALESCE((SELECT CASE WHEN label <> '' THEN label ELSE trim(originalValueJson, ' \"' || char(10)) END \
+                 FROM Labels WHERE columnId = {id} AND value = \"{column}\" LIMIT 1), CAST(\"{column}\" AS TEXT))"
+            )
+        } else {
+            format!("CAST(\"{column}\" AS TEXT)")
+        };
+        let sql = format!("SELECT {group}, COUNT(*) FROM \"{}\" WHERE {} GROUP BY 1", self.table, conditions.join(" AND "));
+        let mut statement = self.connection.prepare(&sql).ok()?;
+        let rows = statement.query_map([], |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, u64>(1)?))).ok()?;
+        let mut sizes = BTreeMap::new();
+        for (level, n) in rows.flatten() {
+            let level = level.unwrap_or_default();
+            // a whole number as R writes it: 1, not 1.0
+            let level = match level.parse::<f64>() {
+                Ok(x) if x.is_finite() && x.fract() == 0.0 && level.contains('.') => format!("{x}"),
+                _ => level,
+            };
+            *sizes.entry(level).or_insert(0) += n;
+        }
+        (!sizes.is_empty()).then_some(sizes)
+    }
+
     /// N for an analysis, from its options. None when it uses no known variables or rows aren't cases.
     pub fn sample_size(&self, options: &Value) -> Option<SampleSize> {
         if let Some(n) = user_data_n(options) {
@@ -1203,6 +1248,28 @@ pub(crate) mod tests {
         // crossed grouping factors (participants and items): which holds the participants isn't known
         o["randomVariables"] = json!({ "types": ["nominal", "nominal"], "value": ["subject", "item"] });
         assert_eq!(data.sample_size(&o), None);
+    }
+
+    #[test]
+    fn split_analyses_count_each_group() {
+        // groups by label (two codes labelled "a" are one group, an empty label shows its value); row 5 has no
+        // score, row 6 no group, row 7 is filtered out
+        let (_dir, data) = db_098(
+            r#"INSERT INTO DataSets VALUES (1, '{"custom": true, "strings": ["."]}');
+             INSERT INTO Columns VALUES (1, 1, 'group', 'nominal', NULL, 1), (2, 1, 'score', 'scale', NULL, 0), (3, 1, 'num', 'nominal', NULL, 1);
+             INSERT INTO Labels VALUES (1, 1, 0, 'a', '"a"'), (2, 1, 1, 'a', '"A"'), (3, 1, 2, 'b c', '"b c"'), (4, 3, 0, '', '1.0'), (5, 3, 1, '', '2');
+             CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT, Column_1 INT, Column_2 NUM, Column_3 INT);
+             INSERT INTO DataSet_1 VALUES (1, 1, 0, 1.0, 0), (2, 1, 1, 2.0, 0), (3, 1, 2, 3.0, 1), (4, 1, 2, 4.0, 1), (5, 1, 2, NULL, 1), (6, 1, -2147483648, 6.0, 1), (7, 0, 0, 7.0, 0);"#,
+        );
+        let mut o = json!({ ".meta": { "variables": { "shouldEncode": true }, "splitBy": { "shouldEncode": true } },
+            "variables": { "types": ["scale"], "value": ["score"] }, "splitBy": { "types": ["nominal"], "value": "group" } });
+        assert_eq!(data.sample_size(&o), Some(SampleSize::N(4)));
+        assert_eq!(data.split_sizes(&o), Some(BTreeMap::from([("a".to_string(), 2), ("b c".to_string(), 2)])));
+        o["splitBy"] = json!({ "types": ["nominal"], "value": "num" });
+        data.sample_size(&o);
+        assert_eq!(data.split_sizes(&o), Some(BTreeMap::from([("1".to_string(), 2), ("2".to_string(), 3)])), "a label's value as R writes it");
+        o["splitBy"] = json!({ "types": [], "value": "" });
+        assert_eq!(data.split_sizes(&o), None, "no split");
     }
 
     #[test]

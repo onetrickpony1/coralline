@@ -301,6 +301,23 @@
 		app.showFigures(null);
 	}
 
+	// #59: a plot of one group of a split analysis gets that group's N, other plots the whole data set's
+	if (byName["Beer Goggles"]) {
+		var split = JSON.parse(JSON.stringify(window.FIXTURES["Beer Goggles"]));
+		split.analyses[0].sampleSize = { n: 1846 };
+		split.analyses[0].splitSampleSizes = { away: 142, dino: 140 };
+		app.show(split, "Beer split.jasp");
+		var px = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+		app.showFigures({ figures: [
+			{ analysis: 1, name: "matrixPlot_away", title: "away", original: px, widthIn: 4, heightIn: 3 },
+			{ analysis: 1, name: "matrixPlot_dino", title: "dino", original: px, widthIn: 4, heightIn: 3 },
+			{ analysis: 1, name: "boxPlot_away", title: "Box plot", original: px, widthIn: 4, heightIn: 3 }], options: [{}] });
+		var notes = app.state.figureItems.map(function (f) { return f.apa ? f.apa.text : ""; });
+		expect(/N = 142\./.test(notes[0]) && /N = 140\./.test(notes[1]), "#59: a group's plot gets the group's N (" + notes.slice(0, 2).join(" | ").replace(/\n/g, " ") + ")");
+		expect(/N = 1,846\./.test(notes[2]), "#59: a plot that isn't one group's keeps the whole N");
+		app.showFigures(null);
+	}
+
 	// Opening another file drops the last file's figures, and opening a file counts as using its settings
 	if (byName["Beer Goggles"] && byName["Album Sales"]) {
 		app.show(window.FIXTURES["Beer Goggles"], "Beer fig.jasp");

@@ -252,6 +252,9 @@ pub struct Analysis {
     /// N counted from the saved data, for tables that don't report it (see data.rs)
     #[serde(rename = "sampleSize", skip_serializing_if = "Option::is_none")]
     pub sample_size: Option<crate::data::SampleSize>,
+    /// N of each group of a split analysis, by the group's label (see data.rs `split_sizes`)
+    #[serde(rename = "splitSampleSizes", skip_serializing_if = "Option::is_none")]
+    pub split_sample_sizes: Option<std::collections::BTreeMap<String, u64>>,
     /// The variables the analysis uses, from its options (to recognise them in tables)
     pub variables: Vec<String>,
     #[serde(skip)]
@@ -314,6 +317,9 @@ fn count_samples<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, file: &mut Ja
         // Audit data is the population the analysis samples from: the tables give the audit sample
         if !analysis.name.starts_with("audit") {
             analysis.sample_size = data.sample_size(&analysis.options);
+            if matches!(analysis.sample_size, Some(crate::data::SampleSize::N(_))) {
+                analysis.split_sample_sizes = data.split_sizes(&analysis.options);
+            }
         }
     }
     Ok(())
@@ -358,6 +364,7 @@ pub fn parse_analyses(root: &Value) -> Result<JaspFile, Error> {
                 title: text(a.get("title")),
                 tables,
                 sample_size: None,
+                split_sample_sizes: None,
                 variables: {
                     let mut names = std::collections::BTreeSet::new();
                     crate::data::variables(a.get("options").unwrap_or(&Value::Null), &mut names);

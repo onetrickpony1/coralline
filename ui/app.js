@@ -1579,8 +1579,19 @@
 			plotName: fig.name || "",
 			facts: redrawn ? fig.facts : null,  // facts describe our redraw, not JASP's picture
 			variables: analysis.variables || [],
-			dataSampleSize: analysis.sampleSize
+			dataSampleSize: figureSampleSize(fig, analysis)
 		};
+	}
+
+	// The N for a figure's note: a plot of one group of a split analysis (Descriptives' correlation and Likert plots,
+	// titled and named by their group: "away", matrixPlot_away) gets its group's N, not the whole data set's
+	function figureSampleSize(fig, analysis) {
+		const groups = analysis.splitSampleSizes;
+		if (!groups)
+			return analysis.sampleSize;
+		const name = String(fig.name || ""), title = String(fig.title || "").trim();
+		const level = Object.keys(groups).find(function (g) { return title === g && (name === g || name.endsWith("_" + g)); });
+		return level !== undefined ? { n: groups[level] } : analysis.sampleSize;
 	}
 
 	function figureItems() {
