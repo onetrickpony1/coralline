@@ -8,3 +8,4 @@ tests/corpus/.dom.html
 tests/corpus/report.json
 tests/corpus/report.html
 __pycache__/
+src-tauri/r/Rplots.pdf
