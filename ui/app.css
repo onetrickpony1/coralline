@@ -92,7 +92,7 @@
 	--hair: rgba(255, 255, 255, 0.09);
 	--sheen: rgba(255, 255, 255, 0.10);
 	--shadow: 0 1px 1px rgba(0, 0, 0, 0.35), 0 16px 40px -10px rgba(0, 0, 0, 0.65);
-	--shadow-float: 0 2px 4px rgba(0, 0, 0, 0.4), 0 4px 24px rgba(0, 0, 0, 0.45), 0 28px 64px -12px rgba(0, 0, 0, 0.75);
+	--shadow-float: 0 2px 4px rgba(0, 0, 0, 0.4), 0 4px 24px rgba(0, 0, 0, 0.3), 0 28px 64px -12px rgba(0, 0, 0, 0.75);
 	--well-shade: rgba(0, 0, 0, 0.25);
 	--press-shade: rgba(0, 0, 0, 0.35);
 	--accent: #94a5f5;     /* muted blue: the main buttons read as main actions on graphite */
@@ -259,7 +259,7 @@ body {
 .btn:hover { box-shadow: inset 0 1px 0 var(--lit), inset 0 0 0 1px var(--accent); }
 .btn:active { transform: scale(0.97); }
 /* Pressed in: the top highlight goes and a soft shade falls inside the top edge */
-.btn:not(.primary):active, .todo button:active { box-shadow: inset 0 1px 2px var(--press-shade), inset 0 0 0 1px var(--hair); }
+.btn:not(.primary):active { box-shadow: inset 0 1px 2px var(--press-shade), inset 0 0 0 1px var(--hair); }
 .btn.primary {
 	background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 86%, white) 0%, var(--accent) 55%, color-mix(in srgb, var(--accent) 70%, var(--accent-2)) 100%);
 	background: linear-gradient(in oklch 180deg, color-mix(in oklch, var(--accent) 86%, white) 0%, var(--accent) 55%, color-mix(in oklch, var(--accent) 70%, var(--accent-2)) 100%);
@@ -858,7 +858,7 @@ html.reduced { --sheen: transparent; --lit: transparent; --well-shade: transpare
 .reduced .icon-choice button[aria-checked="true"], .reduced .menu .themes button[aria-checked="true"] { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .reduced .side-list a.current { box-shadow: inset 0 0 0 1px var(--hair); }
 .reduced .switch i::after { box-shadow: inset 0 0 0 1px var(--hair); }
-.reduced .btn.primary:active { box-shadow: none; }
+.reduced .btn.primary:active { box-shadow: none; filter: none; }
 .reduced .brand img, .reduced .well-icon { filter: none; }
 
 /* App icon choice in the menu */
@@ -880,6 +880,11 @@ html.reduced { --sheen: transparent; --lit: transparent; --well-shade: transpare
 .card.left-out .card-head .num { color: var(--ink-3); }
 .left-note { margin: 0 18px 14px; color: var(--ink-2); font-size: 13px; }
 .todo button[aria-expanded="true"] { box-shadow: inset 0 1px 0 var(--lit), inset 0 0 0 1.5px var(--accent); }
+/* Pressed in, after the hover and open rules so a real press (hover and active together) shows */
+.todo button:active { box-shadow: inset 0 1px 2px var(--press-shade), inset 0 0 0 1px var(--hair); }
+.todo button[aria-expanded="true"]:active { box-shadow: inset 0 1px 2px var(--press-shade), inset 0 0 0 1.5px var(--accent); }
+.btn.done:active { box-shadow: inset 0 1px 2px var(--press-shade), inset 0 0 0 1px color-mix(in srgb, var(--ok) 50%, transparent); }
+.btn.on:active { box-shadow: inset 0 1px 2px var(--press-shade), inset 0 0 0 1px var(--accent); }
 .todo-hint { margin: -6px 16px 14px; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--todo) 9%, var(--glass)); box-shadow: inset 0 0 0 1px var(--hair); font-size: 13px; line-height: 1.45; color: var(--ink); }
 .todo-hint p { margin: 0; }
 .todo-hint p.after { margin-top: 6px; color: var(--ink-2); font-size: 12.5px; }
