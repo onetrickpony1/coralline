@@ -6,6 +6,13 @@ on:
   pull_request:
   workflow_call:   # the Release workflow runs all of this before it releases
 
+# A newer push to the same branch cancels the run it replaces, so the macOS queue only holds the latest commit.
+# Called from the Release workflow, github.workflow and github.ref are the release's own, so a release run never
+# shares a group with a push to main.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     name: Rust ${{ matrix.rust }} on ${{ matrix.os }}
