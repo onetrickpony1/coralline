@@ -18,10 +18,13 @@ fn json_reads_a_file_whose_name_is_not_utf8() {
     use std::os::unix::ffi::OsStrExt;
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join(std::ffi::OsStr::from_bytes(b"caf\xe9.jasp"));
-    write_jasp(&file);
-    let out = Command::new(env!("CARGO_BIN_EXE_coralline")).arg("--json").arg(&file).output().unwrap();
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
-    assert!(out.stdout.starts_with(b"{\"analyses\""));
+    // macOS file systems refuse names that aren't UTF-8, so there only the missing-file case below can be tried
+    if std::fs::File::create(&file).is_ok() {
+        write_jasp(&file);
+        let out = Command::new(env!("CARGO_BIN_EXE_coralline")).arg("--json").arg(&file).output().unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert!(out.stdout.starts_with(b"{\"analyses\""));
+    }
     // a missing file with such a name gets a message, not a crash
     let out = Command::new(env!("CARGO_BIN_EXE_coralline")).arg("--json").arg(dir.path().join(std::ffi::OsStr::from_bytes(b"gone\xe9"))).output().unwrap();
     assert_eq!(out.status.code(), Some(1));
