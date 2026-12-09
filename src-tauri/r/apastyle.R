@@ -1130,19 +1130,22 @@ apaGgplot <- function(p, changes) {
   pieLabels(p, family)
 }
 # A plot with no y axis title (JASP's paired t test descriptives) has its tick labels at the picture's left edge,
-# where the first digit was cut (#49): a little room on the left, as a title's margin would give
+# where the first digit was cut (#49): a little room on the left, as a title's margin would give; a title gets a little too
 leftRoom <- function(p) {
   th <- tryCatch(ggplot2:::plot_theme(p), error = function(e) NULL)
   if (is.null(th)) return(p)
   sc <- p$scales$get_scales("y")
   title <- if (!is.null(sc) && !is.null(sc$name) && !inherits(sc$name, "waiver")) sc$name else p$labels$y
   hasTitle <- !is.null(title) && !(is.character(title) && !any(nzchar(trimws(title)))) && !inherits(th$axis.title.y, "element_blank")
-  if (hasTitle || inherits(th$axis.text.y, "element_blank") || inherits(th$axis.text.y.left, "element_blank")) return(p)
+  # (a y title at the very edge, G Factor's "Residuals Light" in JASP's correlation plot, had its first column of
+  # pixels cut: 3 pt of room for a title, 6 pt for tick labels)
+  if (!hasTitle && (inherits(th$axis.text.y, "element_blank") || inherits(th$axis.text.y.left, "element_blank"))) return(p)
+  room <- (if (hasTitle) 3 else 6) / apaScaleK
   m <- tryCatch(ggplot2::calc_element("plot.margin", th), error = function(e) NULL)
   if (is.null(m)) return(p)
   left <- tryCatch(grid::convertWidth(m[4], "pt", valueOnly = TRUE), error = function(e) NA)
-  if (!is.finite(left) || left >= 6 / apaScaleK) return(p)
-  setElement(p, "plot.margin", m + grid::unit(c(0, 0, 0, 6 / apaScaleK - left), "pt"))
+  if (!is.finite(left) || left >= room) return(p)
+  setElement(p, "plot.margin", m + grid::unit(c(0, 0, 0, room - left), "pt"))
 }
 # Room on the right (plot points) for the last x tick label, centred on its tick: half its width (all of its height
 # when the labels are turned on end), less the panel's own room past the tick; 6 pt at least
@@ -2020,6 +2023,9 @@ noLeadingZero <- function(l) {
   if (!is.character(l)) return(l)
   bounded <- boundedStat(l)
   l[bounded] <- gsub("(^|[^0-9.])(-|\u2212)?0\\.([0-9])", "\\1\\2.\\3", l[bounded])
+  # a p later in the text (the forest plot's "alloc: F(2, 9) = 0.60, p = 0.569"): only its own number (B7)
+  ok <- !is.na(l)
+  l[ok] <- gsub("(?<![A-Za-z_])((?:italic\\()?p\\)?\\s*(?:~\\s*[\"']?)?\\s*(?:=|==|<|>|\u2264|\u2265)[\\s~\"']*)0\\.([0-9])", "\\1.\\2", l[ok], perl = TRUE)
   l
 }
 # Crowded multi-panel axes: keep every other tick number (first and last stay, so the axis spans the same range)

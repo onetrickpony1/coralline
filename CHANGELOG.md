@@ -106,6 +106,7 @@
 - **Panel headings stay at 8 pt or more.** A heading too wide for a narrow panel is no longer shrunk to 7 pt or split with a made-up hyphen (Between-ness); it stays whole.
 - **Less text cut off at the picture's edge.** A plot with no y axis title keeps its tick labels whole (the paired t test's descriptives plot), and study labels beside a funnel plot's points stay inside the plot.
 - **Wide plots keep their height.** A plot shrunk to a landscape page's width (machine learning cluster means) keeps up to 3 in of height, so its legend and y axis title are no longer cut off. Bars of 4 or more groups, which colour alone tells apart, get a to-do in the figure's to-dos.
+- **A p later in a plot's text loses its leading zero** (the forest plot's "F(2, 9) = 0.60, p = .569"), and a y axis title at the picture's edge gets a little room so its first letters are whole.
 
 ## 0.3.0 - 2026-11-23
 
