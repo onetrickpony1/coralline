@@ -598,14 +598,32 @@
 		console.info("coralline: " + text);
 	}
 
+	// A message at the bottom right. Others go after 3.2 s; a problem stays until closed (its button, Esc, or the next
+	// message), so it can be read at any pace. Once faded, its text is cleared, so a screen reader doesn't come across
+	// an old message on the page.
 	function toast(message, bad) {
 		logStatus("toast: " + message);
 		const node = $id("toast");
-		node.textContent = message;
+		node.textContent = "";
+		node.appendChild(el("span", { text: message }));
+		if (bad) {
+			const close = el("button", { type: "button", class: "toast-close", "aria-label": "Close this message", title: "Close (Esc)" }, [svgIcon(["M6 6l8 8M14 6l-8 8"])]);
+			close.addEventListener("click", closeToast);
+			node.appendChild(close);
+		}
 		node.classList.toggle("bad", !!bad);
 		node.classList.add("show");
 		clearTimeout(toastTimer);
-		toastTimer = setTimeout(function () { node.classList.remove("show"); }, bad ? 6000 : 3200);
+		toastTimer = bad ? null : setTimeout(closeToast, 3200);
+	}
+	function toastOpen() { return $id("toast").classList.contains("show") && $id("toast").classList.contains("bad"); }
+	function closeToast() {
+		const node = $id("toast");
+		clearTimeout(toastTimer);
+		node.classList.remove("show");
+		if (node.contains(document.activeElement))
+			document.activeElement.blur();
+		toastTimer = setTimeout(function () { if (!node.classList.contains("show")) node.textContent = ""; }, 300);
 	}
 
 	// A name the app gave an id (a file name that isn't plain text, see PageNames in paths.rs) is shown without it
@@ -1049,7 +1067,7 @@
 		}
 
 		const changesButton = el("button", { type: "button", class: "btn quiet", "data-ctl": "changes", title: "What was changed to match APA 7 (W)", "aria-expanded": "false", "aria-controls": id + "-changes", text: "What changed" });
-		const button = el("button", { type: "button", class: "btn primary", "data-ctl": "copy", title: "Copy for Word or Google Docs (C)" }, [el("span", { class: "swap", text: "Copy APA table" })]);
+		const button = el("button", { type: "button", class: "btn primary", "data-ctl": "copy", "aria-label": "Copy APA table: " + numberText, title: "Copy for Word or Google Docs (C)" }, [el("span", { class: "swap", text: "Copy APA table" })]);
 		// The less used actions sit in a small menu on the card
 		const moreButton = el("button", { type: "button", class: "icon-btn card-more", "data-ctl": "more", "aria-haspopup": "true", "aria-expanded": "false", "aria-label": "More for " + numberText, title: "More" }, [svgIcon(["M4.5 10h.01", "M10 10h.01", "M15.5 10h.01"])]);
 		const textItem = el("button", { type: "button", title: "For spreadsheets and plain text editors, or if pasting the table doesn't work (T)" }, [el("span", { text: "Copy as plain text" }), el("small", { text: "Only if pasting the table doesn't work" })]);
@@ -1195,6 +1213,17 @@
 			}
 			box.appendChild(chips);
 			box.appendChild(hint);
+			// (Esc) closes the help, giving the focus back to its chip; false when none is open
+			item.closeHint = function () {
+				const open = chips.querySelector("button[aria-expanded=\"true\"]");
+				if (!open || !isShown(hint))
+					return false;
+				open.setAttribute("aria-expanded", "false");
+				conceal(hint);
+				if (item.card.contains(document.activeElement))
+					open.focus();
+				return true;
+			};
 		}
 		else
 			box.appendChild(el("div", { class: "todo ready", text: "Nothing to add. Ready to paste." }));
@@ -1205,19 +1234,20 @@
 	// highlight in the note is the to-do's own text), and its panel to-dos one kind. The to-dos about the picture
 	// itself (`pictures`, the builder's imageTodo) are each their own kind too: their highlight is a reminder above it.
 	function todoKind(text, figure, pictures) {
+		// Each pattern is the start of the builder's own wording, so words inside a to-do (a variable named
+		// "subtitle" in "write out or explain these names: subtitle") can't change its kind
 		if (figure && pictures && pictures.indexOf(text) !== -1) return "picture:" + text.toLowerCase();
-		if (/title/.test(text)) return "title";
-		if (/figure smaller/.test(text)) return "smaller";
-		if (figure && /landscape/.test(text)) return "landscape";
+		if (/^(make the title |check the suggested title)/.test(text)) return "title";
+		if (/^put the (table|figure) on a landscape page/.test(text)) return "landscape";
+		if (/^make the figure smaller/.test(text)) return "smaller";
 		if (figure) return /^describe what Panels? /.test(text) ? "panels" : "note:" + text;
-		if (/names/.test(text)) return "names";
-		if (/heading/.test(text)) return "heading";
-		if (/sample size/.test(text)) return "sample";
-		if (/split/.test(text)) return "split";
-		if (/figure smaller/.test(text)) return "smaller";
-		if (/landscape/.test(text)) return "landscape";
+		if (/^write out or explain these names:/.test(text)) return "names";
+		if (/^add the missing column headings/.test(text)) return "heading";
+		if (/^(add the sample size|give the sample sizes)/.test(text)) return "sample";
+		if (/^split the table/.test(text)) return "split";
 		return "other";
 	}
+
 
 	// Help for a to-do, with an example from the table itself where possible
 	function todoHelp(kind, text, item) {
@@ -1521,6 +1551,27 @@
 		spot.classList.remove("flash");
 		void spot.offsetWidth;
 		spot.classList.add("flash");
+	}
+
+	// Esc on a card: closes what the focus is in (What changed or a to-do's help), else the current card's help, then
+	// its What changed. True when something closed.
+	function closeCardPanel() {
+		const active = document.activeElement;
+		const card = active && active.closest ? active.closest("#tables .card") : null;
+		const item = card ? itemById(card.id) : currentItem();
+		if (!item)
+			return false;
+		const changesOpen = item.changesPanel && isShown(item.changesPanel);
+		const inChanges = changesOpen && item.changesPanel.contains(active);
+		if (!inChanges && item.closeHint && item.closeHint())
+			return true;
+		if (changesOpen) {
+			toggleChanges(item, false);
+			if (card)
+				item.changesButton.focus();
+			return true;
+		}
+		return false;
 	}
 
 	// ---- Search and filter ----
@@ -1939,10 +1990,10 @@
 			node.appendChild(el("div", { class: "error", text: "This figure couldn't be built: " + shortReason(item.error), title: item.error }));
 			return node;
 		}
-		const button = el("button", { type: "button", class: "btn primary", "data-ctl": "copy", title: "Copy for Word or Google Docs (C)" }, [el("span", { class: "swap", text: "Copy APA figure" })]);
+		const button = el("button", { type: "button", class: "btn primary", "data-ctl": "copy", "aria-label": "Copy APA figure: " + numberText, title: "Copy for Word or Google Docs (C)" }, [el("span", { class: "swap", text: "Copy APA figure" })]);
 		const changesButton = el("button", { type: "button", class: "btn quiet", "data-ctl": "changes", title: "What was changed to match APA 7 (W)", "aria-expanded": "false", "aria-controls": id + "-changes", text: "What changed" });
 		// If pasting the whole figure loses the picture, the picture can go on its own
-		const picture = el("button", { type: "button", class: "btn quiet", title: "Only the picture, if pasting the figure leaves it out", text: "Copy picture only" });
+		const picture = el("button", { type: "button", class: "btn quiet", "aria-label": "Copy picture only: " + numberText, title: "Only the picture, if pasting the figure leaves it out", text: "Copy picture only" });
 		picture.hidden = !tauri;
 		picture.addEventListener("click", function () {
 			const src = item.redrawn ? item.fig.src : item.fig.original;
@@ -2629,7 +2680,9 @@
 		}
 		if (key === "Escape") {
 			if (isShown(menu)) { toggleMenu(false); menuButton.focus(); return; }
+			if (toastOpen()) { closeToast(); return; }
 			if (isNarrow() && $id("layout").classList.contains("drawer-open")) { setDrawer(false); return; }
+			if (!typing && closeCardPanel()) return;
 			if (state.query) { clearSearch(); search.blur(); return; }
 			if (typing) e.target.blur();
 			return;
@@ -2746,5 +2799,5 @@
 		}
 		renderFigures();
 	};
-	window.coralline = { build: build, show: show, forgetBuilt: function () { apaMemo = new Map(); }, state: state, showFigures: showFigures, cleanHTML: markup.clean, cleanData: markup.cleanData };
+	window.coralline = { build: build, show: show, forgetBuilt: function () { apaMemo = new Map(); }, state: state, showFigures: showFigures, todoKind: todoKind, toast: toast, cleanHTML: markup.clean, cleanData: markup.cleanData };
 })();

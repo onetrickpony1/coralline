@@ -123,6 +123,10 @@
 - **Screen readers describe a figure by its own title.** The picture's description (its alt text, which Word also keeps as the picture's description) was JASP's original title, such as "Descriptives: Descriptives Plots" on Mean Attractiveness by Alcohol, or empty for a plot without a title, so screen readers skipped it. It is now the figure's title and what it draws: "Mean Attractiveness by Alcohol. Bar chart; x: Alcohol, y: Mean Attractiveness." A figure without a title is described by its number, such as "Figure 4".
 - **Figures are named where they are part of it**: Find a table or figure, the table and figure list, and the shortcuts for the next table or figure and copying it. The ring counts the figures shown as well as the tables in your report. (#80)
 - **Plots aren't left out without a word.** Where figures can't be made (Windows, macOS, or Linux without JASP from Flathub), the window says how many plots the file has and that Coralline redraws them only on Linux with JASP from Flathub; a file of plots only says so too. `coralline --json` gives each analysis's number of plots. (#79)
+- **Messages about problems stay until you close them** (with their close button or Esc), instead of going after 6 seconds, and a message's text is cleared once it has faded, so a screen reader doesn't come across an old one.
+- **Esc closes a to-do's help and What changed**, the focus going back to the button that opened them.
+- **Copy buttons name what they copy for screen readers**: "Copy APA table: Table 2", "Copy APA figure: Figure 1".
+- A to-do's kind is read from the start of its wording, so a variable whose name has "title" or "heading" in it can't send its chip to the wrong highlight or help.
 
 ## 0.3.0 - 2026-11-23
 

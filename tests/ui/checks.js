@@ -607,6 +607,40 @@
 		app.showFigures(null);
 	})();
 
+	// To-do kinds come from the start of the builder's wording, not from words inside it
+	[["write out or explain these names: subtitle, heading", false, "names"], ["make the title describe the variables", false, "title"],
+		["give the sample sizes, they differ between variables", false, "sample"], ["add the sample size", false, "sample"],
+		["add the missing column headings", false, "heading"], ["put the table on a landscape page, it is too wide for a portrait page", false, "landscape"],
+		["split the table in two, it is too wide even for a landscape page", false, "split"], ["check the suggested title", true, "title"],
+		["make the figure smaller, it is too wide even for a landscape page", true, "smaller"], ["say what the title strip shows", true, "note:say what the title strip shows"],
+		["describe what Panels A and B show", true, "panels"]].forEach(function (c) {
+		expect(app.todoKind(c[0], c[1], []) === c[2], "to-do kind of \"" + c[0] + "\": " + app.todoKind(c[0], c[1], []));
+	});
+
+	// Copy buttons name their table; Esc closes a to-do's help, then What changed
+	if (byName["Directed Reading Activities"]) {
+		app.show(JSON.parse(JSON.stringify(window.FIXTURES["Directed Reading Activities"])), "DRA.jasp");
+		var dra = itemsOf(app.state.groups).find(function (i) { return i.apa && !i.left && i.apa.todo.length > 0; });
+		var esc = function (target) { target.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); };
+		expect(dra.button.getAttribute("aria-label") === "Copy APA table: Table " + dra.number, "the copy button names its table (" + dra.button.getAttribute("aria-label") + ")");
+		var chip = dra.card.querySelector(".todo button");
+		chip.click();
+		chip.focus();
+		dra.changesButton.click();
+		esc(chip);
+		expect(chip.getAttribute("aria-expanded") === "false" && dra.changesButton.getAttribute("aria-expanded") === "true", "Esc on a chip closes its help first");
+		dra.changesPanel.querySelector("button.rule").focus();
+		esc(document.activeElement);
+		expect(dra.changesButton.getAttribute("aria-expanded") === "false" && document.activeElement === dra.changesButton, "Esc in What changed closes it, the focus back on its button");
+	}
+
+	// A problem's message stays until closed (Esc or its button); a message's text goes once it has faded
+	app.toast("Couldn't copy: test", true);
+	var toastNode = document.getElementById("toast");
+	expect(toastNode.classList.contains("show") && !!toastNode.querySelector(".toast-close"), "a problem's message has a close button");
+	esc(document.body);
+	expect(!toastNode.classList.contains("show"), "Esc closes a problem's message");
+
 	var hostile = { analyses: [{ id: 1, name: "TTestOneSample", title: "One Sample<img src=x onerror=\"window.__hostile=1\">", variables: ["y"], tables: [{
 		title: "One Sample T-Test<meta http-equiv=\"refresh\" content=\"0;url=file:///tmp/landed.html\">", status: "complete",
 		schema: { fields: [
@@ -630,6 +664,12 @@
 	// Handlers would run after a short while (image errors are reported later): the result is written after that
 	setTimeout(function () {
 		expect(!window.__hostile, "hostile file: no handler from the file ran");
-		document.getElementById("result").textContent = JSON.stringify(out);
+		// (here, after the copies' own messages of the checks above have come)
+		window.coralline.toast("Couldn't copy: test", true);
+		document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+		setTimeout(function () {
+			expect(document.getElementById("toast").textContent === "", "a closed message's text is cleared once it has faded (" + document.getElementById("toast").textContent + ")");
+			document.getElementById("result").textContent = JSON.stringify(out);
+		}, 400);
 	}, 500);
 })();
