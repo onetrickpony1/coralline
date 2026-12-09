@@ -1,6 +1,6 @@
 # Coralline tool
 
-A Tauri app (Rust shell, plain HTML and JS interface) that turns the tables in a saved `.jasp` file into APA 7 tables.
+A Tauri app (Rust shell, plain HTML and JS interface) that turns the tables and plots in a saved `.jasp` file into APA 7 tables and figures.
 General rules are in the owner's dev-conventions. This file holds only this project's specifics.
 
 ## Layout

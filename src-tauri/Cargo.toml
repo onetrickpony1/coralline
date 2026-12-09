@@ -1,7 +1,7 @@
 [package]
 name = "coralline"
 version = "0.3.0"
-description = "Copies the tables in a saved JASP file as APA 7 tables, ready to paste into Word or Google Docs"
+description = "Copies the tables and plots in a saved JASP file as APA 7 tables and figures, ready to paste into Word or Google Docs"
 license = "AGPL-3.0-or-later"
 edition = "2021"
 rust-version = "1.90"  # Tauri 2 needs 1.90

@@ -171,7 +171,7 @@ $shell = New-Object -ComObject WScript.Shell
 $link = $shell.CreateShortcut($shortcut)
 $link.TargetPath = $exe
 $link.WorkingDirectory = $dir
-$link.Description = 'Copy JASP tables as APA 7 tables'
+$link.Description = 'Copy JASP tables and plots as APA 7 tables and figures'
 $link.Save()
 
 # Lets you type "coralline" in a new terminal

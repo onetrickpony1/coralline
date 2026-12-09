@@ -19,8 +19,8 @@
     "active": true,
     "targets": ["deb", "appimage", "rpm", "nsis", "msi", "dmg", "app"],
     "category": "Education",
-    "shortDescription": "Copy JASP tables as APA 7 tables",
-    "longDescription": "Coralline opens a saved JASP file and turns every results table into an APA 7 table that you can paste into Word or Google Docs.",
+    "shortDescription": "Copy JASP tables and plots as APA 7 tables and figures",
+    "longDescription": "Coralline opens a saved JASP file and turns every results table into an APA 7 table and every plot into an APA 7 figure, ready to paste into Word or Google Docs.",
     "license": "AGPL-3.0-or-later",
     "fileAssociations": [
       { "ext": ["jasp"], "name": "JASP file", "role": "Viewer" }

@@ -401,7 +401,7 @@ fn desktop_entries(variant: &str) -> std::io::Result<()> {
     };
     let entry = |id: &str, icon: &Path, hidden: bool| {
         format!(
-            "[Desktop Entry]\nType=Application\nName=Coralline\nComment=Copy JASP tables as APA 7 tables\nExec={exec}\nIcon={}\nTerminal=false\nCategories=Education;Science;\nStartupWMClass={id}\n{}",
+            "[Desktop Entry]\nType=Application\nName=Coralline\nComment=Copy JASP tables and plots as APA 7 tables and figures\nExec={exec}\nIcon={}\nTerminal=false\nCategories=Education;Science;\nStartupWMClass={id}\n{}",
             crate::paths::entry_string(&icon.to_string_lossy()),
             // the launcher is offered for .jasp files (JASP's own MIME type, so both apps are listed); the hidden
             // entries are only there for the taskbar icon

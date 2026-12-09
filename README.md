@@ -2,7 +2,7 @@
 
 <img src='ui/icon.svg' width='128' height='128' align='right' alt='Coralline icon'/>
 
-Coralline opens a saved [JASP](https://jasp-stats.org) file and turns every results table in it into an APA 7 table. Click **Copy APA table** and paste into Word or Google Docs. The tables are drawn by JASP's own code, so they show the same values JASP does. Your JASP file is only read, never changed.
+Coralline opens a saved [JASP](https://jasp-stats.org) file and turns every results table in it into an APA 7 table, and every plot into an APA 7 figure. Click **Copy APA table** or **Copy APA figure** and paste into Word or Google Docs. The tables are drawn by JASP's own code, so they show the same values JASP does. With JASP installed on the same computer, the plots are redrawn in APA style from your data and checked against JASP's results (Linux, Windows and Mac; see **Which JASP version** below). Your JASP file is only read, never changed.
 
 ## Install
 
@@ -123,16 +123,16 @@ The four themes, from the top: light, dark, pink and green. In the green theme t
 
 1. Save your work in JASP.
 2. Open the `.jasp` file in Coralline: drop it on the window, click **Open JASP file**, or use **Open With** on the file. You can also start it with a file: `coralline results.jasp`.
-3. Click **Copy APA table** on a table (or press <kbd>C</kbd>; <kbd>K</kbd> goes to the next table and <kbd>J</kbd> to the previous one), then paste it into your document.
-4. Replace what is highlighted in yellow (click the to-do under the table for what to write), then remove the yellow: in Word, **Home › Text Highlight Colour › No Colour**; in Google Docs, the highlighter, then **None**.
+3. Click **Copy APA table** on a table or **Copy APA figure** on a figure (or press <kbd>C</kbd>; <kbd>K</kbd> goes to the next one and <kbd>J</kbd> to the previous one), then paste it into your document. **Copy picture only** copies just the figure's picture.
+4. Replace what is highlighted in yellow (click the to-do above the table or figure for what to write), then remove the yellow: in Word, **Home › Text Highlight Colour › No Colour**; in Google Docs, the highlighter, then **None**.
 
 To see a file's tables as JSON instead: `coralline --json results.jasp`. On Windows the terminal's prompt comes back straight away and the output follows it: press Enter afterwards for a new prompt.
 
 ## Notes
 
 - Coralline was called jAPAsp up to version 0.1.0. Installing Coralline removes the old jAPAsp, and your settings move over.
-- Only what is saved in the file is shown. Save again in JASP and the app reloads the tables by itself.
-- Tables are numbered in the order they appear in the file, from the number set in the menu.
+- Only what is saved in the file is shown. Save again in JASP and the app reloads the tables and figures by itself.
+- Tables and figures are numbered in the order they appear in the file, tables from the number set in the menu.
 - **Limitation:** means, *SD*s and similar values always keep the zero before the decimal point (0.45), as APA asks for statistics that can be greater than 1. For a variable that can't go above 1, such as a proportion from 0 to 1, APA's rule would also allow .45, but the app can't tell a variable's limits from the file. Remove those zeros by hand if you want them gone.
 - macOS builds are new: tell us through **Feedback and problems** if anything looks wrong.
 - The APA code sits in JASP's own results-page code (`ui/vendor/jasp`), so the tables come out as JASP draws them.
