@@ -1031,7 +1031,7 @@ function test_apaTableTitles() {
 		["Descriptive Statistics", "Descriptives", { variables: ["Sleep Gain"], splitBy: ["group"] }, ["Sleep Gain", "group"],
 			"Descriptive Statistics for Sleep Gain by Group", "", "descriptives split by a variable"],
 		["Descriptive Statistics", "Descriptives", { variables: ["extra"], splitBy: ["group"] }, ["extra", "group"],
-			"Descriptive Statistics for extra by Group", "check the suggested title|write out or explain these names: extra", "'extra' alone says too little: a code to write out"],
+			"Descriptive Statistics for Extra by Group", "check the suggested title", "'extra' alone says too little: to check, written as the table's rows write it (#104)"],
 		// the re-audit's cases (#103)
 		["Descriptives", "RegressionLinear", { dependent: ["sales"], covariates: ["adverts", "airplay", "attract"] }, ["sales", "adverts", "airplay", "attract"],
 			"Descriptive Statistics for Sales, Adverts, Airplay, and Attract", "", "a regression's descriptives name the outcome and the predictors"],
@@ -1312,7 +1312,7 @@ function test_apaFigureSweep() {
 	t(noChain(pdf), "Probability Density Function of the Normal Distribution", "apa titles: a title naming only the kind gives way to its heading, which names the distribution (#102)");
 	var split = titled({ title: "Data Split", plotName: "plotDataSplit", analysisName: "mlClassificationKnn" });
 	var roc = titled({ title: "ROC Curves Plot", plotName: "rocCurve", analysisName: "mlClassificationKnn" });
-	t(split.title + " | " + roc.title + " | " + split.todo.join("|"), "Split of the Data Into Training and Test Sets | ROC Curves for Each Class | check the suggested title", "apa titles: poor plot names say what is shown");
+	t(split.title + " | " + roc.title + " | " + split.todo.join("|"), "Split of the Data Into Training and Test Sets | Receiver Operating Characteristic Curves for Each Class | check the suggested title", "apa titles: poor plot names say what is shown, ROC in words (#104)");
 	var scatter = titled({ title: "Scatterplot of 1st Measurement vs 2nd Measurement", plotName: "scatter", analysisName: "msaTestRetest" });
 	t(scatter.title, "Scatter Plot of First Measurement and Second Measurement", "apa titles: a JASP picture's 'A vs B' isn't reordered; ordinals under 10 in words");
 	var vsDot = titled({ title: "Each Appraiser vs Standard", containerTitles: ["Attributes Agreement Analysis"], plotName: "x", analysisName: "msaAttribute" });
@@ -1338,9 +1338,19 @@ function test_apaFigureSweep() {
 	t(grid.todo.indexOf("make the title say what the figure shows") !== -1, true, "#102: a grid of figures asks for a title, not 'Grid Combining the Custom Figures'");
 	t(grid.title + " | " + grid.text.split("\n")[1], "Grid of | Grid of [say what the panels show]", "re-audit: a grid's title is no colon chain");
 	var roc = titled({ title: "ROC Curves Plot", containerTitles: [], plotName: "rocCurve", analysisName: "mlClassificationDecisionTree", variables: [] });
-	t(/ROC = receiver operating characteristic/.test(roc.text), true, "re-audit: ROC in a figure title is written out in the note");
+	t(roc.title, "Receiver Operating Characteristic Curves for Each Class", "#104: ROC in a figure title is said in words");
 	var tsne = titled({ title: "t-SNE Cluster Plot", containerTitles: [], plotName: "plot2dCluster", analysisName: "mlClusteringKMeans", variables: [] });
-	t(/t-SNE = t-distributed stochastic neighbour embedding/.test(tsne.text), true, "re-audit: t-SNE in a figure title is written out in the note");
+	t(tsne.title, "Clusters in a t-Distributed Stochastic Neighbour Embedding Projection", "#104: t-SNE in a figure title is said in words");
+	var residualPair = titled({ title: "Residuals Pitch - Residuals Light", plotName: "corrPlot_Residuals Pitch_Residuals Light", analysisName: "Correlation", options: { variables: { value: ["Residuals Pitch", "Residuals Light"] }, partialOutVariables: { value: [] } }, variables: ["Residuals Pitch", "Residuals Light"] });
+	t(residualPair.title, "Correlation Between the Residuals of Pitch and Light", "#104: columns of residuals are the residuals of each variable");
+	var partialPair = titled({ title: "Revise - Exam", plotName: "corrPlot_Revise_Exam", analysisName: "Correlation", options: { variables: { value: ["Revise", "Exam"] }, partialOutVariables: { value: ["Anxiety"] } }, variables: ["Revise", "Exam", "Anxiety"] });
+	t(partialPair.title, "Partial Correlation Between Revise and Exam, Controlling for Anxiety", "#104: a partial correlation says so and what it controls for");
+	var scatterBuilt = titled({ title: "Plot 1", containerTitles: ["Plots"], plotName: "tidyPlotsContainer_tidyPlot_Plot 1", analysisName: "jaspPlotBuilder", variables: ["Neuroticism", "Conscientiousness"],
+		options: { PlotBuilderTab: [{ variableXPlotBuilder: { types: ["scale"], value: "Neuroticism" }, variableYPlotBuilder: { types: ["scale"], value: "Conscientiousness" }, addDataPoint: true }] } });
+	t(scatterBuilt.title, "Conscientiousness Plotted Against Neuroticism", "#104: a plot builder scatter plot is y plotted against x");
+	var groupsBuilt = titled({ title: "Plot 1", containerTitles: ["Plots"], plotName: "tidyPlotsContainer_tidyPlot_Plot 1", analysisName: "jaspPlotBuilder", variables: ["Weight", "Time"],
+		options: { PlotBuilderTab: [{ variableXPlotBuilder: { types: ["nominal"], value: "Time" }, variableYPlotBuilder: { types: ["scale"], value: "Weight" }, addDataPoint: true }] } });
+	t(groupsBuilt.title, "Weight by Time", "#104: points by a nominal variable stay 'by'");
 	var firstOfPair = apaTableTitleDiffers(funnel, 3, "Figure");
 	t(firstOfPair.todo.indexOf("make the title differ from Figure 3's") !== -1 && /\[say how it differs from Figure 3\]$/.test(firstOfPair.text.split("\n")[1]), true, "re-audit: the first figure of a pair can be asked to differ too");
 	var growth = titled({ title: "", containerTitles: ["Curve plot"], plotName: "modelContainer_curveplot", analysisName: "LatentGrowthCurve", variables: ["gpa1", "gpa2"], facts: { panels: 1, plots: [{ geoms: ["GeomLine"], x: "Time", y: "Value" }] } });
@@ -1360,7 +1370,7 @@ function test_apaFigureSweep() {
 	t(noChain(builder), "Distribution of Sepal Length by Species", "apa titles: a plot builder's plot from its variables");
 	var empty = titled({ title: "Plot 2", containerTitles: ["Plots"], plotName: "tidyPlotsContainer_tidyPlot_Plot 2", analysisName: "jaspPlotBuilder", options: { PlotBuilderTab: [{}, {}] } });
 	t(noChain(empty), "Custom Plot 2", "apa titles: a plot builder's plot without variables gets a neutral title");
-	t(titled({ title: "Egger (Unweighted)", containerTitles: ["Point Plots"], plotName: "semMainContainer_pointPlotsContainer_x", analysisName: "standardErrorOfMeasurement", variables: ["item1"], facts: lp("Sum Score", "SEM") }).title, "SEM by Sum Score (Egger, Unweighted)", "apa titles: JASP's bracketed words aren't nested in brackets");
+	t(titled({ title: "Egger (Unweighted)", containerTitles: ["Point Plots"], plotName: "semMainContainer_pointPlotsContainer_x", analysisName: "standardErrorOfMeasurement", variables: ["item1"], facts: lp("Sum Score", "SEM") }).title, "Standard Error of Measurement by Sum Score (Egger, Unweighted)", "apa titles: JASP's bracketed words aren't nested in brackets");
 	var named = titled({ title: "Ratio: Before and After", plotName: "ratio", analysisName: "Descriptives" });
 	t(named.title.indexOf("Ratio: Before and After") === 0, true, "apa titles: a colon that is part of a name, not after a heading, stays");
 	var profile = titled({ title: "Profile Plot for σ₁²", containerTitles: ["Profile Likelihood Plot"], plotName: "profile_1", analysisName: "ClassicalMetaAnalysisMultilevelMultivariate" });
@@ -1371,7 +1381,10 @@ function test_apaFigureSweep() {
 	t(titled({ title: "Trend", containerTitles: ["Forecast Plots"], plotName: "prophetForecastPlots_trend", analysisName: "Prophet", options: { dependent: { types: ["scale"], value: "Visits" } } }).title, "Trend Forecast of Visits", "apa titles: a Prophet forecast names its dependent variable");
 	t(titled({ title: "Survival Plot", plotName: "surivalPlot", analysisName: "NonParametricSurvivalAnalysis", options: { strata: { types: ["nominal"], value: ["Treatment"] } } }).title, "Survival Curves by Treatment", "apa titles: survival curves name their groups");
 	t(titled({ title: "Standard Error by Effect Size", plotName: "funnelPlotContainer_funnelPlot", analysisName: "ClassicalMetaAnalysis", options: { effectSize: "Hedges g" }, facts: lp("Effect Size", "Standard Error") }).title.indexOf("for Hedges g") !== -1, true, "apa titles: a funnel plot names its effect size");
-	t(titled({ title: "X-bar & R Control Chart", plotName: "xBar_plot", analysisName: "processCapabilityStudies" }).title, "X-Bar and R Control Chart", "apa titles: 'and', not '&'");
+	t(titled({ title: "X-bar & R Control Chart", plotName: "xBar_plot", analysisName: "processCapabilityStudies" }).title, "Subgroup Means and Ranges of the Measurements", "apa titles: an X-bar and R chart in words (#104)");
+	t(titled({ title: "X-bar & s control chart", plotName: "xBar_plot", analysisName: "processCapabilityStudies" }).title, "Subgroup Means and Standard Deviations of the Measurements", "#104: an X-bar and s chart in words");
+	t(titled({ title: "Range chart by part", containerTitles: ["Range chart by part"], plotName: "rChart_plot", analysisName: "msaTestRetest", options: { measurementLongFormat: { value: "Diameter" } } }).title, "Ranges of Diameter for Each Part", "#104: a range chart names its measurement and what it is split by");
+	t(titled({ title: "Prior and posterior distribution", plotName: "evaluationContainer_plotPriorAndPosterior", analysisName: "auditBayesianEvaluation" }).title, "Prior and Posterior Distributions of the Misstatement", "#104: an audit plot says what it shows");
 	t(titled({ title: "Residuals vs. Predicted", plotName: "modelContainer_residualsVsPredPlot", analysisName: "RegressionLinear", variables: ["Sales"] }).title, "Residuals Plotted Against Predicted Values", "apa titles: residuals plotted against predicted values");
 	// Title cases from the title review (2026-12-09): each input, its title and its to-dos
 	var titleCases = [
@@ -1588,7 +1601,7 @@ function test_buildAPAFigure() {
 	var estimates = buildAPAFigure({ title: "Age", containerTitles: ["Estimates plots"], plotName: "estimatesPlots_Age", analysisName: "RegressionLogistic", options: {}, facts: null, variables: ["Age", "Survived"] }, 1);
 	t(estimates.title + " | " + estimates.todo.join("|"), "Estimates Plot of Age | check the suggested title", "figure titles: 'Estimates Plots: Age' without facts is the heading's kind of plot of Age, to check");
 	var described = buildAPAFigure({ title: "Measurements by part", plotName: "gaugeByPart", analysisName: "msaGaugeRR", options: {}, facts: null, variables: ["Part", "Measurement"] }, 1);
-	t(described.todo.join("|"), "make the title say what the figure shows", "figure titles: a quality-control title asks what the figure shows, in long and wide data alike");
+	t(described.title + " | " + described.todo.join("|"), "Measurements of Each Part | check the suggested title", "figure titles: a quality-control plot is titled by what it shows, to check (#104)");
 	var describedWide = buildAPAFigure({ title: "Measurements by part", plotName: "gaugeByPart", analysisName: "msaGaugeRR", options: {}, facts: null, variables: ["Operator A", "Operator B"] }, 1);
 	t(describedWide.todo.join("|"), described.todo.join("|"), "figure titles: a quality-control title's to-dos don't depend on the data's format");
 	var bugs = buildAPAFigure({ title: "Gender: Female", containerTitles: ["Descriptives", "Descriptives plots"], plotName: "rmAnovaContainer_descriptivesContainer_containerDescriptivesPlots_Female", analysisName: "AnovaRepeatedMeasures", options: {},
@@ -1596,8 +1609,8 @@ function test_buildAPAFigure() {
 	t(bugs.title, "Mean Hostility by Disgust and Fright for the Female Group", "figure titles: a split's level stays in the suggestion, as its group (no colon)");
 	var sem = function (title, container) { return buildAPAFigure({ title: title, containerTitles: container ? [container] : [], plotName: "semMainContainer_pointPlotsContainer_x", analysisName: "standardErrorOfMeasurement", options: {},
 		facts: { panels: 1, plots: [{ geoms: ["GeomPoint"], x: "Sum Score", y: "SEM" }] }, variables: ["item1", "item2"] }, 1); };
-	t(sem("Thorndike", "Point Plots").title + " | " + sem("Feldt", "Point Plots").title, "SEM by Sum Score (Thorndike) | SEM by Sum Score (Feldt)", "figure titles: the method JASP's title names stays in the suggestion, in brackets");
-	t(sem("Combined Plot").title, "SEM by Sum Score", "figure titles: a name for the kind of plot isn't added to the suggestion");
+	t(sem("Thorndike", "Point Plots").title + " | " + sem("Feldt", "Point Plots").title, "Standard Error of Measurement by Sum Score (Thorndike) | Standard Error of Measurement by Sum Score (Feldt)", "figure titles: the method JASP's title names stays in the suggestion, in brackets; SEM in words (#104)");
+	t(sem("Combined Plot").title, "Standard Error of Measurement by Sum Score", "figure titles: a name for the kind of plot isn't added to the suggestion");
 	var saurus = buildAPAFigure({ title: "dino", containerTitles: ["Correlation plots"], plotName: "matrixPlot_dino", analysisName: "Descriptives", options: { variables: ["y", "x"] }, facts: { panels: 4, plots: [] }, variables: ["y", "x", "dataset"] }, 1);
 	t(saurus.title, "Correlation Between y and x (Dino)", "figure titles: a split's level ('dino', which the plot's name ends in) stays in a kind's title, also in the first figure");
 	var saurus2 = buildAPAFigure({ title: "slant_up", containerTitles: ["Correlation plots"], plotName: "matrixPlot_slant_up", analysisName: "Descriptives", options: { variables: ["y", "x"] }, facts: { panels: 4, plots: [] }, variables: ["y", "x", "dataset"],
@@ -1636,11 +1649,12 @@ function test_buildAPAFigure() {
 		facts: { panels: 1, plots: [{ geoms: ["GeomStep", "GeomLine"], x: "x", y: "F(x)" }] }, variables: ["x"] }, 1);
 	t(cdf.title, "Observed and Fitted Cumulative Distributions", "figure titles: a kind's title takes no JASP words without a twin");
 	t(sem("IRT-GRM", "Point Plots").todo.join("|"), "check the suggested title|write out IRT-GRM", "figure titles: an abbreviation JASP's title adds that the list doesn't know gets a to-do");
-	t(sem("ANOVA", "Point Plots").html.indexOf("ANOVA = analysis of variance") !== -1 && sem("ANOVA", "Point Plots").todo.join("|") === "check the suggested title", true, "figure titles: a known abbreviation added from JASP's title is written out in the note");
+	t(sem("ANOVA", "Point Plots").title + " | " + sem("ANOVA", "Point Plots").todo.join("|") + " | " + /SEM = standard error of measurement/.test(sem("ANOVA", "Point Plots").text), "Standard Error of Measurement by Sum Score (Analysis of Variance) | check the suggested title | true", "figure titles: a known abbreviation added from JASP's title is said in words, and the axis's SEM is written out in the note (#104)");
 	// "Mean" isn't written twice: the tidied name already says it
 	var meanOf = function (y) { return buildAPAFigure({ title: "", containerTitles: ["Descriptives", "Descriptives plots"], plotName: "anovaContainer_descriptivesContainer_containerDescriptivesPlots_", analysisName: "Anova", options: {},
 		facts: { panels: 1, plots: [{ geoms: ["GeomErrorbar", "GeomPoint"], x: "Condition", y: y }] }, variables: [y, "Condition"] }, 1).title; };
-	t(meanOf("AveragePleasantness") + " | " + meanOf("mean_rt") + " | " + meanOf("avg score") + " | " + meanOf("Score"), "Average Pleasantness by Condition | Mean Rt by Condition | Avg Score by Condition | Mean Score by Condition", "figure titles: no Mean before a name that says mean or average");
+	t(meanOf("AveragePleasantness") + " | " + meanOf("mean_rt") + " | " + meanOf("avg score") + " | " + meanOf("Score"), "Mean Average Pleasantness by Condition | Mean Rt by Condition | Mean Avg Score by Condition | Mean Score by Condition", "figure titles: a means plot always says Mean, also of a name that is an average (#104)");
+	t(meanOf("SD of RT"), "SD of RT by Condition", "figure titles: no Mean before a name that is another statistic");
 	// a suggestion that would be an earlier figure's title takes the containers' words that differ
 	var dist = function (c, earlier) { return buildAPAFigure({ title: "", containerTitles: [c, "Empirical plots"], plotName: "distributionResults1_empiricalPlots_hist", analysisName: "LDgammaunivariate", options: {},
 		facts: { panels: 1, plots: [{ geoms: ["GeomBar"], x: "contGamma", y: "Density" }] }, variables: ["contGamma"], earlierTitles: earlier }, 2); };
@@ -1740,7 +1754,8 @@ function test_buildAPAFigure() {
 	var oneTitle = buildAPAFigure({ title: "", plotName: "ttestDescriptives_plots_Difference", analysisName: "TTestOneSample", options: { testValue: 16, descriptivesPlotCiLevel: 0.95 }, facts: { panels: 1, plots: [{ geoms: ["GeomPoint"], x: null, y: "Difference" }] }, variables: ["Difference"] }, 1);
 	t(oneTitle.text.split("\n")[1], "Mean Difference Compared With the Test Value of 16", "figure: one-sample plot title");
 	var pairTitle = buildAPAFigure({ title: "Moon - Other", containerTitles: ["Descriptives", "Descriptives Plots"], plotName: "ttestDescriptives_plots_Moon - Other", analysisName: "TTestPairedSamples", options: {}, facts: { panels: 1, plots: [{ geoms: ["GeomPoint"], x: null, y: null }] }, variables: ["Moon", "Other"] }, 1);
-	t(pairTitle.text.split("\n")[1], "Means of Moon and Other", "figure: paired plot title names both measures");
+	t(pairTitle.text.split("\n")[1] + " | " + pairTitle.todo.indexOf("make the title say what the figure shows"), "Mean [what was measured] in the Moon and Other Conditions | " + pairTitle.todo.indexOf("make the title say what the figure shows"), "figure: paired plot title names both measures as conditions, the measure left to fill in (#104)");
+	t(pairTitle.todo.indexOf("make the title say what the figure shows") !== -1 && /\[what was measured\]/.test(pairTitle.html), true, "figure: the measure a paired plot doesn't name is a highlighted gap");
 	var pairedBars = buildAPAFigure({ title: "", plotName: "ttestDescriptives_plots_Moon - Other", analysisName: "TTestPairedSamples", options: { descriptivesPlotCiLevel: 0.95 }, facts: { panels: 1, plots: [{ geoms: ["GeomErrorbar", "GeomPoint"], x: null, y: "Score" }] }, variables: ["Moon", "Other"] }, 1);
 	t(note(pairedBars).indexOf("Points show means; error bars represent 95% confidence intervals, adjusted for the within-subjects design.") !== -1, true, "figure: paired t test bars are within-subjects intervals");
 	var oneRain = buildAPAFigure({ title: "", plotName: "ttestDescriptives_plotsRainCloud_Difference", analysisName: "TTestOneSample", options: { testValue: 16 }, facts: { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomPolygon", "GeomBoxplot", "GeomHline"], x: null, y: "Difference" }] }, variables: ["Difference"] }, 1);
@@ -1755,7 +1770,7 @@ function test_buildAPAFigure() {
 	var named = buildAPAFigure({ title: "x1 - y1", containerTitles: ["Descriptives Plots"], plotName: "modelContainer_descriptivePlotsContainer_x1 - y1", analysisName: "RegressionLinear",
 		options: { descriptivePlotErrorBar: true, descriptivePlotErrorBarType: "ci", descriptivePlotCiLevel: 0.95 },
 		facts: { panels: 1, plots: { mainPlot: { geoms: ["GeomJaspPoint", "GeomSmooth", "GeomRangeFrame"], x: "x1", y: "y1", text: null } } }, variables: ["x1", "y1"] }, 1);
-	t(named.text.split("\n")[1], "y1 by x1", "figure: facts with named plots (an object, not an array) still build");
+	t(named.text.split("\n")[1], "y1 Plotted Against x1", "figure: facts with named plots (an object, not an array) still build; a scatter plot is y plotted against x (#104)");
 	var single = buildAPAFigure({ title: "", plotName: "descriptivesPlot", analysisName: "Anova", options: { descriptivePlotErrorBarType: "se" },
 		facts: { panels: 1, plots: [{ geoms: "GeomErrorbar", x: "group", y: "score", text: "SE" }] }, variables: ["group", "score"] }, 1);
 	t(note(single).indexOf("Error bars represent standard errors.") !== -1, true, "figure: a single geom as a bare string still counts");
@@ -1787,7 +1802,7 @@ function test_buildAPAFigure() {
 		facts: { panels: 1, plots: [{ geoms: ["GeomStep", "GeomLabel", "GeomJaspLine", "GeomJaspPoint"], x: "Time", y: "Sample Average", text: ["\"CL = −7.08\"", "\"LCL = −9.56\"", "\"UCL = −4.6\""] }] } }, 1);
 	t(note(chart).indexOf("The solid line shows the centre line and the dashed lines the control limits.") !== -1 && note(chart).indexOf("red") === -1
 		&& note(chart).indexOf("CL = centre line; LCL = lower control limit; UCL = upper control limit.") !== -1, true, "figure kinds: control limits explained, their abbreviations defined in order");
-	t(chart.text.split("\n")[1], "Control Chart of Sample Average", "figure titles: an untitled control chart is named by what it charts");
+	t(chart.text.split("\n")[1], "Subgroup Means and Ranges of the Measurements", "figure titles: an untitled control chart is named by what it charts (#104)");
 	var refLine = buildAPAFigure({ title: "Weights", plotName: "weightsPlot", analysisName: "Something", options: {}, facts: { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomHline"], x: "Index", y: "Weight" }] } }, 1);
 	t(refLine.todo.indexOf("say what the lines show") !== -1, true, "figure kinds: an unknown kind with a reference line asks what the lines show");
 	var barZero = buildAPAFigure({ title: "Means", plotName: "barPlot", analysisName: "Something", options: {}, facts: { panels: 1, plots: [{ geoms: ["GeomBar", "GeomHline"], x: "Group", y: "Score" }] } }, 1);

@@ -4071,7 +4071,7 @@ function _apaSuggestFigureTitle(facts, info) {
 	// a means plot whose y axis has no title (the repeated measures' levels): its points are means
 	if (x && !y && has(/Errorbar/) && has(/Point/) && info && /descripti/i.test(info.plotName || "")) {
 		let dependent = info && typeof (info.options || {}).dependent === "string" && info.options.dependent ? info.options.dependent : null;
-		let saysMean = dependent && /^(mean|average|avg|median|mode|sd|standard deviation|variance|total|sum|count|number|proportion|percentage|percent|frequency|min|max|minimum|maximum)\b/i.test(_apaTidyVariableNames(dependent, info.variables || []));
+		let saysMean = dependent && /^(mean|means|median|mode|sd|standard deviation|variance|total|sum|count|number|proportion|percentage|percent|frequency|min|max|minimum|maximum)\b/i.test(_apaTidyVariableNames(dependent, info.variables || []));
 		return (dependent ? (saysMean ? "" : apaTitleCase(i18n("Mean")) + " ") + dependent + " " + i18n("by") : apaTitleCase(i18n("Means by"))) + " " + x + (legend && legend !== x ? " " + i18n("and") + " " + legend : "");
 	}
 	if (!x || !y || countY || /quantile|residual|fitted|predicted|index|observation|theoretical|iteration/i.test(x + " " + y))
@@ -4079,7 +4079,20 @@ function _apaSuggestFigureTitle(facts, info) {
 	// what the marks are: box and violin plots show the distribution in each group, a descriptives plot's points and
 	// error bars the means, so a box plot and a means plot of the same variables don't get the same title
 	let what = has(/Boxplot|Violin/) ? apaTitleCase(i18n("Distribution of")) + " "
-		: has(/Errorbar/) && has(/Point/) && info && /descripti/i.test(info.plotName || "") && !/^(mean|average|avg|median|mode|sd|standard deviation|variance|total|sum|count|number|proportion|percentage|percent|frequency|min|max|minimum|maximum)\b/i.test(_apaTidyVariableNames(y, (info && info.variables) || [])) ? apaTitleCase(i18n("Mean")) + " " : "";
+		: has(/Errorbar/) && has(/Point/) && info && /descripti/i.test(info.plotName || "") && !/^(mean|means|median|mode|sd|standard deviation|variance|total|sum|count|number|proportion|percentage|percent|frequency|min|max|minimum|maximum)\b/i.test(_apaTidyVariableNames(y, (info && info.variables) || [])) ? apaTitleCase(i18n("Mean")) + " " : "";
+	// a scatter plot against a variable that isn't a factor: y plotted against x ("by" would read as groups)
+	let factorNames = [];
+	for (let key of ["fixedFactors", "randomFactors", "betweenSubjectFactors", "group", "groupingVariable", "splitBy", "factors", "repeatedMeasuresFactors"]) {
+		let o = ((info && info.options) || {})[key];
+		o = o && o.value !== undefined ? o.value : o;
+		(Array.isArray(o) ? o : [o]).forEach(function (v) { if (typeof v === "string") factorNames.push(v); else if (v && typeof v.name === "string") factorNames.push(v.name); });
+	}
+	let xVariable = _apaDataSpelling(x, (info && info.variables) || []);
+	let yVariable = _apaDataSpelling(y, (info && info.variables) || []);
+	let againstVariable = ((info && info.variables) || []).indexOf(xVariable) !== -1 && factorNames.indexOf(xVariable) === -1
+		&& (((info && info.variables) || []).indexOf(yVariable) !== -1 || /^effect size$/i.test(y));  // (a meta-regression's bubble plot)
+	if (!what && againstVariable && has(/Point/) && !has(/Errorbar|Bar|Col|Boxplot|Violin/))
+		return y + " " + i18n("Plotted Against") + " " + x + (legend && legend !== x && legend !== y ? " " + i18n("by") + " " + legend : "");
 	return what + y + " " + i18n("by") + " " + x + (legend && legend !== x && legend !== y ? " " + i18n("and") + " " + legend : "");
 }
 
@@ -4157,7 +4170,7 @@ function _apaFigureTitleExtras(info, title) {
 		return title + " " + i18n("by") + " " + strata.map(named).join(" " + i18n("and") + " ");
 	// a funnel plot says so: its axes alone ("Standard Error by Effect Size") don't tell the reader what it is
 	let effect = valueOf(options.effectSize);
-	let funnel = /^(standard error|total events) by effect size(.*)$/i.exec(title);
+	let funnel = /^(standard error|total events) (?:by|plotted against) effect size(.*)$/i.exec(title);
 	if (/funnel/i.test(name) && funnel)
 		return apaTitleCase(i18n("Funnel plot of effect size against")) + " " + apaTitleCase(funnel[1].toLowerCase())
 			+ (effect && !/effect size/i.test(effect) ? " " + i18n("for") + " " + named(effect) : "") + funnel[2];
@@ -4166,7 +4179,7 @@ function _apaFigureTitleExtras(info, title) {
 	if (distribution && /^(probability density function|probability mass function|cumulative distribution function|quantile function)$/i.test(title))
 		return title + " " + i18n("of the") + " " + distribution + " " + i18n("Distribution");
 	// a latent growth curve model's plot of each case's values over time
-	if (/^LatentGrowthCurve/.test(analysis) && /curve ?plot/i.test(name) && /^value by time$/i.test(title))
+	if (/^LatentGrowthCurve/.test(analysis) && /curve ?plot/i.test(name) && /^value (by|plotted against) time$/i.test(title))
 		return apaTitleCase(i18n("Observed and model-implied growth curves over time"));
 	return title;
 }
@@ -4189,7 +4202,8 @@ function _apaDistributionName(analysis) {
 var apaShortWords = ["age", "sex", "time", "dose", "year", "week", "day", "days", "month", "rate", "size", "type", "mood", "pain", "test", "task", "diet", "drug", "food", "rank", "role", "team", "zone", "area", "city", "wage", "cost", "mass", "load", "gain", "loss", "love", "fear", "hope", "joy", "sales", "game", "goal", "hour", "hours", "life", "land", "farm", "fish", "tree", "milk", "wine", "beer", "film", "song", "word", "words", "face", "hair", "eye", "eyes", "hand", "body", "skin", "head", "home", "work", "job", "pay", "risk", "fat", "male", "girl", "boy", "baby", "wind", "rain", "snow", "heat", "cold", "air", "sun", "moon", "star", "sea", "lake", "soil", "seed", "crop", "part", "unit", "lot", "leaf", "root", "salt", "gold", "iron", "coal", "oil", "gas", "car", "cars", "bus", "ship", "road", "town", "site", "room", "door", "seat", "lag", "step", "run", "trial", "phase", "wave", "box", "new", "old", "top", "end", "red", "big", "use", "way", "own", "all", "men", "war", "tax", "art", "act", "arm", "bed", "bag", "cup", "dog", "cat", "egg", "fan", "gap", "hat", "key", "law", "leg", "map", "net", "pet", "sky", "son", "tea", "toy", "van", "win", "two", "one", "six", "ten", "date", "dino", "left", "paid", "self", "exam", "club", "case", "kind"];
 function _apaPlainWord(w) {
 	w = w.toLowerCase();
-	return apaShortWords.indexOf(w) !== -1 || apaPlainWords.indexOf(w) !== -1 || apaTitleMinorWords.indexOf(w) !== -1;
+	// (vague names, "extra", are words too: written as words, but a title naming them is to check)
+	return apaShortWords.indexOf(w) !== -1 || apaPlainWords.indexOf(w) !== -1 || apaTitleMinorWords.indexOf(w) !== -1 || (w.length > 1 && apaVagueNames.indexOf(w) !== -1);
 }
 function _apaCodedName(name) {
 	name = String(name || "").trim();
@@ -4302,7 +4316,10 @@ function _apaShapeFigureTitle(info, current) {
 			return finish(i18n("Plot of") + " " + (bx || by));
 		let means = ["addMeanBar", "addMeanDot", "addMeanLine", "addMeanDash", "addMeanArea"].some(function (k) { return tab[k]; });
 		let kind = tab.addBoxplot || tab.addViolin ? i18n("Distribution of") + " " : means ? i18n("Mean") + " " : "";
-		return finish(kind + by + " " + i18n("by") + " " + bx + (tab.addCurveFitPlotBuilder ? " " + i18n("with a fitted curve") : ""));
+		// points of two variables with no groups or means: a scatter plot, y plotted against x
+		let xScale = tab.variableXPlotBuilder && Array.isArray(tab.variableXPlotBuilder.types) && tab.variableXPlotBuilder.types[0] === "scale";
+		let scatter = !kind && xScale && (tab.addDataPoint || tab.addCurveFitPlotBuilder) && !tab.addBar;
+		return finish(kind + by + " " + (scatter ? i18n("plotted against") : i18n("by")) + " " + bx + (tab.addCurveFitPlotBuilder ? " " + i18n("with a fitted curve") : ""));
 	}
 
 	// a means plot of an ANOVA in JASP's own picture: the dependent variable by the horizontal axis's factor
@@ -4416,6 +4433,55 @@ function _apaShapeFigureTitle(info, current) {
 	return finish([core].concat(qualifiers).join(" "));
 }
 
+// Abbreviations a figure title can say in words (APA 7, 6.25: abbreviations sparingly, and 7.28: a figure's own words
+// are defined): "SEM by Sum Score" from a standard error of measurement analysis, "ROC Curves", "(ANOVA)"
+function _apaSpellOutFigureTitle(title, info) {
+	let analysis = (info && info.analysisName) || "";
+	let words = [[/\bROC\b/g, i18n("Receiver Operating Characteristic")], [/\bt-SNE\b/g, i18n("t-Distributed Stochastic Neighbour Embedding")],
+		[/\bANOVA\b/g, i18n("Analysis of Variance")], [/\bX-mR\b/g, i18n("Individuals and Moving Range")]];
+	if (/standardErrorOfMeasurement/.test(analysis))
+		words.push([/\bSEM\b/g, i18n("Standard Error of Measurement")]);
+	else if (/^(SEM|BainSem|MediationAnalysis|LatentGrowthCurve|confirmatoryFactorAnalysis)/.test(analysis))
+		words.push([/\bSEM\b/g, i18n("Structural Equation Model")]);
+	for (let w of words)
+		title = title.replace(w[0], w[1]);
+	return title;
+}
+
+// Quality-control and audit plots, whose JASP titles name only the chart ("Traffic Light Chart", "X-Bar and R Control
+// Chart", "Estimates"): what each shows, from the plot's name and the measurement the options name
+function _apaQualityFigureTitle(info, name, analysis) {
+	if (!/^(msa|processCapability|variablesCharts|attributesCharts|audit)/i.test(analysis))
+		return null;
+	let options = info.options || {};
+	let one = function (o) { o = o && o.value !== undefined ? o.value : o; return typeof o === "string" && o !== "" ? o : null; };
+	let measured = one(options.measurementLongFormat) || one(options.measurement) || null;
+	let of = measured ? " " + i18n("of") + " " + measured : " " + i18n("of the Measurements");
+	let title = (info.title || "") + " " + (info.containerTitles || []).join(" ");
+	let kinds = [
+		[/^rChart_plot$/, i18n("Ranges") + of + " " + i18n("for Each") + " " + (/by part/i.test(title) ? i18n("Part") : i18n("Operator"))],
+		[/^xBarChart_plot$/, i18n("Subgroup Means") + of + " " + i18n("for Each") + " " + (/by part/i.test(title) ? i18n("Part") : i18n("Operator"))],
+		[/^gaugeScatterOperators$/, i18n("Agreement Between the Operators' Measurements of Each Part")],
+		[/^gaugeByPart$/, i18n("Measurements of Each Part")],
+		[/^(gaugeByOperator|NRoperatorGraph)$/, i18n("Measurements by Operator")],
+		[/^gaugeByInteraction$/, i18n("Mean Measurement of Each Part by Operator")],
+		[/^trafficPlot_plot$/, i18n("Measurement System Variation as a Percentage of the Study Variation and the Tolerance")],
+		[/^Ichart_plot$/, i18n("Individual Values and Moving Ranges") + of],
+		[/^NPchartPlot$/, i18n("Number of Defective Items in Each Sample")],
+		[/^PchartPlot$/, i18n("Proportion of Defective Items in Each Sample")],
+		[/^(xBar_plot|controlCharts_plot)$/, (/(\band|&)\s*s\b|\bs chart/i.test(title) ? i18n("Subgroup Means and Standard Deviations") : i18n("Subgroup Means and Ranges")) + of],
+		[/^ScatterOperatorParts$/, i18n("Measurements of Each Part by Operator")],
+		[/^biasRun$/, i18n("Measurements of the Reference Part in the Order Taken")],
+		[/^biasHistogram$/, i18n("Distribution of the Gauge's Bias")],
+		[/^planningContainer_plotPriorAndPosterior$/, i18n("Prior and Expected Posterior Distributions of the Misstatement")],
+		[/plotPriorAndPosterior$/, i18n("Prior and Posterior Distributions of the Misstatement")],
+		[/plotObjectives$/, i18n("Upper Bound on the Misstatement Against the Sampling Objectives")],
+		[/plotEstimates$/, i18n("Estimated Misstatement in Each Stratum")]
+	];
+	let hit = kinds.find(function (k) { return k[0].test(name); });
+	return hit ? hit[1] : null;
+}
+
 function _apaFigureTitleFromKind(info) {
 	/**
 	 * A title for diagnostic plots, whose axes don't make one: "Q-Q Plot of Standardized Residuals for Sales",
@@ -4430,6 +4496,9 @@ function _apaFigureTitleFromKind(info) {
 	let forDependent = dependent ? " " + i18n("for") + " " + dependent : "";
 	let analysis = info.analysisName || "";
 	let pair = /_([^_]+) - ([^_]+)$/.exec(name);
+	let quality = _apaQualityFigureTitle(info, name, analysis);
+	if (quality)
+		return quality;
 	if (/^TTestOneSample/.test(analysis) && /rain/i.test(name) && variable)
 		return apaTitleCase(i18n("Distribution of")) + " " + variable;
 	if (/^TTestOneSample/.test(analysis) && /descripti|barPlot/i.test(name) && variable)
@@ -4441,7 +4510,10 @@ function _apaFigureTitleFromKind(info) {
 		let both = pair[1] + " " + i18n("and") + " " + pair[2];
 		if (/CloudDifference/i.test(name))
 			return apaTitleCase(i18n("Distribution of the differences between")) + " " + both;
-		return /rain/i.test(name) ? apaTitleCase(i18n("Distribution of")) + " " + both : apaTitleCase(i18n("Means of")) + " " + both;
+		// (the pair are two measurements of one thing, which the file doesn't name: "Mean [what was measured] in the
+		// Moon and Other Conditions")
+		return /rain/i.test(name) ? apaTitleCase(i18n("Distribution of")) + " " + both
+			: apaTitleCase(i18n("Mean")) + " [" + i18n("what was measured") + "] " + i18n("in the") + " " + pair[1] + " " + i18n("and") + " " + pair[2] + " " + i18n("Conditions");
 	}
 	if (/IntervalPlot/.test(name) && variable)
 		return apaTitleCase(i18n("Mean of")) + " " + variable;
@@ -4494,13 +4566,23 @@ function _apaFigureTitleFromKind(info) {
 	listed = Array.isArray(listed) ? listed : listed && Array.isArray(listed.value) ? listed.value : variables;
 	listed = listed.filter(function (v) { return typeof v === "string" && v; });
 	if (/matrixPlot|corrPlot/.test(name) && listed.length >= 2) {
+		// a partial correlation names what it controls for; columns of residuals ("Residuals Pitch") are the residuals
+		// of each variable ("the Residuals of Pitch and Light")
+		let partialOut = (info.options || {}).partialOutVariables;
+		partialOut = (Array.isArray(partialOut) ? partialOut : partialOut && Array.isArray(partialOut.value) ? partialOut.value : []).filter(function (v) { return typeof v === "string" && v; });
+		let pairTitle = function (a, b) {
+			let residuals = /^Residuals /.test(a) && /^Residuals /.test(b);
+			return apaTitleCase(i18n(partialOut.length ? "Partial correlation between" : "Correlation between")) + " "
+				+ (residuals ? i18n("the Residuals of") + " " + a.replace(/^Residuals /, "") + " " + i18n("and") + " " + b.replace(/^Residuals /, "") : a + " " + i18n("and") + " " + b)
+				+ (partialOut.length ? ", " + i18n("Controlling for") + " " + partialOut.join(" " + i18n("and") + " ") : "");
+		};
 		// one pair's scatter plot ("corrPlot_Revise_Exam"), not the whole matrix
 		for (let a of listed)
 			for (let b of listed)
 				if (a !== b && name.slice(-(a.length + b.length + 2)) === "_" + a + "_" + b)
-					return apaTitleCase(i18n("Correlation between")) + " " + a + " " + i18n("and") + " " + b;
+					return pairTitle(a, b);
 		if (listed.length === 2)
-			return apaTitleCase(i18n("Correlation between")) + " " + listed[0] + " " + i18n("and") + " " + listed[1];
+			return pairTitle(listed[0], listed[1]);
 		return apaTitleCase(i18n("Correlations among")) + " " + listed.slice(0, -1).join(", ") + ", " + i18n("and") + " " + listed[listed.length - 1];
 	}
 	if (/qq/i.test(name))
@@ -4937,7 +5019,7 @@ function buildAPAFigure(info, figureNumber) {
 		if (panelFactor)
 			plainTitle += " " + i18n("for Each Level of") + " " + titleCase(panelFactor);
 		let groupSuffix = plainTitle.slice(suggested.length);
-		factual = !fromKind && axes.length >= 2 && axisVariables.every(function (v) { return !!v && !_apaCodedName(v); }) && descriptiveKind
+		factual = !fromKind && axes.length >= 2 && axisVariables.every(function (v) { return !!v && !_apaCodedName(v) && apaVagueNames.indexOf(String(v).toLowerCase()) === -1; }) && descriptiveKind
 			&& !twins.length && plainTitle.split("(").length === suggested.split("(").length
 			&& (plainTitle === suggested || (!!splitBy || !!separatePlot) && new RegExp("^ " + i18n("for") + " " + i18n("the") + " [^\\d]+ " + i18n("Group") + "$").test(groupSuffix))
 			&& /^[A-Z]/.test(plainTitle) && plainTitle.split(/\s+/).length <= 12;
@@ -4999,6 +5081,7 @@ function buildAPAFigure(info, figureNumber) {
 	// "Standardized Quantile Residuals vs. Fitted Values" (an axis drawn with plotmath, so not from the axes): residuals
 	// plotted against the x axis (APA 7, 7.30)
 	worded = worded.replace(/^((?:\S+ )*Residuals) vs\.? (.+)$/, "$1 " + i18n("Plotted Against") + " $2");
+	worded = _apaSpellOutFigureTitle(worded, info);
 	if (worded !== plainTitle) {
 		plainTitle = worded;
 		factual = false;
@@ -5013,6 +5096,13 @@ function buildAPAFigure(info, figureNumber) {
 		plainTitle = i18n("Grid of");
 		titleHtml = _apaEscape(plainTitle) + " " + _apaTodo(i18n("say what the panels show"));
 		todo = todo.filter(function (x) { return x !== i18n("check the suggested title") && x !== i18n("make the title say what the figure shows"); });
+		todo.push(i18n("make the title say what the figure shows"));
+		factual = false;
+	}
+	// a part of the title only the student can fill in ("Mean [what was measured] in the Moon and Other Conditions")
+	if (/\[[^\]]+\]/.test(plainTitle) && todo.indexOf(i18n("make the title say what the figure shows")) === -1) {
+		titleHtml = _apaEscape(plainTitle).replace(/\[([^\]]*)\]/g, function (all, words) { return _apaTodo(words); });
+		todo = todo.filter(function (x) { return x !== i18n("check the suggested title"); });
 		todo.push(i18n("make the title say what the figure shows"));
 		factual = false;
 	}
