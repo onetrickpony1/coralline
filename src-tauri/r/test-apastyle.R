@@ -755,6 +755,18 @@ check(labelsOf(apaScales(big), "x"), c("0", "500", "1,000", "1,500", "2,000", "2
 apaPanelIn <- 1.6
 check(length(crowdedXTicks(apaScales(big), 1.6)$scales$get_scales("x")$breaks) < 6, TRUE, "#53: crowded on a narrow panel: thinned")
 check(length(crowdedXTicks(apaScales(big), 6)$scales$get_scales("x")$breaks), 6L, "#53: a wide panel keeps its ticks")
+# measured as drawn, commas included: what is left doesn't touch; a single panel never runs past its data, and the
+# thinning is in the change log
+log <- character(); cx <- crowdedXTicks(apaScales(big), 1.6, list(add = function(x) log <<- c(log, x)))
+csx <- cx$scales$get_scales("x")
+check(xLabelsTouch(cx, csx, csx$breaks, xAxisGeometry(cx, 1.6)), FALSE, "#53: thinned labels, commas and all, don't touch")
+check(max(csx$breaks) <= 2500 && (is.null(csx$limits) || max(csx$limits) <= 2500), TRUE, "#53: a single panel's axis doesn't run past the data")
+check(any(grepl("thinned so their labels don't touch", log)), TRUE, "#53: the thinning is in the change log")
+spaced <- ggplot(data.frame(x = c(2, 5), y = 1:2), aes(x, y)) + geom_point() + scale_x_continuous(breaks = seq(2, 5, .5))
+check(length(crowdedXTicks(apaScales(spaced), 1.85)$scales$get_scales("x")$breaks), 7L, "#53: labels well apart (Big Five, 7 on 1.85 in) are kept")
+mx <- thinBreaks(apaScales(big), "x", panelIn = 1.3)
+msx <- mx$scales$get_scales("x")
+check(xLabelsTouch(mx, msx, msx$breaks, list(width = 1.3 - 0.45, range = NULL)), FALSE, "#53: a matrix cell's labels with commas don't touch (\"1,5003,000\")")
 named <- ggplot(data.frame(x = 1:13, y = 1:13), aes(x, y)) + geom_point() + scale_x_continuous(breaks = 1:13, labels = paste0("Predictor", 1:13))
 check(length(crowdedXTicks(named, 1.6)$scales$get_scales("x")$breaks), 13L, "#53: named ticks are never thinned")
 check(length(crowdedXTicks(apaScales(big) + theme(axis.text.x = element_text(angle = 30)), 1.6)$scales$get_scales("x")$breaks), 6L, "#53: angled labels are not thinned")

@@ -1764,12 +1764,12 @@ apaPlot <- function(p) {
     for (d in setdiff(grDevices::dev.list(), devs)) grDevices::dev.off(d)
     if (cur > 1 && cur %in% grDevices::dev.list()) grDevices::dev.set(cur)
   }, add = TRUE)
-  changes <- local({ v <- character(); list(add = function(x) v <<- c(v, x), get = function() v, set = function(x) v <<- x) })
+  changes <- local({ v <- character(); list(add = function(x) if (!x %in% v) v <<- c(v, x), get = function() v, set = function(x) v <<- x) })
   bounded <- isBoundedPlot(p)
   if (inherits(p, "ggplot")) {
     p <- apaGgplot(p, changes)
     p <- safeStep(p, "zeros on bounded values", changes, function(p) areaProbabilityText(fillBreaks(boundedText(p, bounded))))
-    p <- safeStep(p, "fewer ticks where their labels would touch", changes, function(p) if (inherits(p$facet, "FacetNull")) crowdedXTicks(p, apaPanelIn) else p)
+    p <- safeStep(p, "fewer ticks where their labels would touch", changes, function(p) if (inherits(p$facet, "FacetNull")) crowdedXTicks(p, apaPanelIn, changes) else p)
     p <- safeStep(p, "text kept inside the panel", changes, function(p) fitTextX(p, changes))
     p <- safeStep(p, "panel letters", changes, function(p) facetLetters(p, changes))
   }
@@ -1812,7 +1812,7 @@ apaPlot <- function(p) {
       # matrix layouts: little room per panel, so fewer ticks and text in the panels at 9 pt (JASP sizes it for its
       # own, larger panels; "r = .43" and "rho = .46" then overlap)
       if (dataPanels(p) >= 4) {
-        q <- safeStep(q, "fewer ticks and smaller text in a matrix", changes, function(q) capText(thinBreaks(q), 9))
+        q <- safeStep(q, "fewer ticks and smaller text in a matrix", changes, function(q) thinBreaks(capText(q, 9), changes = changes))
         # more room on the right: the last column's end tick label ("800") is centred on the panel's edge
         # (only on panels that draw data: a text-only cell's label fills it, and a margin would cut the label)
         drawsData <- any(!grepl("Text|Label|Blank|RangeFrame", vapply(q$layers, function(l) class(l$geom)[1], "")))
@@ -1820,7 +1820,7 @@ apaPlot <- function(p) {
         if (drawsData && !is.null(m)) q <- setElement(q, "plot.margin", m + grid::unit(c(0, 8, 0, 0), "pt"))
         if (!drawsData) q <- safeStep(q, "text fitted to its cell", changes, function(q) fitCellText(q, apaPanelIn, apaFamily))
       } else {
-        q <- safeStep(q, "fewer ticks where their labels would touch", changes, function(q) crowdedXTicks(q, cellIn(i)))
+        q <- safeStep(q, "fewer ticks where their labels would touch", changes, function(q) crowdedXTicks(q, cellIn(i), changes))
         # room on the right and below for the end tick label of the last column and row ("2,500" was cut)
         drawsData <- any(!grepl("Text|Label|Blank|RangeFrame", vapply(q$layers, function(l) class(l$geom)[1], "")))
         m <- tryCatch(ggplot2::calc_element("plot.margin", ggplot2:::plot_theme(q)), error = function(e) NULL)
@@ -2021,23 +2021,17 @@ tickFormat <- function(sc) {
   function(x) { l <- trueMinus(format(x, trim = TRUE, drop0trailing = !bounded, scientific = FALSE)); if (bounded) dropZero(l) else if (commas) thousands(l) else l }
 }
 # Tick labels of an x axis that would touch at the printed size (long numbers on a narrow panel, "1,000 1,500 2,000")
-# are thinned as in a matrix (thinBreaks), on any panel (#53). Widths are estimated: a digit is about 0.56 em, a
-# comma 0.28, with a gap of 0.5 em between labels; the panel is the plot's printed width less the y axis.
-crowdedXTicks <- function(p, panelIn) {
+# are thinned (thinBreaks), on any panel (#53), measured as drawn (xLabelsTouch).
+crowdedXTicks <- function(p, panelIn, changes = NULL) {
   sc <- p$scales$get_scales("x")
-  if (is.null(sc) || !inherits(sc, "ScaleContinuous") || !is.numeric(sc$breaks) || length(sc$breaks) <= 3 || !is.finite(panelIn)) return(p)
-  el <- tryCatch(ggplot2::calc_element("axis.text.x", ggplot2:::plot_theme(p)), error = function(e) NULL)
-  pt <- if (is.numeric(el$size)) el$size * apaScaleK else 9
-  lab <- tryCatch(sc$get_labels(sc$breaks), error = function(e) NULL)
-  if (!is.character(lab)) lab <- format(sc$breaks, trim = TRUE, scientific = FALSE)
+  if (is.null(sc) || !inherits(sc, "ScaleContinuous") || !is.numeric(sc$breaks) || length(sc$breaks) <= 2 || !is.finite(panelIn)) return(p)
+  lab <- drawnLabels(sc, sc$breaks)
   # only numbers are thinned: named ticks on a continuous axis (ML's cluster means: one per predictor) would lose
   # their names, and angled labels (the same plot) take less room than they are long
   if (!all(grepl("^[\u2212+-]?[0-9.,]+(e[+-]?[0-9]+)?%?$", lab[nzchar(lab)], perl = TRUE))) return(p)
-  if (is.numeric(el$angle) && abs(el$angle %% 180) > 1e-6) return(p)
-  em <- pt / 72
-  w <- sum(nchar(gsub(",", "", lab)) * 0.56 * em + nchar(gsub("[^,]", "", lab)) * 0.28 * em) + (length(lab) - 1) * 0.5 * em
-  if (w <= panelIn - 0.45) return(p)
-  thinBreaks(p, "x")
+  geo <- xAxisGeometry(p, panelIn)
+  if (!xLabelsTouch(p, sc, sc$breaks, geo)) return(p)
+  thinBreaks(p, "x", panelIn, changes, crowded = TRUE)
 }
 # Room (in the drawing's points) for half the last x tick label, which is centred on the panel's right edge
 endLabelRoom <- function(p) {
@@ -2062,38 +2056,99 @@ fillBreaks <- function(p) {
   }
   p
 }
-thinBreaks <- function(p, axes = c("x", "y")) {
+# Tick labels as ggplot will draw them (commas and true minus signs included)
+drawnLabels <- function(sc, breaks) {
+  lab <- tryCatch(sc$get_labels(breaks), error = function(e) NULL)
+  if (is.expression(lab) || is.list(lab)) lab <- vapply(lab, function(x) paste(deparse(x), collapse = ""), "")
+  if (!is.character(lab) || length(lab) != length(breaks)) lab <- format(breaks, trim = TRUE, scientific = FALSE)
+  lab
+}
+# The x axis as drawn on a plot `panelIn` printed inches wide: the data panel's printed width (measured on the
+# plot's own layout, so a hidden y axis takes no room) and the axis's range with ggplot's expansion
+xAxisGeometry <- function(p, panelIn) {
+  if (!is.finite(panelIn)) return(NULL)
+  pw <- tryCatch(panelWidthIn(p, panelIn / apaScaleK), error = function(e) NA_real_)
+  if (!is.finite(pw) || pw <= 0) pw <- max(panelIn - 0.45, 0.3)
+  xr <- tryCatch(suppressMessages(suppressWarnings(ggplot2::ggplot_build(p)))$layout$panel_params[[1]]$x.range, error = function(e) NULL)
+  list(width = pw, range = if (is.numeric(xr) && length(xr) == 2 && all(is.finite(xr))) xr else NULL)
+}
+# Whether an x axis's tick labels, measured in the plot's font at their printed size, come closer than 0.3 em
+# to each other (`geo` from xAxisGeometry; an axis made longer, `lim`, puts the ticks closer). Angled labels are
+# left alone. One threshold for every panel: a matrix's thinning and crowdedXTicks both use it (#53).
+xLabelsTouch <- function(p, sc, breaks, geo, lim = NULL) {
+  if (is.null(geo) || length(breaks) < 2) return(FALSE)
+  el <- tryCatch(ggplot2::calc_element("axis.text.x", ggplot2:::plot_theme(p)), error = function(e) NULL)
+  if (is.numeric(el$angle) && abs(el$angle %% 180) > 1e-6) return(FALSE)
+  pt <- if (is.numeric(el$size)) el$size * apaScaleK else 9
+  w <- textWidthIn(drawnLabels(sc, breaks), pt)
+  r <- range(c(geo$range, if (is.null(geo$range)) breaks, lim))
+  if (diff(r) <= 0) return(FALSE)
+  x <- (breaks - r[1]) / diff(r) * geo$width
+  any(diff(x) - (utils::head(w, -1) + utils::tail(w, -1)) / 2 < 0.3 * pt / 72)
+}
+# Fewer ticks on a busy axis. A matrix (crowded = FALSE) keeps 5 ticks at most on each axis; a single panel
+# (crowded = TRUE, x only) loses only as many as its labels need. On a measured panel (`panelIn` finite) the x
+# axis keeps the most ticks whose labels don't touch (xLabelsTouch); unmeasured, long labels ("2000") get 3.
+thinBreaks <- function(p, axes = c("x", "y"), panelIn = apaPanelIn, changes = NULL, crowded = FALSE) {
   for (a in axes) {
     sc <- p$scales$get_scales(a)
-    if (is.null(sc) || !inherits(sc, "ScaleContinuous") || !is.numeric(sc$breaks) || length(sc$breaks) <= 5) next
+    if (is.null(sc) || !inherits(sc, "ScaleContinuous") || !is.numeric(sc$breaks) || length(sc$breaks) <= 2) next
     tr <- tryCatch(sc$get_transformation()$name, error = function(e) "identity")
     if (!identical(tr, "identity") || !(inherits(sc$labels, "waiver") || is.function(sc$labels) || is.character(sc$labels) || is.numeric(sc$labels))) next
     # keep JASP's own ticks: both ends (the axis line runs between them) and evenly spaced ones in between
     b <- sc$breaks; n <- length(b)
-    # the smallest even step that lands on the last tick and leaves 5 ticks or fewer (11 ticks: every 5th)
-    # and never fewer than 3 (an axis with only its two ends can't be read): no such step, no thinning
-    # long labels ("2000") get 3 ticks at most, short ones 5
-    most <- if (max(nchar(format(abs(b), trim = TRUE, scientific = FALSE, drop0trailing = TRUE))) >= 4 || apaPanelIn < 1.3) 3 else 5
-    steps <- Filter(function(st) (n - 1) %% st == 0 && (n - 1) / st + 1 <= most && (n - 1) / st + 1 >= 3, seq_len(n - 1))
+    # (a matrix measures every panel alike, the cell less a y axis, so the panels of one column keep the same ticks)
+    geo <- if (a == "x" && is.finite(panelIn)) { if (crowded) xAxisGeometry(p, panelIn) else list(width = max(panelIn - 0.45, 0.3), range = NULL) }
+    measured <- !is.null(geo)
+    # a matrix: more than 5 ticks, or labels that touch ("100200300400")
+    if (!crowded && n <= 5 && !(measured && xLabelsTouch(p, sc, b, geo))) next
+    most <- if (crowded || n <= 5) n - 1 else if (measured) 5 else if (max(nchar(format(abs(b), trim = TRUE, scientific = FALSE, drop0trailing = TRUE))) >= 4 || apaPanelIn < 1.3) 3 else 5
     lab <- sc$labels
+    labelsFor <- function(keep) if ((is.character(lab) || is.numeric(lab)) && length(lab) == n) trueMinus(lab[keep]) else if (!inherits(lab, "waiver")) tickFormat(sc) else lab
+    fits <- function(br, lb, lim = NULL) {
+      if (!measured) return(TRUE)
+      s2 <- sc$clone(); s2$breaks <- br; s2$labels <- lb
+      !xLabelsTouch(p, s2, br, geo, lim)
+    }
+    before <- drawnLabels(sc, b)
+    # the smallest even step that lands on the last tick, leaves `most` ticks or fewer, never fewer than 3 (an axis
+    # with only its two ends is hard to read), and whose labels don't touch
+    steps <- Filter(function(st) (n - 1) %% st == 0 && (n - 1) / st + 1 <= most && (n - 1) / st + 1 >= 3, seq_len(n - 1))
+    steps <- Filter(function(st) { k <- seq(1, n, by = st); fits(b[k], labelsFor(k)) }, steps)
+    d <- diff(b)
+    even <- is.numeric(b) && !any(abs(d - d[1]) > 1e-9 * max(1, abs(d[1])))
+    lim0 <- if (is.numeric(sc$limits)) sc$limits else range(b)
     if (length(steps) > 0) {
       keep <- seq(1, n, by = steps[1])
-      sc$breaks <- b[keep]
-      if ((is.character(lab) || is.numeric(lab)) && length(lab) == n) sc$labels <- trueMinus(lab[keep])
-      else if (!inherits(lab, "waiver")) sc$labels <- tickFormat(sc)
+      sc$breaks <- b[keep]; sc$labels <- labelsFor(keep)
+    } else if (crowded) {
+      # a single panel's axis stays as long as the data (#53): every k-th tick from the first, the last one left
+      # out when no step lands on it, or the two ends only
+      ks <- Filter(function(k) { kk <- seq(1, n, by = k); length(kk) >= 3 && fits(b[kk], labelsFor(kk)) }, 2:(n - 1))
+      keep <- if (length(ks)) seq(1, n, by = ks[1]) else if (fits(b[c(1, n)], labelsFor(c(1, n)))) c(1, n) else NULL
+      if (is.null(keep)) next
+      sc$breaks <- b[keep]; sc$labels <- labelsFor(keep)
     } else {
-      # no even step lands on the last tick (0 to 2500 by 500): every other tick, and the axis runs on one step
-      # past the data so it still ends on a tick (0, 1000, 2000, 3000)
-      d <- diff(b)
-      if (!is.numeric(b) || any(abs(d - d[1]) > 1e-9 * max(1, abs(d[1])))) next
-      st <- Filter(function(k) ceiling((n - 1) / k) + 1 >= 3 && ceiling((n - 1) / k) + 1 <= most, 2:(n - 1))
-      if (length(st) == 0 || !(is.character(lab) || is.numeric(lab) || inherits(lab, "waiver") || is.function(lab))) next
+      # a matrix: no even step lands on the last tick (0 to 2500 by 500): every other tick, and the axis runs on one
+      # step past the data so it still ends on a tick (0, 1,500, 3,000); said in the change log
+      ok <- even && (is.character(lab) || is.numeric(lab) || inherits(lab, "waiver") || is.function(lab))
+      st <- if (ok) Filter(function(k) { m <- ceiling((n - 1) / k); br <- b[1] + (0:m) * k * d[1]
+        m + 1 >= 3 && m + 1 <= most && fits(br, tickFormat(sc), br) }, 2:(n - 1)) else integer()
+      if (!length(st)) {
+        # even 3 ticks would touch: the two ends only
+        if (!measured || !fits(b[c(1, n)], labelsFor(c(1, n)))) next
+        sc$breaks <- b[c(1, n)]; sc$labels <- labelsFor(c(1, n))
+        if (!is.null(changes)) changes$add(sprintf("%s axis ticks thinned in a matrix panel: %s -> %s", a, paste(before, collapse = " "), paste(drawnLabels(sc, sc$breaks), collapse = " ")))
+        next
+      }
       m <- ceiling((n - 1) / st[1])
       sc$breaks <- b[1] + (0:m) * st[1] * d[1]
-      lim <- if (is.numeric(sc$limits)) sc$limits else range(b)
-      sc$limits <- range(c(lim, sc$breaks))
+      sc$limits <- range(c(lim0, sc$breaks))
       sc$labels <- tickFormat(sc)
+      if (!is.null(changes)) changes$add(sprintf("%s axis runs on to %s so its fewer ticks end on one", a, utils::tail(drawnLabels(sc, sc$breaks), 1)))
     }
+    if (!is.null(changes)) changes$add(sprintf(if (crowded) "%s axis ticks thinned so their labels don't touch: %s -> %s" else "%s axis ticks thinned in a matrix panel: %s -> %s", a,
+      paste(before, collapse = " "), paste(drawnLabels(sc, sc$breaks), collapse = " ")))
   }
   p
 }
