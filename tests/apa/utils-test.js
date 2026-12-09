@@ -1081,6 +1081,44 @@ function test_apaFigurePlotmath() {
 	t(bf.html.indexOf("BF₁₀ = Bayes factor") !== -1, true, "figure: the Bayes factor in the plot's text is still written out");
 }
 
+// ========== _apaPlain, _apaLabel and _apaCellHtml: fast paths give the parsed result ==========
+function test_apaPlainFast() {
+	_reset();
+	var t = _assertEq;
+	var parsed = function (html) {
+		var template = document.createElement("template");
+		template.innerHTML = html;
+		return template.content.textContent.replace(/ /g, " ").replace(/\s+/g, " ").trim();
+	};
+	var samples = ["  Mean  Score\n", "Cohen's d", "a b", "x\u0000y", "p<sub>bonf</sub>", "R &amp; D", "&lt;b&gt;", "5 < 6", "Tom & Jerry", "a\r\nb", "", " x "];
+	t(samples.every(function (h) { return _apaPlain(h) === parsed(h); }), true, "_apaPlain: text without markup gives what parsing gives");
+	t(samples.every(function (h) { return _apaPlain(h) === parsed(h); }), true, "_apaPlain: the cached results are the same the second time");
+	t(_apaPlain(null) + "|" + _apaPlain(undefined) + "|" + _apaPlain(12), "||12", "_apaPlain: null, undefined and numbers");
+	t(_apaPlain('<img src="x" onerror="alert(1)">Title'), "Title", "_apaPlain: markup is still parsed inertly");
+	for (var k = 0; k < apaPlainCacheSize + 10; k++)
+		_apaPlain("<i>" + k + "</i>");
+	t(apaPlainCache.size <= apaPlainCacheSize, true, "_apaPlain: the cache stays bounded");
+	t(_apaPlain("<i>7</i>"), "7", "_apaPlain: right after the cache was emptied");
+
+	var cell = document.createElement("td");
+	cell.innerHTML = "<i>p</i><sub>bonf</sub> ᵃ";
+	t(_apaLabel(cell), "p", "_apaLabel: subscripts and footnote letters left out");
+	t(cell.innerHTML, "<i>p</i><sub>bonf</sub>&nbsp;ᵃ", "_apaLabel: the cell itself is unchanged");
+	cell.innerHTML = " Mean ";
+	t(_apaLabel(cell), "Mean", "_apaLabel: a cell of text only");
+
+	var slow = function (c) {
+		// _apaCellHtml's own path, through a copy of the cell
+		var copy = c.cloneNode(true);
+		return copy.innerHTML.replace(/&nbsp;| | | /g, " ").replace(/\s+/g, " ").trim();
+	};
+	var texts = ["5 < 6 & 7 > 2", "a b c d", "  x  ", "&nbsp; as text"];
+	t(texts.every(function (x) { var c = document.createElement("td"); c.textContent = x; return _apaCellHtml(c) === slow(c); }), true, "_apaCellHtml: a cell of text only is written as innerHTML writes it");
+	var twoTexts = document.createElement("td");
+	twoTexts.append("a < b", " & c\u00a0");
+	t(_apaCellHtml(twoTexts) === slow(twoTexts) && _apaCellHtml(document.createElement("td")) === "", true, "_apaCellHtml: two text nodes and an empty cell");
+}
+
 // ========== Run all tests ==========
 // ========== buildAPAFigure ==========
 function test_buildAPAFigure() {
@@ -1638,6 +1676,7 @@ function runAllUtilTests() {
 	test_buildAPATable();
 	test_buildAPAFigure();
 	test_apaFigurePlotmath();
+	test_apaPlainFast();
 	test_apaChangeLog();
 	test_apaMixedDf();
 	test_apaGroupsAndNotes();

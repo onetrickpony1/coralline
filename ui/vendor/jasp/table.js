@@ -950,19 +950,53 @@ function _apaAttribute(text) {
 	return _apaEscape(text).replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 }
 
+// _apaPlain's template, made once (setting innerHTML replaces what it held), and its recent results by string: the
+// builder asks for the same titles, headers and cells many times. A bounded cache, emptied when full.
+var apaPlainTemplate = null;
+var apaPlainCache = new Map();
+const apaPlainCacheSize = 5000;
+
 function _apaPlain(html) {
 	// HTML fragment to plain text, keeping subscripts glued to their symbol (p<sub>bonf</sub> -> pbonf). Parsed in a
 	// template, which is inert: titles come from the file, and an <img onerror> in one must not run.
-	let template = document.createElement("template");
-	template.innerHTML = html === undefined || html === null ? "" : String(html);
-	return template.content.textContent.replace(/ /g, " ").replace(/\s+/g, " ").trim();
+	let text = html === undefined || html === null ? "" : String(html);
+	// Text without markup or character references parses to itself (a NUL is dropped by the parser, so it parses
+	// too); the clean-up below is the same either way
+	if (!/[<&\0]/.test(text))
+		return text.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+	let known = apaPlainCache.get(text);
+	if (known !== undefined)
+		return known;
+	if (apaPlainTemplate === null)
+		apaPlainTemplate = document.createElement("template");
+	apaPlainTemplate.innerHTML = text;
+	let plain = apaPlainTemplate.content.textContent.replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+	apaPlainTemplate.innerHTML = "";
+	if (apaPlainCache.size >= apaPlainCacheSize)
+		apaPlainCache.clear();
+	apaPlainCache.set(text, plain);
+	return plain;
 }
 
 function _apaLabel(cell) {
-	// Text of a cell without footnote markers or subscripts, used to recognise statistics
-	let clone = cell.cloneNode(true);
-	$(clone).find("sub, sup").remove();
-	return clone.textContent.replace(/[ᵃ-ᶻʰ-ˣⁱⁿ]/g, "").replace(/ /g, " ").trim();
+	// Text of a cell without footnote markers or subscripts, used to recognise statistics. Only a cell with
+	// subscripts or superscripts is copied to take them out.
+	let text = cell.textContent;
+	if (cell.querySelector && cell.querySelector("sub, sup")) {
+		let clone = cell.cloneNode(true);
+		for (let node of clone.querySelectorAll("sub, sup"))
+			node.remove();
+		text = clone.textContent;
+	}
+	return text.replace(/[ᵃ-ᶻʰ-ˣⁱⁿ]/g, "").replace(/\u00a0/g, " ").trim();
+}
+
+function _apaInSubOrSup(node, cell) {
+	// A text node inside a <sub> or <sup> of the cell (the cell itself doesn't count), as jQuery's closest with a context
+	for (let at = node.parentNode; at && at !== cell; at = at.parentNode)
+		if (at.nodeType === 1 && /^(SUB|SUP)$/i.test(at.nodeName))
+			return true;
+	return false;
 }
 
 function _apaItaliciseSymbols(cell) {
@@ -974,7 +1008,7 @@ function _apaItaliciseSymbols(cell) {
 		textNodes.push(walker.currentNode);
 
 	for (let node of textNodes) {
-		if ($(node).closest("sub, sup", cell).length > 0)
+		if (_apaInSubOrSup(node, cell))
 			continue;
 		let text = node.nodeValue;
 		if (!pattern.test(text))
@@ -1169,7 +1203,7 @@ function _apaReplaceText(cell, replace) {
 		nodes.push(walker.currentNode);
 	let first = true;
 	for (let node of nodes) {
-		if ($(node).closest("sub, sup", cell).length > 0)
+		if (_apaInSubOrSup(node, cell))
 			continue;
 		node.nodeValue = replace(node.nodeValue, first);
 		if (node.nodeValue.trim() !== "")
@@ -2234,6 +2268,15 @@ function apaSampleSize(tableElement, title, otherTables) {
 
 function _apaCellHtml(cell) {
 	// A cell as the reader sees it: text plus italics, bold, sub- and superscripts; no styles or layout helpers
+	// A cell of one text node is its text as innerHTML writes it (&, < and > escaped; no-break and thin spaces are
+	// whitespace to \s), without copying the cell
+	let only = cell.firstChild;
+	if (only === null || (only.nodeType === 3 && only === cell.lastChild)) {
+		let text = only === null ? "" : only.nodeValue;
+		if (/[&<>]/.test(text))
+			text = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+		return text.replace(/\s+/g, " ").trim();
+	}
 	let copy = cell.cloneNode(true);
 	for (let node of Array.from(copy.querySelectorAll("*")).reverse()) {
 		if (node.hasAttribute("data-apa-todo")) {
@@ -2423,7 +2466,7 @@ function buildAPATable(tableElement, info, tableNumber) {
 	log.step(i18n("Abbreviations"), i18n("APA's standard abbreviations and symbols for JASP's labels, such as SD for Std. Deviation and SE for Standard Error (APA 7, 6.44)."), function () {
 		for (let item of layout.placed) {
 			let abbreviation = apaLabelAbbreviations[_apaLabel(item.cell)];
-			if (abbreviation !== undefined && $(item.cell).find("sub").length === 0)
+			if (abbreviation !== undefined && !item.cell.querySelector("sub"))
 				_apaReplaceText(item.cell, function (text) { return text.trim() === "" ? text : text.replace(/\S.*\S|\S/, abbreviation); });
 		}
 	});
@@ -2546,7 +2589,7 @@ function buildAPATable(tableElement, info, tableNumber) {
 	let bodyWidth = Array(columnCount).fill(0);
 	let headWidth = Array(columnCount).fill(0);
 	for (let item of layout.placed) {
-		if (item.colSpan !== 1 || $(item.cell).find("[data-apa-todo]").length > 0)  // placeholders wrap, they don't size columns
+		if (item.colSpan !== 1 || !!item.cell.querySelector("[data-apa-todo]"))  // placeholders wrap, they don't size columns
 			continue;
 		let text = _apaPlain(item.cell.innerHTML);
 		if (item.row < headRows.length)  // headings may wrap between words
@@ -2641,9 +2684,12 @@ function buildAPATable(tableElement, info, tableNumber) {
 		style.push("border-top: " + top, "border-bottom: " + bottom);
 		cell.removeAttribute("class");
 		cell.setAttribute("style", style.join("; "));
-		$(cell).find("[style]:not([data-apa-todo])").removeAttr("style");
-		$(cell).find("[class]").removeAttr("class");
-		$(cell).find("[data-apa-todo]").removeAttr("data-apa-todo");
+		for (let node of cell.querySelectorAll("[style]:not([data-apa-todo])"))
+			node.removeAttribute("style");
+		for (let node of cell.querySelectorAll("[class]"))
+			node.removeAttribute("class");
+		for (let node of cell.querySelectorAll("[data-apa-todo]"))
+			node.removeAttribute("data-apa-todo");
 	}
 	table.removeAttribute("class");
 	let tableWidth = columnWidths.reduce(function (a, b) { return a + b; }, 0);
