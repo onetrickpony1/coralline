@@ -939,7 +939,7 @@
 		else if (copy === "updated") { kind = "copied" + (extra > 0 ? " more" : ""); label = "Copied. Coralline's APA version changed since then (an app update): copy it again if you want the update"; }
 		else if (copy === "ok") { kind = "copied" + (extra > 0 ? " more" : ""); label = todo > 0 ? "Copied. Finish the " + highlightedParts(todo) + " in your document" : "Copied"; }
 		else if (extra > 0) { kind = "todo"; label = plural(todo, "highlighted part", "highlighted parts") + " to finish after pasting"; }
-		else if (todo > 0) { kind = "title"; label = "Add a title after pasting"; }
+		else if (todo > 0) { kind = "title"; label = item.fig ? "Finish the title after pasting" : "Add a title after pasting"; }  // a figure's may be suggested, to check
 		else { kind = "ready"; label = "Nothing to add: ready to paste"; }
 		mark.className = "mark " + kind;
 		mark.title = label;

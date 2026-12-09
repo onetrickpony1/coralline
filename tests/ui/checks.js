@@ -159,6 +159,9 @@
 		var spoken = function (node) { return Array.from(node.childNodes).filter(function (n) { return !(n.getAttribute && n.getAttribute("aria-hidden") === "true"); }).map(function (n) { return n.textContent; }).join(""); };
 		var summaries = Array.from(document.querySelectorAll("#side summary")).map(spoken);
 		expect(summaries.length === 2 && summaries[0] === "ANOVA, 2 in your report" && summaries[1] === "Figures, 2 figures", "the list's headings say what their count counts (" + summaries.join(" | ") + ")");
+		var titleOnly = figs.filter(function (f) { return f.apa && f.apa.todo.length > 0 && f.apa.todo.every(function (t) { return /title/.test(t); }); });
+		expect(titleOnly.length > 0 && titleOnly.every(function (f) { return f.link.querySelector(".mark").title === "Finish the title after pasting"; }),
+			"a figure whose only to-dos are about its title is marked to finish the title, not to add one (" + titleOnly.map(function (f) { return f.apa.todo.join("; ") + ": " + f.link.querySelector(".mark").title; }).join(" | ") + ")");
 		var leftLink = Array.from(document.querySelectorAll("#side a[data-id]")).find(function (a) { return /Levene/.test(a.textContent); });
 		expect(!!leftLink && !/–/.test(spoken(leftLink)), "a left-out table's dash isn't read out");
 		expect(figs.length === 2 && figs[0].key === "f0-descriptivesPlot", "#7: a figure's key is its analysis's id and its plot's name (" + (figs[0] && figs[0].key) + ")");

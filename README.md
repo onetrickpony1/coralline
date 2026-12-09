@@ -61,7 +61,7 @@ Coralline is a formatting helper. It saves you the fiddly work of making JASP's 
 - On Linux, with JASP installed from Flathub, does the same for your plots: each is redrawn in APA style (clear colours, panel letters, no gridlines) and becomes a "Figure 1" with a title and a note.
 - Keeps your results as they are. The numbers are JASP's own, only rounded the APA way. Your JASP file is never changed.
 - Shows you every change it made, so you can check it.
-- Highlights the few things it can't know, like a good title for your table, and tells you what to write. Click a to-do under a table or figure to see what it asks for and where it is.
+- Highlights the few things it can't know, like a good title for your table, and tells you what to write. Click a to-do above a table or figure to see what it asks for and where it is.
 - Suggests a title for a figure when JASP's own title says too little (such as "Boxplots: Score"). The suggestion is highlighted for you to check, and so is a title that is the same as an earlier figure's.
 - Tells you calmly when JASP left a table empty or couldn't compute it. That isn't a mistake in Coralline, so it isn't shown in red. Red is kept for real problems.
 - Works on your own computer. Your file isn't uploaded anywhere.
