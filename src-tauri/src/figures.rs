@@ -292,7 +292,8 @@ fn add_trust(jasp: &Path, figures: &mut serde_json::Value) {
             // randomised quantile residuals' outlier tables differ in every run: the other plots don't show them
             let quantile = saved_analysis.is_some_and(random_quantile_residuals);
             match (before, after) {
-                (Some(b), Some(a)) => same_tables_except(b, a, &|path| quantile && path.to_lowercase().contains("quantileresidual")),
+                (Some(b), Some(a)) => same_tables_except(b, a, &|path| quantile && path.to_lowercase().contains("quantileresidual"))
+                    .map_err(|why| saved_analysis.and_then(sampled_bayes_factors).unwrap_or(why)),
                 _ => Err("the analysis didn't rerun".to_string()),
             }
         };
@@ -307,15 +308,11 @@ fn add_trust(jasp: &Path, figures: &mut serde_json::Value) {
 /// networks, simulations). A rerun can't make their pictures trusted, so figures.R doesn't rerun them (`skip.txt`).
 /// Named by JASP's analysis functions: every analysis of jaspMachineLearning (`ml...`: random data splits and
 /// starts), jaspBain (`Bain...`: sampled Bayes factors) and jaspAudit (`audit...`: sampling), and those listed in
-/// `RANDOM_ANALYSES`; the Bayesian ANOVAs (`SAMPLED_BAYES_FACTORS`) when no seed is set; any other analysis only when
-/// it bootstraps.
+/// `RANDOM_ANALYSES`; any other analysis only when it bootstraps.
 fn random_analysis(analysis: &serde_json::Value) -> Option<String> {
     let name = analysis.get("name").and_then(|n| n.as_str()).unwrap_or("");
     let random_kind = ["ml", "Bain", "audit"].iter().any(|p| name.starts_with(p)) || RANDOM_ANALYSES.contains(&name);
     let options = analysis.get("options").and_then(|o| o.as_object());
-    if SAMPLED_BAYES_FACTORS.contains(&name) && options.and_then(|o| o.get("setSeed")).and_then(|v| v.as_bool()) != Some(true) {
-        return Some("the analysis samples its Bayes factors without a set seed, so a rerun gives slightly different ones".into());
-    }
     // a bootstrap switched on, or chosen as the method for intervals or standard errors (ciMethod,
     // errorCalculationMethod in SEM and PLS-SEM)
     let bootstrap = switched_on(analysis, "bootstrap")
@@ -341,9 +338,19 @@ const RANDOM_ANALYSES: [&str; 10] = [
     "LSgameofskill",
 ];
 
-/// Bayesian ANOVAs: BayesFactor estimates their Bayes factors by sampling (JASP's Singers example gave 167, 157 and 161
-/// in three reruns where the file saved 152.66), the same only with the analysis's seed set (`setSeed`)
+/// Bayesian ANOVAs: BayesFactor samples the Bayes factors of models with several terms (JASP's Singers example gave
+/// 167, 157 and 161 in three reruns where the file saved 152.66); a one-factor model is integrated numerically and
+/// reruns the same (Pain Thresholds). So they are rerun and checked like any analysis, and only when a table differs
+/// and no seed was set (`setSeed`) does the card say why (`sampled_bayes_factors`) instead of naming a number.
 const SAMPLED_BAYES_FACTORS: [&str; 3] = ["AnovaBayesian", "AncovaBayesian", "AnovaRepeatedMeasuresBayesian"];
+
+/// The reason a Bayesian ANOVA without a set seed can differ in a rerun, or None for any other analysis
+fn sampled_bayes_factors(analysis: &serde_json::Value) -> Option<String> {
+    let name = analysis.get("name").and_then(|n| n.as_str()).unwrap_or("");
+    let seeded = analysis.get("options").and_then(|o| o.get("setSeed")).and_then(|v| v.as_bool()) == Some(true);
+    (SAMPLED_BAYES_FACTORS.contains(&name) && !seeded)
+        .then(|| "the analysis samples its Bayes factors without a set seed, so a rerun gives slightly different ones".into())
+}
 
 /// Whether an option whose name contains `part` (lower case) is switched on
 fn switched_on(analysis: &serde_json::Value, part: &str) -> bool {
@@ -991,7 +998,7 @@ mod tests {
         use std::io::Write;
         // a skipped analysis (random) gets no "the rerun didn't draw this plot": add_trust says why it isn't redrawn
         let analyses = json!({ "analyses": [
-            { "name": "AnovaBayesian", "options": { "setSeed": false }, "results": { "p": { "title": "P", "data": "p.png" } } },
+            { "name": "mlClusteringKMeans", "options": {}, "results": { "p": { "title": "P", "data": "p.png" } } },
             { "name": "Descriptives", "options": {}, "results": { "q": { "title": "Q", "data": "p.png" } } }] });
         let path = std::env::temp_dir().join(format!("coralline-skipped-{}.jasp", std::process::id()));
         {
@@ -1010,6 +1017,33 @@ mod tests {
         assert_eq!(list.len(), 2, "{figures}");
         assert!(list[0]["error"].is_null(), "{}", list[0]);
         assert_eq!(list[1]["error"], "the rerun didn't draw this plot");
+    }
+
+    #[test]
+    fn a_bayesian_anova_is_trusted_when_it_reruns_the_same_and_explained_when_it_differs() {
+        use std::io::Write;
+        // Pain Thresholds (one factor, integrated numerically) reruns the same; Singers (sampled) doesn't
+        let table = |bf: f64| json!({ "t": { "title": "T", "schema": { "fields": [{ "name": "BF10", "type": "number", "format": "sf:4" }] }, "data": [{ "BF10": bf }], "status": "complete" } });
+        let verdict = |seed: bool, rerun: f64| {
+            let analyses = json!({ "analyses": [{ "name": "AnovaBayesian", "options": { "setSeed": seed }, "results": table(152.66) }] });
+            let path = std::env::temp_dir().join(format!("coralline-banova-{}-{seed}-{rerun}.jasp", std::process::id()));
+            {
+                let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+                z.start_file("analyses.json", zip::write::SimpleFileOptions::default()).unwrap();
+                z.write_all(analyses.to_string().as_bytes()).unwrap();
+                z.finish().unwrap();
+            }
+            let mut figures = json!({ "figures": [{ "analysis": 1, "name": "descriptivesPlot", "src": "data:," }],
+                "rerun": [table(rerun)], "analyses": [{ "status": "complete" }] });
+            super::add_trust(&path, &mut figures);
+            std::fs::remove_file(&path).unwrap();
+            (figures["figures"][0]["trusted"].as_bool().unwrap(), figures["figures"][0]["why"].as_str().unwrap_or("").to_string())
+        };
+        assert_eq!(verdict(false, 152.66), (true, String::new()), "the same Bayes factors: trusted");
+        let (trusted, why) = verdict(false, 167.48);
+        assert!(!trusted && why.contains("samples its Bayes factors"), "{why}");
+        let (trusted, why) = verdict(true, 167.48);
+        assert!(!trusted && why.contains("BF10"), "with a seed set, the difference itself: {why}");
     }
 
     /// A .jasp holding one analysis with one table (`v`) and one saved plot
@@ -1146,13 +1180,15 @@ printf '[{"t":{"schema":{"fields":[{"name":"v","type":"integer"}]},"data":[{"v":
         // #94: the log odds ratio plot is drawn from posterior samples
         assert!(super::random_parts(&json!({ "name": "ContingencyTablesBayesian", "options": {} }), "oddsRatioPlots_container_Method_Outcome_plot").is_some());
         assert!(super::random_parts(&json!({ "name": "ContingencyTables", "options": {} }), "mosaicPlot").is_none());
-        // the Bayesian ANOVAs sample their Bayes factors: random without a set seed
+        // the Bayesian ANOVAs are rerun and checked (a one-factor model reruns the same); without a set seed a
+        // difference is explained by the sampling
         for name in ["AnovaBayesian", "AncovaBayesian", "AnovaRepeatedMeasuresBayesian"] {
-            assert!(super::random_analysis(&json!({ "name": name, "options": { "setSeed": false } })).is_some(), "{name}");
-            assert!(super::random_analysis(&json!({ "name": name, "options": {} })).is_some(), "{name} without the option");
-            assert!(super::random_analysis(&json!({ "name": name, "options": { "setSeed": true, "seed": 1 } })).is_none(), "{name} with a seed");
+            assert!(super::random_analysis(&json!({ "name": name, "options": { "setSeed": false } })).is_none(), "{name} is rerun");
+            assert!(super::sampled_bayes_factors(&json!({ "name": name, "options": { "setSeed": false } })).is_some(), "{name}");
+            assert!(super::sampled_bayes_factors(&json!({ "name": name, "options": {} })).is_some(), "{name} without the option");
+            assert!(super::sampled_bayes_factors(&json!({ "name": name, "options": { "setSeed": true, "seed": 1 } })).is_none(), "{name} with a seed");
         }
-        assert!(super::random_analysis(&json!({ "name": "Anova", "options": { "setSeed": false } })).is_none());
+        assert!(super::sampled_bayes_factors(&json!({ "name": "Anova", "options": { "setSeed": false } })).is_none());
         assert!(super::random_parts(&json!({ "name": "attributesCharts", "options": {}, "dynamicModule": { "moduleName": "jaspQualityControl" } }), "pChart").is_some());
     }
 
