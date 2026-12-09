@@ -257,6 +257,32 @@
 		}
 		else
 			expect(false, "a figure with picture to-dos shown");
+		// A figure's What changed lists the builder's changes and, for a redrawn picture, what the redraw changed (W opens it too)
+		var thinned = drawn("Means");
+		thinned.changes = ["x axis ticks thinned so their labels don't touch: 0 500 1,000 -> 0 1,000", ""];
+		var kept = drawn("Q-Q");
+		kept.trusted = false;
+		kept.why = "the rerun's numbers differ from JASP's";
+		kept.changes = ["gridlines removed"];
+		app.showFigures({ figures: [thinned, kept], options: [{}] });
+		var withChanges = app.state.figureItems;
+		var changesOf = function (f) {
+			var button = f.card.querySelector("[data-ctl=changes]");
+			if (!button) return null;
+			button.click();
+			var panel = f.card.querySelector(".changes");
+			return panel && !panel.hidden ? panel.textContent : "closed";
+		};
+		var shownChanges = withChanges.length === 2 ? changesOf(withChanges[0]) : null;
+		expect(!!shownChanges && /Title/.test(shownChanges) && /The picture/.test(shownChanges) && /X axis ticks thinned so their labels don't touch: 0 500 1,000 \u2192 0 1,000/.test(shownChanges),
+			"a redrawn figure's What changed lists the title and what the redraw changed (" + shownChanges + ")");
+		var keptChanges = withChanges.length === 2 ? changesOf(withChanges[1]) : null;
+		expect(!!keptChanges && !/The picture|gridlines/.test(keptChanges) && /JASP's picture/.test(keptChanges), "JASP's own picture lists only the title and note changes (" + keptChanges + ")");
+		if (withChanges.length === 2) {
+			withChanges[1].card.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+			document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "w", bubbles: true }));
+			expect(withChanges[1].changesButton.getAttribute("aria-expanded") === "false", "W closes a figure's What changed");
+		}
 		// A page-width reminder is a line of its own: its help says to delete it, not only to remove its yellow
 		var wide = drawn("Means");
 		wide.widthIn = 10;

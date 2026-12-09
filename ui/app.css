@@ -736,6 +736,7 @@ div.todo.ready { color: var(--ok); font-size: 13px; font-weight: 550; }
 .hide-highlights .changes .v mark { background: transparent; }
 .changes .arrow { color: var(--ink-2); font-size: 16px; font-weight: 600; }
 .changes .times { color: var(--ink-2); font-size: 12px; }
+.changes .notes { margin: 2px 0 4px; padding-left: 18px; line-height: 1.4; }
 .changes .lead strong { color: var(--ink); font-weight: 600; }
 .changes .more { font: 500 12px var(--font); margin-top: 4px; padding: 3px 8px; border: 0; border-radius: 999px; cursor: pointer; background: transparent; color: var(--accent); box-shadow: inset 0 0 0 1px currentColor; }
 

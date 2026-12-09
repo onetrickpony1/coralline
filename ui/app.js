@@ -1317,7 +1317,7 @@
 		const panel = item.changesPanel;
 		const show = open === undefined ? !isShown(panel) : open;
 		if (show && panel.childElementCount === 0)
-			fillChanges(panel, item.apa.changes || [], item);
+			fillChanges(panel, (item.apa.changes || []).concat(item.fig ? redrawChanges(item) : []), item);
 		if (show)
 			reveal(panel);
 		else {
@@ -1331,13 +1331,27 @@
 			panel.querySelector(".lead").focus();
 	}
 
+	// What the redraw changed in the plot itself (R's list, figures.rs: `changes`), as one entry of a figure's change
+	// list: only for a picture that was redrawn
+	function redrawChanges(item) {
+		const notes = (Array.isArray(item.fig.changes) ? item.fig.changes : []).filter(function (c) { return typeof c === "string" && c.trim() !== ""; })
+			.map(function (c) { c = c.trim().replace(/ -> /g, " \u2192 "); return c.charAt(0).toUpperCase() + c.slice(1); });
+		if (!item.redrawn || notes.length === 0)
+			return [];
+		return [{ rule: "The picture", detail: "What the redraw changed in JASP's plot so it follows APA 7 (7.22 to 7.26): lines, colours, text, axes and panels.",
+			cells: 0, examples: [], notes: notes }];
+	}
+
 	function fillChanges(panel, changes, item) {
 		const cells = changes.reduce(function (n, c) { return n + c.cells; }, 0);
 		// Changes that leave fewer cells (p values as stars, merged pairs, n rows moved to the note) are named, so the
 		// lead doesn't claim the table holds all of JASP's results. Turning a table round moves cells without losing any.
 		const fewer = changes.filter(function (c) { return (c.removed || 0) > (c.added || 0); });
 		const removed = fewer.reduce(function (n, c) { return n + c.removed - (c.added || 0); }, 0);
-		panel.appendChild(el("p", { class: "lead", tabindex: "-1" }, removed > 0 ? [
+		panel.appendChild(el("p", { class: "lead", tabindex: "-1" }, item.fig ? [
+			el("strong", { text: "Your results are the same as in JASP." }),
+			" " + (item.redrawn ? "The plot was redrawn from your data, and its picture, title and note" : "The title and note around JASP's picture") + " were changed to match APA 7 (" + plural(changes.length, "change", "changes") + "). Open a change to see what it did and why."
+		] : removed > 0 ? [
 			el("strong", { text: "Nothing was recalculated." }),
 			" Rounding, symbols, wording and layout changed to match APA 7, and " + plural(removed, "cell was", "cells were") + " taken out or merged into others (" + fewer.map(function (c) { return c.rule; }).join(", ") + "). Open a change to see what it did and why, with each value as JASP shows it → the APA version."
 		] : [
@@ -1362,12 +1376,16 @@
 				facts.push(change.shape.from.rows + " × " + change.shape.from.columns + " → " + change.shape.to.rows + " × " + change.shape.to.columns + " (rows × columns)");
 			else if (change.removed > 0)
 				facts.push(plural(change.removed, "cell", "cells") + " removed");
+			if (change.notes)
+				facts.push(plural(change.notes.length, "change", "changes"));
 			const toggle = el("button", { type: "button", class: "rule", "aria-expanded": "false" }, [
 				el("span", { class: "chev", "aria-hidden": "true" }),
 				el("strong", { text: change.rule }),
 				facts.length ? el("span", { class: "facts", text: facts.join(", ") }) : null
 			].filter(Boolean));
 			const body = el("div", { class: "rule-body" }, [el("p", { class: "why", text: change.detail })]);
+			if (change.notes)
+				body.appendChild(el("ul", { class: "notes" }, change.notes.map(function (n) { return el("li", { text: n }); })));
 			body.hidden = true;
 			toggle.addEventListener("click", function () {
 				const open = !isShown(body);
@@ -1887,7 +1905,8 @@
 			node.appendChild(el("div", { class: "error", text: "This figure couldn't be built: " + shortReason(item.error), title: item.error }));
 			return node;
 		}
-		const button = el("button", { type: "button", class: "btn primary", title: "Copy for Word or Google Docs" }, [el("span", { class: "swap", text: "Copy APA figure" })]);
+		const button = el("button", { type: "button", class: "btn primary", "data-ctl": "copy", title: "Copy for Word or Google Docs (C)" }, [el("span", { class: "swap", text: "Copy APA figure" })]);
+		const changesButton = el("button", { type: "button", class: "btn quiet", "data-ctl": "changes", title: "What was changed to match APA 7 (W)", "aria-expanded": "false", "aria-controls": id + "-changes", text: "What changed" });
 		// If pasting the whole figure loses the picture, the picture can go on its own
 		const picture = el("button", { type: "button", class: "btn quiet", title: "Only the picture, if pasting the figure leaves it out", text: "Copy picture only" });
 		picture.hidden = !tauri;
@@ -1899,7 +1918,7 @@
 				toast("Couldn't copy the picture: " + (e && e.message || e), true);
 			});
 		});
-		head.appendChild(el("div", { class: "actions" }, [picture, button]));
+		head.appendChild(el("div", { class: "actions" }, [changesButton, picture, button]));
 		const why = String(item.fig.why || item.fig.error || "");
 		// the reason in the sentence: without its own full stop (a cut reason ends with an ellipsis instead)
 		const reason = why ? shortReason(why).replace(/([^.])\.$/, "$1") : "";
@@ -1914,6 +1933,12 @@
 		const paper = el("div", { class: "paper" });
 		markup.fill(paper, item.apa.html);
 		node.appendChild(el("div", { class: "tray" }, [paper]));
+		const changes = el("section", { class: "changes", id: id + "-changes", "aria-label": "What changed in " + numberText });
+		changes.hidden = true;
+		node.appendChild(changes);
+		changesButton.addEventListener("click", function () { toggleChanges(item); });
+		item.changesButton = changesButton;
+		item.changesPanel = changes;
 		// C copies the figure, T its text only (title, note and to-dos, without the picture)
 		item.copyFigure = function (asText) {
 			setCurrent(id);
