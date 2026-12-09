@@ -577,6 +577,36 @@
 		var got = clean(c[0], c[1]);
 		expect(got === (c[2] === null ? c[0] : c[2]), "sanitiser (" + c[1] + "): " + c[0] + " gave " + got);
 	});
+	// #80: the ring counts figures too, and the labels name them
+	if (byName["Beer Goggles"]) {
+		app.show(JSON.parse(JSON.stringify(window.FIXTURES["Beer Goggles"])), "Beer Goggles.jasp");
+		var px = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+		app.showFigures({ figures: [{ analysis: 1, name: "a", title: "Attractiveness by Alcohol", original: px, widthIn: 4, heightIn: 3 }], options: [{}] });
+		var inReport = itemsOf(app.state.groups).filter(function (i) { return i.apa && !i.left; }).length;
+		expect(document.getElementById("readyCount").textContent === "0 of " + (inReport + 1) && document.getElementById("readyLabel").textContent === "tables and figures copied",
+			"#80: the ring counts the figures too (" + document.getElementById("readyCount").textContent + " " + document.getElementById("readyLabel").textContent + ")");
+		expect(document.getElementById("search").placeholder === "Find a table or figure", "#80: the search names figures");
+		app.showFigures(null);
+		expect(document.getElementById("readyCount").textContent === "0 of " + inReport && document.getElementById("readyLabel").textContent === "tables copied", "#80: without figures the ring counts tables");
+	}
+
+	// #79: where figures can't be made, the window says how many plots the file has and why
+	(function () {
+		var mixed = { analyses: [{ id: 1, name: "Descriptives", title: "Descriptives", variables: [], plots: 2, tables: JSON.parse(JSON.stringify(window.FIXTURES[Object.keys(window.FIXTURES)[0]].analyses[0].tables)) },
+			{ id: 2, name: "Plots", title: "Plots", variables: [], plots: 1, tables: [] }] };
+		app.show(mixed, "Mixed.jasp");
+		app.showFigures({ available: false });
+		var note = document.querySelector("#figures .figure-status");
+		expect(!!note && note.textContent === "This file has 3 plots. Coralline redraws plots as APA figures only on Linux, with JASP installed from Flathub.", "#79: the plots a file has are mentioned where figures can't be made (" + (note && note.textContent) + ")");
+		app.show({ analyses: [{ id: 1, name: "Plots", title: "Plots", variables: [], plots: 1, tables: [] }] }, "Plots only.jasp");
+		var only = document.getElementById("plotsOnly");
+		expect(!!only && /only makes plots\. Coralline redraws plots as APA figures only on Linux, with JASP installed from Flathub\./.test(only.textContent) && !document.querySelector("#figures"),
+			"#79: a file of plots only says where figures are made, once (" + (only && only.textContent) + ")");
+		app.show({ analyses: [{ id: 1, name: "Plots", title: "Plots", variables: [], tables: [] }] }, "No count.jasp");
+		app.showFigures({ available: null });
+		app.showFigures(null);
+	})();
+
 	var hostile = { analyses: [{ id: 1, name: "TTestOneSample", title: "One Sample<img src=x onerror=\"window.__hostile=1\">", variables: ["y"], tables: [{
 		title: "One Sample T-Test<meta http-equiv=\"refresh\" content=\"0;url=file:///tmp/landed.html\">", status: "complete",
 		schema: { fields: [

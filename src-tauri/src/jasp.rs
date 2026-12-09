@@ -578,6 +578,10 @@ pub struct Analysis {
     pub split_sample_sizes: Option<std::collections::BTreeMap<String, u64>>,
     /// The variables the analysis uses, from its options (to recognise them in tables)
     pub variables: Vec<String>,
+    /// How many plots the file saved for the analysis (pictures in its results, as figures.rs finds them), so the
+    /// window can say they are there where figures can't be made. Left out when there are none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub plots: usize,
     #[serde(skip)]
     options: Value,
 }
@@ -690,11 +694,13 @@ pub fn parse_analyses(root: &Value) -> Result<JaspFile, Error> {
                 let meta = results.get(".meta").and_then(Value::as_array);
                 collect(results, meta, &mut tables);
             }
+            let plots = a.get("results").map_or(0, count_plots);
             Analysis {
                 id: a.get("id").and_then(Value::as_i64).unwrap_or(0),
                 name: text(a.get("name")),
                 title: text(a.get("title")),
                 tables,
+                plots,
                 sample_size: None,
                 split_sample_sizes: None,
                 variables: {
@@ -707,6 +713,21 @@ pub fn parse_analyses(root: &Value) -> Result<JaspFile, Error> {
         })
         .collect();
     Ok(JaspFile { analyses })
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// The plots in an analysis's results: objects whose `data` is a saved picture ("....png"), as `images` in
+/// figures.rs finds them
+fn count_plots(value: &Value) -> usize {
+    match value {
+        Value::Object(map) if map.get("data").and_then(Value::as_str).is_some_and(|d| d.ends_with(".png")) => 1,
+        Value::Object(map) => map.values().map(count_plots).sum(),
+        Value::Array(items) => items.iter().map(count_plots).sum(),
+        _ => 0,
+    }
 }
 
 fn text(value: Option<&Value>) -> String {
@@ -827,6 +848,9 @@ mod tests {
         let file = read(zip_with(&analyses)).unwrap();
         let titles: Vec<_> = file.analyses[0].tables.iter().map(|t| t["title"].as_str().unwrap()).collect();
         assert_eq!(titles, ["Model Summary", "ANOVA", "Last"]);
+        // the saved plot is counted, so the window can mention it where figures can't be made
+        assert_eq!(file.analyses[0].plots, 1);
+        assert_eq!(serde_json::to_value(&file.analyses[0]).unwrap()["plots"], 1);
         assert_eq!(file.analyses[0].title, "Linear Regression");
         assert_eq!(file.analyses[0].id, 2);
     }
@@ -1115,6 +1139,22 @@ mod tests {
     #[test]
     fn a_non_zip_is_refused() {
         assert!(matches!(read(Cursor::new(b"not a zip".to_vec())), Err(Error::Zip(_))));
+    }
+
+    #[test]
+    fn plots_are_counted_in_collections_and_left_out_when_none() {
+        let analyses = json!({ "analyses": [
+            { "id": 1, "name": "A", "title": "A", "results": {
+                "t": table("x"),
+                "box": { "collection": { "p1": { "data": "_1.png", "title": "One" }, "p2": { "data": "_2.png" }, "empty": { "data": "" } } }
+            } },
+            { "id": 2, "name": "B", "title": "B", "results": { "t": table("y") } }
+        ]});
+        let file = read(zip_with(&analyses)).unwrap();
+        assert_eq!(file.analyses[0].plots, 2);
+        let json = serde_json::to_value(&file).unwrap();
+        assert_eq!(json["analyses"][0]["plots"], 2);
+        assert!(json["analyses"][1].get("plots").is_none(), "no key for an analysis without plots, as before");
     }
 
     #[test]

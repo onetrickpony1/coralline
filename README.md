@@ -72,7 +72,7 @@ Coralline is a formatting helper. It saves you the fiddly work of making JASP's 
 - It doesn't check your analysis. If you picked the wrong test or your data has a mistake, you'll get a neat table with the wrong results in it.
 - It doesn't explain your results or write them up. It won't tell you what a result means or whether it matters.
 - It doesn't pick which tables belong in your report. That's your choice.
-- Graphs and plots only work on Linux so far (see **Which JASP version** above). Elsewhere it does tables only.
+- Graphs and plots only work on Linux so far (see **Which JASP version** above). Elsewhere it does tables only, and tells you how many plots your file has.
 - It doesn't redraw every plot. Analyses that draw at random (machine learning, bootstrapping, MCMC, forecasts) aren't rerun: you get JASP's own picture inside the APA number, title and note. The same happens when a rerun doesn't match JASP's numbers, and the figure says why.
 - For mixed models, *N* is the number of participants (or schools, children and so on), with the number of observations in brackets: *N* = 130 participants (260 observations). With more than one grouping factor it can't work out *N* from the data, so add it yourself.
 - It only sees what you've saved in JASP. Save in JASP first, or your newest results won't be there.
@@ -106,9 +106,9 @@ In the app:
 - **Reloads when JASP saves the file**, keeping your place. If the file can't be read, it says so and keeps trying.
 - **Find and filter:** search tables by name, number ("table 3") or a variable in them ("adverts"), or show only the tables still to copy.
 - **Number the first table** to match your paper (start at Table 4 if three tables come before). Each file remembers its own.
-- **Light, dark, pink and green themes** (green is JASP's own), or follow the system. Works in a narrow window too: the table list opens as a drawer.
-- **Hide the table list** (or press <kbd>B</kbd>) to give the tables the whole window.
-- **Feedback and problems** at the bottom of the table list (and in the menu) opens a GitHub issue with the version and system filled in (needs a free GitHub account).
+- **Light, dark, pink and green themes** (green is JASP's own), or follow the system. Works in a narrow window too: the table and figure list opens as a drawer.
+- **Hide the table and figure list** (or press <kbd>B</kbd>) to give the tables the whole window.
+- **Feedback and problems** at the bottom of the table and figure list (and in the menu) opens a GitHub issue with the version and system filled in (needs a free GitHub account).
 - **Recent files** (also in the menu once a file is open), preview size, and keyboard shortcuts for everything (press <kbd>F1</kbd>). Single-key shortcuts can be turned off in the menu, for screen readers.
 
 The four themes, from the top: light, dark, pink and green. In the green theme the app marks the parts to finish in red, because yellow barely shows on green.

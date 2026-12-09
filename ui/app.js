@@ -759,20 +759,21 @@
 			}
 		}
 		const count = countable().length;
-		$id("progress").hidden = count === 0;
 		if (count === 0) {
 			state.filter = "all";  // the filter buttons are hidden with the progress, and would only hide tables
 			const plotsOnly = all.filter(function (g) { return g.plotsOnly; }).length;
 			const leftOut = groups.some(function (g) { return g.items.some(function (i) { return i.apa && i.left; }); });
-			tables.appendChild(el("p", { class: "no-match", text: all.length === 0
+			const message = el("p", { class: "no-match", text: all.length === 0
 				? "This file has no analyses yet. Run them in JASP, save, and open the file again."
-				: plotsOnly === all.length
-					? "This file has " + plural(all.length, "analysis", "analyses") + ", but " + (all.length === 1 ? "it only makes" : "they only make") + " plots." + (figures.available ? " Its plots are below, as APA figures." : " Coralline turns results tables into APA tables.")
+				: plotsOnly === all.length ? plotsOnlyText()
 					: leftOut ? "All tables are left out of your report. Use Put in report on a table to number it."
-					: "None of this file's tables has anything to copy." }));
+					: "None of this file's tables has anything to copy." });
+			if (all.length > 0 && plotsOnly === all.length)
+				message.id = "plotsOnly";
+			tables.appendChild(message);
 		}
-		updateProgress();
 		renderFigures();
+		updateProgress();
 
 		applyFilter();
 		watchCurrent();
@@ -786,6 +787,20 @@
 		if (focused && (!document.activeElement || document.activeElement === document.body))
 			restoreFocus(focused);
 		return groups;
+	}
+
+	// Where figures are made and where they aren't: said when a file has plots that can't become figures here
+	const whereFigures = "Coralline redraws plots as APA figures only on Linux, with JASP installed from Flathub.";
+	// A file whose analyses only make plots. Whether figures can be made here is known only after the app was asked
+	// (startFigures), so renderFigures writes it again then.
+	function plotsOnlyText() {
+		const n = (state.file.analyses || []).length;
+		return "This file has " + plural(n, "analysis", "analyses") + ", but " + (n === 1 ? "it only makes" : "they only make") + " plots."
+			+ (figures.available ? " Its plots are below, as APA figures." : " " + whereFigures);
+	}
+	// How many plots the file saved (`plots` per analysis, from the app)
+	function savedPlots() {
+		return (state.file && state.file.analyses || []).reduce(function (n, a) { return n + (Number.isInteger(a && a.plots) && a.plots > 0 ? a.plots : 0); }, 0);
 	}
 
 	// ---- Keyboard focus that survives rebuilding the cards ----
@@ -871,29 +886,45 @@
 		return out;
 	}
 
+	// What the ring counts: the tables in the report and the figures shown
+	function reportItems() {
+		return countable().concat(state.figureItems.filter(function (i) { return i.apa; }));
+	}
+	// The words for a set of tables and figures: ["table", "tables"], ["figure", "figures"] or both
+	function nounOf(items) {
+		const figs = items.filter(function (i) { return i.fig; }).length;
+		return figs === 0 ? ["table", "tables"] : figs === items.length ? ["figure", "figures"] : ["table or figure", "tables and figures"];
+	}
+	// "Tables 1, 2 and Figure 1"
+	function numbersOf(items) {
+		const part = function (list, one, many) { return list.length === 0 ? "" : (list.length === 1 ? one : many) + " " + list.map(function (i) { return i.number; }).join(", "); };
+		return [part(items.filter(function (i) { return !i.fig; }), "Table", "Tables"), part(items.filter(function (i) { return i.fig; }), "Figure", "Figures")].filter(Boolean).join(" and ");
+	}
+
 	// To-dos beyond the title. Almost every table asks for a better title, so the dot only marks extra work.
 	function extraTodos(item) { return item.apa ? item.apa.todo.filter(function (t) { return todoKind(t) !== "title"; }) : []; }
 
 	// The ring counts copies (the yellow parts can only be finished in the document, so "copied" is what the app can
 	// know). It turns amber while copied tables still have yellow parts, and the line under it says what's left.
 	function updateProgress() {
-		const items = countable();
+		const items = reportItems();
 		const copied = items.filter(isCopied);
 		const stale = items.filter(isStale);
+		$id("progress").hidden = items.length === 0;
 		$id("readyCount").textContent = copied.length + " of " + items.length;
-		$id("readyLabel").textContent = items.length === 1 ? "table copied" : "tables copied";
+		$id("readyLabel").textContent = (items.length === 1 ? nounOf(items)[0] : nounOf(items)[1]) + " copied";
 		const yellow = copied.reduce(function (n, i) { return n + i.apa.todo.length; }, 0);
 		const hint = $id("readyHint");
 		if (stale.length > 0) {
 			const them = stale.length === 1 ? "it" : "them";
 			const changed = stale.some(function (i) { return copyState(i) !== "renumbered"; });
-			hint.textContent = plural(stale.length, "copied table has", "copied tables have") + (changed ? " changed" : " a new number") + " since you copied " + them + ": copy " + them + " again (" + (stale.length === 1 ? "Table " : "Tables ") + stale.map(function (i) { return i.number; }).join(", ") + ").";
+			const noun = nounOf(stale);
+			hint.textContent = plural(stale.length, "copied " + noun[0] + " has", "copied " + noun[1] + " have") + (changed ? " changed" : " a new number") + " since you copied " + them + ": copy " + them + " again (" + numbersOf(stale) + ").";
 		}
 		else if (copied.length === 0)
 			hint.textContent = items.some(function (i) { return i.apa.todo.length > 0; }) ? "After pasting, replace the highlighted parts (yellow in Word) in your document." : "";
 		else if (yellow > 0) {
-			const tables = copied.filter(function (i) { return i.apa.todo.length > 0; }).map(function (i) { return i.number; });
-			hint.textContent = "Still to do in your document: " + highlightedParts(yellow) + " (" + (tables.length === 1 ? "Table " : "Tables ") + tables.join(", ") + ").";
+			hint.textContent = "Still to do in your document: " + highlightedParts(yellow) + " (" + numbersOf(copied.filter(function (i) { return i.apa.todo.length > 0; })) + ").";
 		}
 		else
 			hint.textContent = "";
@@ -917,7 +948,7 @@
 		showBarProgress();
 	}
 	function showBarProgress() {
-		$id("barProgress").hidden = !state.file || countable().length === 0 || (state.sidebar && !isNarrow());
+		$id("barProgress").hidden = !state.file || reportItems().length === 0 || (state.sidebar && !isNarrow());
 	}
 
 	// The mark after a table's name. Copied: a tick (with a small yellow dot while it has extra yellow parts).
@@ -1537,9 +1568,10 @@
 			}
 			none.textContent = "";
 			const where = state.filter !== "all" ? " in " + filterNames[state.filter] : "";
-			none.appendChild(el("p", { text: query ? "No table matches \u201c" + state.query.trim() + "\u201d" + where + "."
-				: state.filter === "todo" ? (countable().length > 0 && countable().every(isCopied) ? "Every table is copied." : "No table here is in your report.")
-				: "No table copied yet. Copy one with its Copy APA table button." }));
+			const all = reportItems(), noun = nounOf(all.length > 0 ? all : visibleItems(true));
+			none.appendChild(el("p", { text: query ? "No " + noun[0] + " matches \u201c" + state.query.trim() + "\u201d" + where + "."
+				: state.filter === "todo" ? (all.length > 0 && all.every(isCopied) ? "Every " + noun[0].replace(" or ", " and ") + " is copied." : "No table here is in your report.")
+				: "No " + noun[0] + " copied yet. Copy one with its Copy APA " + (noun[0] === "figure" ? "figure" : "table") + " button." }));
 			const buttons = [];
 			if (query) {
 				const clear = el("button", { type: "button", class: "btn", text: "Clear search" });
@@ -1547,9 +1579,9 @@
 				buttons.push(clear);
 			}
 			if (state.filter !== "all") {
-				const all = el("button", { type: "button", class: "btn", text: "Show all tables" });
-				all.addEventListener("click", function () { state.filter = "all"; applyFilter(); });
-				buttons.push(all);
+				const showAll = el("button", { type: "button", class: "btn", text: "Show all" });
+				showAll.addEventListener("click", function () { state.filter = "all"; applyFilter(); });
+				buttons.push(showAll);
 			}
 			if (buttons.length)
 				none.appendChild(el("div", { class: "no-match-actions" }, buttons));
@@ -1557,7 +1589,7 @@
 				sideNone = el("p", { class: "none", id: "sideNone" });
 				$id("side").appendChild(sideNone);
 			}
-			sideNone.textContent = query ? "No table matches." : "No tables here.";
+			sideNone.textContent = query ? "Nothing matches." : "Nothing here.";
 		}
 		else {
 			if (none) none.remove();
@@ -1791,7 +1823,7 @@
 			});
 		};
 		if (figures.available === null)
-			tauri.core.invoke("figures_available").then(function (ok) { figures.available = ok; if (ok) go(); }, function () { figures.available = false; });
+			tauri.core.invoke("figures_available").then(function (ok) { figures.available = ok; if (ok) go(); else renderFigures(); }, function () { figures.available = false; renderFigures(); });
 		else if (figures.available)
 			go();
 	}
@@ -1971,8 +2003,19 @@
 		if (old) old.remove();
 		if (oldList) oldList.remove();
 		state.figureItems = [];
-		if (!state.file || figures.status === "idle")
+		if ($id("plotsOnly"))
+			$id("plotsOnly").textContent = plotsOnlyText();
+		if (state.file && figures.status === "idle" && figures.available === false && !$id("plotsOnly") && savedPlots() > 0) {
+			// figures can't be made on this computer: the plots aren't lost without a word
+			const n = savedPlots();
+			tables.appendChild(el("section", { id: "figures", class: "figures", "aria-label": "Figures" }, [el("h2", { class: "analysis-title", text: "Figures" }),
+				el("p", { class: "figure-status", text: "This file has " + plural(n, "plot", "plots") + ". " + whereFigures }) ]));
+		}
+		if (!state.file || figures.status === "idle") {
+			if (state.file)
+				updateProgress();  // figures gone from the ring's count
 			return;
+		}
 		const section = el("section", { id: "figures", class: "figures", "aria-label": "Figures" }, [el("h2", { class: "analysis-title", text: "Figures" })]);
 		if (figures.status === "running")
 			section.appendChild(el("p", { class: "figure-status", role: "status", text: "Redrawing this file's plots in APA style with JASP. This takes a minute or so; the tables above are ready now." }));
@@ -2010,8 +2053,9 @@
 				side.appendChild(list);
 		}
 		tables.appendChild(section);
-		// The new cards join the search, the filters and the list's highlight
+		// The new cards join the search, the filters, the list's highlight and the ring's count
 		applyFilter();
+		updateProgress();
 		watchCurrent();
 		if (state.current)
 			setCurrent(state.current);
@@ -2174,7 +2218,7 @@
 	function updateSideButton() {
 		const on = isNarrow() ? $id("layout").classList.contains("drawer-open") : state.sidebar;
 		const button = $id("sideButton");
-		const label = on ? "Hide the table list" : "Show the table list";
+		const label = on ? "Hide the table and figure list" : "Show the table and figure list";
 		button.setAttribute("aria-expanded", String(on));
 		button.setAttribute("aria-label", label);
 		button.title = label + " (B)";
@@ -2690,7 +2734,9 @@
 	// For tests/ui: the state, forgetting the APA tables kept from the last render, and figures shown as if a run had just ended (null clears them; { status: "running" } or { status: "error", error } show the status line)
 	const showFigures = function (data) {
 		resetFigures();
-		if (data && data.status) {   // { status: "running" } or { status: "error", error }
+		if (data && data.available !== undefined)   // { available: false }: as on a computer where figures can't be made
+			figures.available = data.available;
+		else if (data && data.status) {   // { status: "running" } or { status: "error", error }
 			figures.status = data.status;
 			figures.error = data.error || null;
 		}

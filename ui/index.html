@@ -11,7 +11,7 @@
 <body>
 
 <header class="titlebar glass">
-	<button class="icon-btn" id="sideButton" type="button" aria-controls="sidePanel" aria-expanded="true" title="Hide the table list (B)" aria-label="Hide the table list" hidden>
+	<button class="icon-btn" id="sideButton" type="button" aria-controls="sidePanel" aria-expanded="true" title="Hide the table and figure list (B)" aria-label="Hide the table and figure list" hidden>
 		<svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3" y="4" width="14" height="12" rx="2.5" /><path d="M8 4v12" /><path class="fill" d="M4.6 5.6h2.4v8.8H4.6z" /></svg>
 	</button>
 	<div class="brand"><img data-app-icon src="icon.svg" alt="" width="28" height="28"><span>Coralline</span></div>
@@ -23,14 +23,14 @@
 		</button>
 	</div>
 
-	<button class="bar-progress" id="barProgress" type="button" title="Show the table list (B)" hidden>
+	<button class="bar-progress" id="barProgress" type="button" title="Show the table and figure list (B)" hidden>
 		<svg class="ring" viewBox="0 0 44 44" aria-hidden="true"><circle class="track" cx="22" cy="22" r="18" /><circle class="done" id="barRingDone" cx="22" cy="22" r="18" /></svg>
-		<span id="barCount">0 of 0</span><span class="sr"> tables copied. Show the table list.</span>
+		<span id="barCount">0 of 0</span><span class="sr"> copied. Show the table and figure list.</span>
 	</button>
 
 	<label class="search" id="searchWrap" hidden>
 		<svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" /><path d="m13 13 4 4" /></svg>
-		<input id="search" type="search" placeholder="Find a table" aria-label="Find a table" autocomplete="off" spellcheck="false">
+		<input id="search" type="search" placeholder="Find a table or figure" aria-label="Find a table or figure" autocomplete="off" spellcheck="false">
 		<button class="search-clear" id="searchClear" type="button" aria-label="Clear the search" title="Clear the search (Esc)" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M6 6l8 8M14 6l-8 8" /></svg></button>
 		<kbd>Ctrl F</kbd>
 	</label>
@@ -106,7 +106,7 @@
 	</section>
 
 	<div class="layout" id="layout" hidden>
-		<nav class="side glass" id="sidePanel" aria-label="Tables">
+		<nav class="side glass" id="sidePanel" aria-label="Tables and figures">
 			<div id="progress">
 				<div class="summary">
 					<svg class="ring" viewBox="0 0 44 44" aria-hidden="true"><circle class="track" cx="22" cy="22" r="18" /><circle class="done" id="ringDone" cx="22" cy="22" r="18" /></svg>
@@ -138,12 +138,12 @@
 		<dt><kbd>F1</kbd></dt><dd>These shortcuts</dd>
 		<dt><kbd>Ctrl O</kbd></dt><dd>Open a JASP file</dd>
 		<dt><kbd>Ctrl R</kbd></dt><dd>Reload the file</dd>
-		<dt><kbd>Ctrl F</kbd> <kbd data-single>/</kbd></dt><dd>Find a table</dd>
-		<dt data-single><kbd>K</kbd> <kbd>J</kbd></dt><dd>Next and previous table</dd>
-		<dt data-single><kbd>C</kbd></dt><dd>Copy the current table</dd>
-		<dt data-single><kbd>T</kbd></dt><dd>Copy the current table as plain text</dd>
+		<dt><kbd>Ctrl F</kbd> <kbd data-single>/</kbd></dt><dd>Find a table or figure</dd>
+		<dt data-single><kbd>K</kbd> <kbd>J</kbd></dt><dd>Next and previous table or figure</dd>
+		<dt data-single><kbd>C</kbd></dt><dd>Copy the current table or figure</dd>
+		<dt data-single><kbd>T</kbd></dt><dd>Copy the current table or figure as plain text</dd>
 		<dt data-single><kbd>W</kbd></dt><dd>Show what was changed to match APA 7</dd>
-		<dt data-single><kbd>B</kbd></dt><dd>Show or hide the table list</dd>
+		<dt data-single><kbd>B</kbd></dt><dd>Show or hide the table and figure list</dd>
 		<dt data-single><kbd>Shift C</kbd></dt><dd>Copy all tables shown</dd>
 		<dt data-single><kbd>H</kbd></dt><dd>Show or hide highlights in the preview</dd>
 		<dt><kbd>Ctrl +</kbd> <kbd>Ctrl −</kbd> <kbd>Ctrl 0</kbd></dt><dd>Preview size</dd>

@@ -121,6 +121,8 @@
 - **Figure to-dos in plain words.** Groups told apart by colour alone are now "too alike to tell apart in greyscale" instead of "can't all be 3:1 apart", and a developer's note no longer ends a change line. Letters no installed font can draw (Chinese, Japanese or Korean names) give the figure a to-do with its own help, instead of a line only in the redraw's own notes. (#76)
 - **A figure whose title only needs checking** is marked "Finish the title after pasting" in the list, not "Add a title", and the README says the to-dos are above the table or figure. (#77)
 - **Screen readers describe a figure by its own title.** The picture's description (its alt text, which Word also keeps as the picture's description) was JASP's original title, such as "Descriptives: Descriptives Plots" on Mean Attractiveness by Alcohol, or empty for a plot without a title, so screen readers skipped it. It is now the figure's title and what it draws: "Mean Attractiveness by Alcohol. Bar chart; x: Alcohol, y: Mean Attractiveness." A figure without a title is described by its number, such as "Figure 4".
+- **Figures are named where they are part of it**: Find a table or figure, the table and figure list, and the shortcuts for the next table or figure and copying it. The ring counts the figures shown as well as the tables in your report. (#80)
+- **Plots aren't left out without a word.** Where figures can't be made (Windows, macOS, or Linux without JASP from Flathub), the window says how many plots the file has and that Coralline redraws them only on Linux with JASP from Flathub; a file of plots only says so too. `coralline --json` gives each analysis's number of plots. (#79)
 
 ## 0.3.0 - 2026-11-23
 
