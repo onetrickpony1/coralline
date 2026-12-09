@@ -1901,8 +1901,12 @@
 	// The N for a figure's note: a plot of one group of a split analysis (Descriptives' correlation and Likert plots,
 	// titled and named by their group: "away", matrixPlot_away) gets its group's N, not the whole data set's
 	// So does a plot of one level of the factor ANOVA draws its descriptives plots one per level of ("Gender: Female")
+	// Discover Distributions' plots of the chosen distribution itself (density, cumulative probability, quantile
+	// function: plotPDF_..., plotCDF_..., plotQF_...) show a formula, not the data, so they get no N
 	function figureSampleSize(fig, analysis) {
 		const name = String(fig.name || ""), title = String(fig.title || "").trim();
+		if (/^LD/.test(analysis.name || "") && /^plot(PDF|PMF|CDF|QF)_/.test(name))
+			return undefined;
 		const separate = analysis.separatePlotSampleSizes;
 		if (separate && separate.sizes && name.endsWith("_" + title)) {
 			const prefix = separate.variable + ": ";

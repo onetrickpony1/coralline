@@ -517,6 +517,19 @@
 		expect(/N = 61\./.test(notes[0]) && /N = 31\./.test(notes[1]), "a separate plot of one level gets the level's N (" + notes.slice(0, 2).join(" | ").replace(/\n/g, " ") + ")");
 		expect(/N = 92\./.test(notes[2]), "a plot that isn't one level's keeps the whole N");
 		app.showFigures(null);
+		// #85: Discover Distributions' plots of the distribution itself get no N, its plots of the data keep it
+		var dist = JSON.parse(JSON.stringify(window.FIXTURES["Beer Goggles"]));
+		dist.analyses[0].name = "LDgaussianunivariate";
+		dist.analyses[0].sampleSize = { n: 1000 };
+		app.show(dist, "Beer dist.jasp");
+		app.showFigures({ figures: [
+			{ analysis: 1, name: "plotPDF_pdfPlot", title: "Density Plot", original: px, widthIn: 4, heightIn: 3 },
+			{ analysis: 1, name: "plotCDF_cdfPlot", title: "Cumulative Probability Plot", original: px, widthIn: 4, heightIn: 3 },
+			{ analysis: 1, name: "dataContainer_histogram", title: "Histogram", original: px, widthIn: 4, heightIn: 3 }], options: [{}] });
+		notes = app.state.figureItems.map(function (f) { return f.apa ? f.apa.text : ""; });
+		expect(!/N = /.test(notes[0]) && !/N = /.test(notes[1]), "#85: a plot of the theoretical distribution gets no N (" + notes.slice(0, 2).join(" | ").replace(/\n/g, " ") + ")");
+		expect(/N = 1,000\./.test(notes[2]), "#85: a plot of the data keeps its N");
+		app.showFigures(null);
 	}
 
 	// Opening another file drops the last file's figures, and opening a file counts as using its settings

@@ -139,6 +139,7 @@
 - **Text in a redrawn plot at ggplot's default size prints at 8 pt or more.** The meta-analysis funnel plot's study labels printed at about 7 pt, because ggplot2 4 gives that size from the theme and the 8 pt check only saw sizes given as numbers.
 - **A plot of one level gets that level's N.** ANOVA's descriptives plots drawn one per level of a factor (Gender: Female, Gender: Male) each gave the whole data set's N in the note (N = 92 for both in the Bugs example, instead of 63 and 29).
 - **Legend titles set by the legend itself are tidied too.** ANOVA's descriptives plots title their legend this way, so Tooth Growth's legend kept "supp" while its axes became Dose and Len; it is now Supp, and the figure's note and title checks see it.
+- **Plots of a distribution itself get no N.** Discover Distributions' density, cumulative probability and quantile plots draw the chosen distribution, not the data, yet their notes ended with the data set's N (N = 1,000 in the Normal distribution example). Its plots of the data keep the N.
 
 ## 0.3.0 - 2026-11-23
 
