@@ -737,6 +737,8 @@ check(ggplot_build(apaText(bfPlot))$data[[1]]$label, "BF[0][1] == 1.61 %*% 10^{-
 # #50: correlations and their intervals in the image with two decimals; p keeps three
 check(corrDecimals(c('italic(r) ~ "=" ~ ".397"', "95% CI [−.585, −.271]", "p = .023", "ρ = .130"), TRUE),
   c('italic(r) ~ "=" ~ ".40"', "95% CI [−.59, −.27]", "p = .023", "ρ = .13"), "#50: r, rho and the interval")
+check(corrDecimals(c("r = .397, p < .001", 'italic(r) == ".397" * "," ~ italic(p) < ".001"', "r = .397, 95% CI [.112, .154], p = .023"), FALSE),
+  c("r = .40, p < .001", 'italic(r) == ".40" * "," ~ italic(p) < ".001"', "r = .40, 95% CI [.11, .15], p = .023"), "#50: a p beside r keeps its three decimals")
 check(corrDecimals("95% CI [.112, .154]", FALSE), "95% CI [.112, .154]", "#50: an interval of something else keeps its decimals")
 rPlot <- ggplot(data.frame(x = 1, y = 1:2, lab = c("r = 0.397", "95% CI: [0.220, 0.548]")), aes(x, y, label = lab)) + geom_text()
 check(ggplot_build(apaText(rPlot))$data[[1]]$label, c("r = .40", "95% CI [.22, .55]"), "#50: a correlation's text layer")

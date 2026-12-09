@@ -1984,12 +1984,21 @@ twoDecimals <- function(x) {
 }
 corrDecimals <- function(v, layerCorr) {
   if (!is.character(v)) return(v)
+  # only the correlation itself (the number after r's =, <, >) and the numbers of its interval: a p in the same
+  # text keeps its three decimals ("r = .397, p < .001" -> "r = .40, p < .001")
+  ci <- function(x) {
+    m <- gregexpr("CI\\W*\\[[^]]*\\]", x)
+    if (m[[1]][1] > 0) regmatches(x, m) <- list(twoDecimals(regmatches(x, m)[[1]]))
+    x
+  }
   for (i in which(!is.na(v))) {
-    if (corrStat(v[i])) v[i] <- twoDecimals(v[i])
-    else if (layerCorr && grepl("CI\\W*\\[", v[i])) {
-      m <- regexpr("CI\\W*\\[[^]]*\\]", v[i]); x <- v[i]
-      regmatches(x, m) <- twoDecimals(regmatches(x, m)); v[i] <- x
-    }
+    x <- v[i]
+    if (corrStat(x)) {
+      m <- regexpr("^\\s*(italic\\()?(r|rho|tau|\u03c1|\u03c4|r_s|r\\[s\\])\\)?\\s*(~\\s*[\"']?)?\\s*(=|==|<|>)[\\s~\"']*(\u2212|-)?[0-9]*\\.[0-9]+", x, perl = TRUE)
+      if (m > 0) regmatches(x, m) <- twoDecimals(regmatches(x, m))
+      x <- ci(x)
+    } else if (layerCorr) x <- ci(x)
+    v[i] <- x
   }
   v
 }
