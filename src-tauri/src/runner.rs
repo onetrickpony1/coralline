@@ -834,6 +834,41 @@ mod windows {
         }
     }
 
+    /// A file or folder's DACL as Windows stores it, in SDDL (for tests): read back with the system's own calls
+    #[cfg(test)]
+    pub(super) fn dacl_sddl(path: &Path) -> Result<String, String> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::Security::Authorization::{ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT};
+        use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+        let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: the descriptor and the string are freed below
+        unsafe {
+            let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            let error = GetNamedSecurityInfoW(wide_path.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), &mut sd);
+            if error != ERROR_SUCCESS {
+                return Err(format!("GetNamedSecurityInfoW: {}", std::io::Error::from_raw_os_error(error as i32)));
+            }
+            let mut text: *mut u16 = std::ptr::null_mut();
+            let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(sd, SDDL_REVISION_1, DACL_SECURITY_INFORMATION, &mut text, std::ptr::null_mut()) != 0;
+            let result = if ok {
+                let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+                let s = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+                LocalFree(text.cast());
+                Ok(s)
+            } else {
+                Err(format!("ConvertSecurityDescriptorToStringSecurityDescriptorW: {}", std::io::Error::last_os_error()))
+            };
+            LocalFree(sd);
+            result
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn current_user_sid() -> Option<String> {
+        user_sid()
+    }
+
     /// A Job Object that kills every process in it when it is closed: R, the R sessions figures.R starts, and
     /// anything they start
     pub(crate) struct Job(HANDLE);
@@ -887,8 +922,6 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
-    #[cfg(windows)]
-    use std::process::Command;
 
     fn installers() -> PathBuf {
         std::env::var_os("CORALLINE_TEST_INSTALLERS").map(PathBuf::from).unwrap_or_else(|| {
@@ -1017,18 +1050,20 @@ mod tests {
         let a = super::windows::private_dir(&parent, "1").unwrap();
         let b = super::windows::private_dir(&parent, "1").unwrap();
         assert_ne!(a, b, "a new name each time");
-        let script = format!(
-            "$a = Get-Acl -LiteralPath '{}'; \"$($a.AreAccessRulesProtected) $($a.Access.Count)\"; $a.Access | ForEach-Object {{ \"$($_.IdentityReference) $($_.FileSystemRights) $($_.IsInherited)\" }}",
-            a.display()
-        );
-        let out = Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().unwrap();
-        let text = String::from_utf8_lossy(&out.stdout).into_owned();
-        let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
-        assert_eq!(lines.next(), Some("True 2"), "protected, two entries: {text}");
-        let entries: Vec<&str> = lines.collect();
-        let user = std::env::var("USERNAME").unwrap().to_lowercase();
-        assert!(entries.iter().any(|e| e.to_lowercase().contains(&format!("\\{user} fullcontrol false"))), "{text}");
-        assert!(entries.iter().any(|e| e.starts_with("NT AUTHORITY\\SYSTEM FullControl False")), "{text}");
+        // the DACL as stored, read back with the system's own calls: protected (P), exactly the user and the
+        // system with full control for the folder and all in it, nothing inherited (no ID flag)
+        let user = super::windows::current_user_sid().expect("this user's SID");
+        let sddl = super::windows::dacl_sddl(&a).unwrap();
+        assert_eq!(sddl, format!("D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)"), "the folder's DACL");
+        // this user can work in it as R does: make a file and a folder, read the file back
+        let file = a.join("Rf1a2b");
+        std::fs::write(&file, "R writes here").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "R writes here");
+        std::fs::create_dir(a.join("Rtmp1a2b")).unwrap();
+        std::fs::write(a.join("Rtmp1a2b").join("x"), "x").unwrap();
+        // what is made inside gets the same two entries, inherited
+        let inner = super::windows::dacl_sddl(&file).unwrap();
+        assert!(inner.contains(&format!(";;;{user})")) && inner.contains(";;;SY)") && inner.matches('(').count() == 2, "{inner}");
         assert!(super::windows::safe_parent(&parent), "a folder this user made");
         std::fs::remove_dir_all(&parent).unwrap();
     }
