@@ -582,6 +582,11 @@ pub struct Analysis {
     pub separate_plot_sample_sizes: Option<crate::data::PlotGroups>,
     /// The variables the analysis uses, from its options (to recognise them in tables)
     pub variables: Vec<String>,
+    /// The variables by role, from the options that name only variables or repeated measures factors
+    /// ("dependent": ["Libido"], "fixedFactors": ["Dose"], "repeatedMeasuresFactors": ["Looks", "Charisma"]), so table
+    /// titles can say what was compared (see `roles`). Left out when there are none.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub roles: std::collections::BTreeMap<String, Vec<String>>,
     /// How many plots the file saved for the analysis (pictures in its results, as figures.rs finds them), so the
     /// window can say they are there where figures can't be made. Left out when there are none.
     #[serde(skip_serializing_if = "is_zero")]
@@ -714,11 +719,61 @@ pub fn parse_analyses(root: &Value) -> Result<JaspFile, Error> {
                     crate::data::variables(a.get("options").unwrap_or(&Value::Null), &mut names);
                     names.into_iter().collect()
                 },
+                roles: roles(a.get("options").unwrap_or(&Value::Null)),
                 options: a.get("options").cloned().unwrap_or(Value::Null),
             }
         })
         .collect();
     Ok(JaspFile { analyses })
+}
+
+/// The variables of an analysis by role: each option whose strings are all variable names (the `shouldEncode`
+/// options) or the names of repeated measures factors, in the option's order; `repeatedMeasuresFactors` lists the
+/// factors' names. Type names and option values that aren't names ("mean", "ci") are never roles.
+pub fn roles(options: &Value) -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut known = std::collections::BTreeSet::new();
+    crate::data::variables(options, &mut known);
+    let mut out = std::collections::BTreeMap::new();
+    let factors: Vec<String> = options
+        .get("repeatedMeasuresFactors")
+        .and_then(|f| f.get("value").or(Some(f)))
+        .and_then(Value::as_array)
+        .map(|list| list.iter().filter_map(|f| f.get("name").and_then(Value::as_str)).filter(|n| !n.is_empty()).map(String::from).collect())
+        .unwrap_or_default();
+    known.extend(factors.iter().cloned());
+    if !factors.is_empty() {
+        out.insert("repeatedMeasuresFactors".to_string(), factors);
+    }
+    let Some(map) = options.as_object() else { return out };
+    for (key, value) in map {
+        if key.starts_with('.') || key == "repeatedMeasuresFactors" || out.len() >= 64 {
+            continue;
+        }
+        let mut names = Vec::new();
+        ordered_strings(value, &mut names);
+        if !names.is_empty() && names.len() <= 256 && names.iter().all(|n| known.contains(n)) {
+            let mut seen = std::collections::BTreeSet::new();
+            names.retain(|n| seen.insert(n.clone()));
+            out.insert(key.clone(), names);
+        }
+    }
+    out
+}
+
+/// Every string in an option's value, in order, except type names and keys that aren't names
+fn ordered_strings(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(s) if !s.is_empty() => out.push(s.clone()),
+        Value::Array(items) => items.iter().for_each(|v| ordered_strings(v, out)),
+        Value::Object(map) => {
+            for (key, v) in map {
+                if key != "types" && key != "optionKey" && key != "contrast" && key != "isNuisance" {
+                    ordered_strings(v, out);
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -1215,5 +1270,25 @@ mod tests {
         assert_eq!(file.analyses[0].sample_size, Some(crate::data::SampleSize::N(4)));
         assert_eq!(file.analyses[0].variables, ["y"]);
         assert_eq!(serde_json::to_value(&file).unwrap()["analyses"][0]["sampleSize"], json!({ "n": 4 }));
+    }
+
+    #[test]
+    fn roles_list_the_options_that_name_only_variables() {
+        let options = json!({
+            ".meta": { "dependent": { "shouldEncode": true }, "fixedFactors": { "shouldEncode": true } },
+            "dependent": { "types": ["scale"], "value": "Libido" },
+            "fixedFactors": { "types": ["nominal", "nominal"], "value": ["Dose", "Sex"] },
+            "repeatedMeasuresFactors": [{ "name": "Looks", "levels": ["Attractive", "Ugly"] }],
+            "postHocTerms": [{ "components": ["Dose"] }, { "components": ["Looks"] }],
+            "effectSizeEstimates": true,
+            "errorBarType": "ci",
+            "vovkSellke": ""
+        });
+        let roles = roles(&options);
+        assert_eq!(roles["dependent"], ["Libido"]);
+        assert_eq!(roles["fixedFactors"], ["Dose", "Sex"]);
+        assert_eq!(roles["repeatedMeasuresFactors"], ["Looks"]);
+        assert_eq!(roles["postHocTerms"], ["Dose", "Looks"]);
+        assert!(!roles.contains_key("errorBarType") && !roles.contains_key("effectSizeEstimates"));
     }
 }

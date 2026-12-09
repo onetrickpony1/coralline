@@ -57,6 +57,28 @@
 	})();
 	var find = function (groups, title) { return itemsOf(groups).find(function (i) { return i.rawTitle === title; }); };
 
+	// Table titles (#103): the list shows the suggested title, a title still to check is marked like other work, and two
+	// tables with one title each ask to say how they differ
+	if (byName["Beer Goggles"]) {
+		var goggles = itemsOf(app.show(window.FIXTURES["Beer Goggles"], "Beer Goggles.jasp"));
+		var anovaItem = goggles.find(function (i) { return /^ANOVA/.test(i.rawTitle); });
+		expect(!!anovaItem && anovaItem.title === "Analysis of Variance of Attractiveness by Face Type and Alcohol" && anovaItem.link.textContent.indexOf(anovaItem.title) !== -1,
+			"#103: the list shows the suggested table title (" + (anovaItem && anovaItem.title) + ")");
+		// (without the variables' roles, the ANOVA's title is a suggestion to check)
+		var noRoles = copy(window.FIXTURES["Beer Goggles"]);
+		noRoles.analyses.forEach(function (a) { delete a.roles; });
+		var titleWork = itemsOf(app.show(noRoles, "Beer Goggles.jasp")).filter(function (i) { return i.apa && !i.left && i.apa.todo.length > 0 && i.apa.todo.every(function (x) { return /title/.test(x); }); });
+		expect(titleWork.length > 0 && titleWork.every(function (i) { var m = i.link.querySelector(".mark"); return m.classList.contains("todo") && !m.classList.contains("title"); }),
+			"#103: a table whose only to-do is its title is marked as work, not muted (" + titleWork.length + ")");
+		var twice = copy(window.FIXTURES["Beer Goggles"]);
+		twice.analyses = twice.analyses.concat(copy(twice.analyses));
+		var doubled = itemsOf(app.show(twice, "Beer Goggles twice.jasp")).filter(function (i) { return i.apa && !i.left; });
+		var dupes = doubled.filter(function (i) { return i.apa.todo.some(function (x) { return /^make the title differ from Table \d+'s$/.test(x); }); });
+		expect(dupes.length === doubled.length && dupes.every(function (i) { return /\[say how it differs from Table \d+\]$/.test(i.apa.text.split("\n")[1]) && i.title.indexOf("[") === -1; }),
+			"#103: tables with the same title each ask to say how they differ, and the list shows the title without the reminder (" + dupes.length + " of " + doubled.length + ")");
+		app.forgetBuilt();
+	}
+
 	// A copy mark's fingerprint of JASP's values is taken from the table as it came, before markup in it is cleaned,
 	// so a change in the cleaning isn't taken for a change in JASP
 	if (byName["Beer Goggles"]) {

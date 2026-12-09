@@ -477,7 +477,7 @@ function test_buildAPATable() {
 	t(/Scores were averaged\. CI = confidence interval\.$/.test(ciNote), true, "apa note order: definitions last in a table's general note");
 
 	t(tTest.html.indexOf("<b>Table 3</b>") !== -1, true, "apa: bold table number");
-	t(tTest.html.indexOf("<i>Independent Samples t Test <span") !== -1, true, "apa: italic title, t Test, placeholder asking for the variables");
+	t(tTest.html.indexOf("<i>Independent-Samples t Test Comparing <span") !== -1 && tTest.todo.indexOf("make the title describe the variables") !== -1, true, "apa: italic title, t Test, placeholder asking for the variables");
 	t(tTest.html.indexOf(">Cohen's <i>d</i><") !== -1, true, "apa: only the symbol is italic inside a heading");
 	t(tTest.html.indexOf("<i>df</i>") !== -1 && tTest.html.indexOf("<i>t</i>") !== -1 && tTest.html.indexOf("<i>p</i>") !== -1, true, "apa: t, df and p headings italic");
 	t(tTest.html.indexOf("<i>Note.</i> <i>N</i> = 60. Student's t-test.") !== -1, true, "apa: general note after italic Note., N from df + 2 first");
@@ -557,7 +557,7 @@ function test_buildAPATable() {
 	var tableParas = b12.html.match(/<p [^>]*>/g) || [];
 	t(tableParas.length >= 3 && tableParas.every(function (p) { return /margin: 0pt; line-height: 200%/.test(p) && /font-size: 12pt/.test(p) && p.indexOf("Times New Roman") !== -1; }), true, "apa frame: table number, title and note double-spaced, Times New Roman 12 pt");
 	t(lines[0], "Table 3", "apa text: number line");
-	t(lines[1], "Independent Samples t Test [describe what was measured]", "apa text: title line with placeholder");
+	t(lines[1], "Independent-Samples t Test Comparing [what was measured] Between [which groups]", "apa text: title line with placeholders where the file doesn't name the variables");
 	t(lines[2], "[Add heading]\tt\tdf\tp\tCohen's d", "apa text: heading row, placeholder when the variables are unknown");
 	t(lines[3], "Score\t-2.34\t58\t.023\t-0.61", "apa text: data row, 2 decimals, p with 3 and no leading zero, d keeps it");
 	t(lines[4], "Note. N = 60. Student's t-test.", "apa text: note line with N");
@@ -689,7 +689,7 @@ function test_buildAPATable() {
 		footnotes: [ { symbol: "<em>Note.</em>", text: "Compared with group Treat ." } ]
 	});
 	var miscLines = misc.text.split("\n");
-	t(miscLines[1], "Chi-Squared Tests [describe what was measured]", "apa text: title in title case");
+	t(miscLines[1], "Chi-Square Tests [describe what was measured]", "apa text: title in title case, chi-square not chi-squared");
 	t(miscLines[4], "χ²\t25.36\t1\t.80", "apa text: lower-case chi, whole-number df without decimals, alpha under a spanning heading loses the zero");
 	t(miscLines[5], "A × B\t2.00\t42\t.50", "apa text: × for interactions");
 	t(miscLines[6], "Note. N = [add sample size]. Compared with group Treat.", "apa text: no space before a full stop in notes");
@@ -967,6 +967,107 @@ function test_apaMixedDf() {
 	t(lines[4].split("\t")[3], "37.86", "apa: Welch's df keeps its decimals");
 }
 
+function test_apaTableTitles() {
+	_reset();
+	var t = _assertEq;
+	// A one-row table with JASP's title, and the analysis's kind and variable roles as the file saves them
+	var build = function (title, analysisName, roles, variables) {
+		var model = new JASPWidgets.table({ title: title, schema: { fields: [{ name: "a", title: "Estimate", type: "number", format: "dp:3" }] }, data: [{ a: 0.5 }], footnotes: [] });
+		return buildAPATable(apaRenderTable(model), { title: title, footnotes: [], analysisName: analysisName, roles: roles, variableNames: variables, dataSampleSize: { n: 40 } }, 1);
+	};
+	var titleOf = function (apa) { return apa.text.split("\n")[1]; };
+	var titleTodos = function (apa) { return apa.todo.filter(function (x) { return /title|names:|spell out/.test(x); }).join("|"); };
+	var cases = [
+		// [JASP title, analysis, roles, variables, title, title to-dos]
+		["ANOVA - Attractiveness", "Anova", { dependent: ["Attractiveness"], fixedFactors: ["FaceType", "Alcohol"] }, ["Attractiveness", "FaceType", "Alcohol"],
+			"Analysis of Variance of Attractiveness by Face Type and Alcohol", "", "ANOVA: outcome by factors, final"],
+		["ANOVA - Attractiveness", "Anova", undefined, ["Attractiveness"],
+			"Analysis of Variance of Attractiveness", "check the suggested title", "ANOVA without the roles: never final from the name after the dash"],
+		["ANCOVA - libido", "Ancova", { dependent: ["libido"], fixedFactors: ["dose"], covariates: ["partnerLibido"] }, ["libido", "dose", "partnerLibido"],
+			"Analysis of Covariance of Libido by Dose, Controlling for Partner Libido", "", "ANCOVA: the covariate controlled for; camel-case plain words are words"],
+		["Post Hoc Comparisons - Pitch", "AnovaBayesian", { dependent: ["Height"], fixedFactors: ["Gender", "Pitch"] }, ["Height", "Gender", "Pitch"],
+			"Post Hoc Comparisons of Height Between Pitch Levels", "", "post hoc: between the levels of the factor"],
+		["Simple Main Effects - Alcohol", "Anova", { dependent: ["Attractiveness"], fixedFactors: ["FaceType", "Alcohol"], simpleMainEffectModeratorFactorOne: ["FaceType"] }, ["Attractiveness", "FaceType", "Alcohol"],
+			"Simple Main Effects of Alcohol on Attractiveness at Each Level of Face Type", "", "simple main effects: at each level of the moderator"],
+		["Polynomial Contrast - Friends", "Anova", { dependent: ["Score"], fixedFactors: ["Friends"] }, ["Score", "Friends"],
+			"Polynomial Contrasts of Score Across Levels of Friends", "", "contrasts: the kind of contrast"],
+		["Marginal Means - dose", "Ancova", { dependent: ["libido"], fixedFactors: ["dose"] }, ["libido", "dose"],
+			"Estimated Marginal Means of Libido by Dose", "", "marginal means"],
+		["Within Subjects Effects", "AnovaRepeatedMeasures", { repeatedMeasuresFactors: ["Drink", "Imagery"] }, ["beerpos"],
+			"Within-Subjects Effects of Drink and Imagery on [what was measured]", "make the title describe the variables", "repeated measures: the file doesn't name what was measured"],
+		["Test of Sphericity", "AnovaRepeatedMeasures", { repeatedMeasuresFactors: ["Drink", "Imagery"] }, [],
+			"Mauchly's Test of Sphericity for Drink and Imagery", "", "sphericity"],
+		["Test for Equality of Variances (Levene's)", "Anova", { dependent: ["Score"], fixedFactors: ["Group"] }, ["Score", "Group"],
+			"Levene's Test of Equality of Variances for Score", "", "Levene's test"],
+		["Independent Samples T-Test", "TTestIndependentSamples", { dependent: ["Mischief"], group: ["Cloak"] }, ["Mischief", "Cloak"],
+			"Independent-Samples t Test Comparing Mischief Between Cloak Groups", "", "independent-samples t test, hyphenated"],
+		["Independent Samples T-Test", "TTestIndependentSamples", { dependent: ["Score"], group: ["group"] }, ["Score", "group"],
+			"Independent-Samples t Test Comparing Score Between Groups", "", "a factor called group: not 'Group Groups'"],
+		["Paired Samples T-Test", "TTestPairedSamples", { pairs: ["Moon", "Other"] }, ["Moon", "Other"],
+			"Paired-Samples t Test Comparing Moon and Other", "", "paired-samples t test"],
+		["One Sample T-Test", "TTestOneSample", { dependent: ["Difference"] }, ["Difference"],
+			"One-Sample t Test of Difference", "", "one-sample t test"],
+		["Group Descriptives", "TTestIndependentSamples", { dependent: ["Mischief"], group: ["Cloak"] }, ["Mischief", "Cloak"],
+			"Means and Standard Deviations of Mischief by Cloak", "", "a t test's descriptives"],
+		["Coefficients", "RegressionLinear", { dependent: ["sales"], covariates: ["adverts"] }, ["sales", "adverts"],
+			"Regression Coefficients for Adverts Predicting Sales", "", "regression coefficients"],
+		["Model Summary - sales", "RegressionLinear", { dependent: ["sales"], covariates: ["adverts", "airplay", "attract"] }, ["sales", "adverts", "airplay", "attract"],
+			"Fit of the Regression Models Predicting Sales", "", "model summary"],
+		["ANOVA", "RegressionLinear", { dependent: ["sales"], covariates: ["adverts"] }, ["sales", "adverts"],
+			"Analysis of Variance for the Regression Predicting Sales", "", "a regression's ANOVA"],
+		["Pearson's Correlations", "Correlation", { variables: ["Revise", "Exam", "Anxiety"] }, ["Revise", "Exam", "Anxiety"],
+			"Correlations Among Revise, Exam, and Anxiety", "", "correlations: the serial comma"],
+		["Pearson's Correlations", "Correlation", { variables: ["Position", "Creativity"] }, ["Position", "Creativity"],
+			"Correlation Between Position and Creativity", "", "one correlation"],
+		["Pearson's Correlations", "Correlation", { variables: ["A1", "A2", "A3", "A4", "A5"] }, ["A1", "A2", "A3", "A4", "A5"],
+			"Correlations Among the Study Variables", "check the suggested title", "more than four variables: not listed, to check"],
+		["Descriptive Statistics", "Descriptives", { variables: ["sales", "adverts", "airplay"] }, ["sales", "adverts", "airplay"],
+			"Descriptive Statistics for Sales, Adverts, and Airplay", "", "descriptives: the serial comma"],
+		["Descriptive Statistics", "Descriptives", { variables: ["extra"], splitBy: ["group"] }, ["extra", "group"],
+			"Descriptive Statistics for Extra by Group", "", "descriptives split by a variable"],
+		["Frequencies for Gender", "Descriptives", { variables: ["Gender"] }, ["Gender"],
+			"Frequency of Each Gender Category", "", "a frequency table"],
+		["Contingency Tables", "ContingencyTables", { rows: ["Training"], columns: ["Dance"] }, ["Training", "Dance"],
+			"Frequencies of Training by Dance", "", "a contingency table"],
+		["Chi-Squared Tests", "ContingencyTables", { rows: ["Training"], columns: ["Dance"] }, ["Training", "Dance"],
+			"Chi-Square Test of the Association Between Training and Dance", "", "chi-square, not chi-squared"],
+		["Table 1. Evaluation Summary", "auditBayesianEvaluation", {}, [],
+			"Sample Results and Upper Bound on the Misstatement", "check the suggested title", "JASP's own 'Table 1.' is dropped"],
+		["Bain ANOVA", "BainAnovaBayesian", { dependent: ["postnumb"], fixedFactors: ["site"] }, ["postnumb", "site"],
+			"Bayesian Informative Hypothesis Evaluation for postnumb", "check the suggested title|write out or explain these names: postnumb", "no package names ('Bain')"],
+		["Descriptives", "TTestIndependentSamples", { dependent: ["drp"], group: ["group"] }, ["drp", "group"],
+			"Means and Standard Deviations of drp by Group", "check the suggested title|write out or explain these names: drp", "a coded name stays as written, with the write-out to-do"],
+		["ANOVA - len", "Anova", { dependent: ["len"], fixedFactors: ["supp", "dose"] }, ["len", "supp", "dose"],
+			"Analysis of Variance of len by supp and Dose", "check the suggested title|write out or explain these names: len, supp", "lower-case codes stay as written; plain words get title case"],
+		["Model Summary: K-Nearest Neighbors (KNN) Classification", "mlClassificationKnn", { target: ["Churn"] }, ["Churn"],
+			"Fit of the K-Nearest Neighbors (KNN) Classification Model Predicting Churn", "check the suggested title|spell out KNN in the title, or explain it in the note", "an abbreviation the note can't write out"],
+		["Group A vs B", "Unknown", {}, [],
+			"Group A vs. B [describe what was measured]", "make the title describe the variables", "vs. with its full stop; an unknown table asks for the variables"]
+	];
+	for (var c of cases) {
+		var apa = build(c[0], c[1], c[2], c[3]);
+		t(titleOf(apa) + " | " + titleTodos(apa), c[4] + " | " + c[5], "table titles: " + c[6]);
+		// a final title is not highlighted; a suggested one is, as a whole
+		if (c[5] === "")
+			t(/<i>[^<]*<\/i>/.test(apa.html.split("</p>")[1] + "</p>") && apa.html.indexOf(">" + c[4] + "<") !== -1, true, "table titles: a final title is plain italics (" + c[6] + ")");
+	}
+	// a known abbreviation the title keeps is written out in the note (APA 7, 7.14)
+	var anovaTable = build("ANOVA Results", "Unknown", {}, []);
+	t(/ANOVA = analysis of variance/.test(anovaTable.text), true, "table titles: ANOVA in a title is written out in the note");
+	// JASP's " - " is never a finished title
+	t(titleTodos(build("Descriptives - AveragePleasantness", "Unknown", {}, [])) !== "", true, "table titles: a JASP name with a dash always has a title to-do");
+	// two tables with one title: both say how they differ
+	var one = build("Coefficients", "RegressionLinear", { dependent: ["sales"], covariates: ["adverts"] }, ["sales", "adverts"]);
+	var twin = apaTableTitleDiffers(one, 4);
+	t(twin.todo.indexOf("make the title differ from Table 4's") !== -1 && /\[say how it differs from Table 4\]$/.test(titleOf(twin)) && one.todo.length === 0, true, "table titles: a duplicate title gets a to-do, on a copy");
+	t(apaTableTitleDiffers(twin, 4).todo.length === twin.todo.length, true, "table titles: the duplicate to-do is added once");
+	// names that are words, and names that are codes (#102)
+	var plainNames = ["group", "sales", "dose", "site", "Box Office ($M)", "Growth (%)", "partnerLibido", "Heart Rate", "Department of employment at time of survey", "LoveForPartner"];
+	var codes = ["ablat", "drp", "rel_len", "RelLen", "FinalE", "PClass", "MWCount", "q1_tot", "Normal100", "BMI", "hse", "TwoYrRecidivism"];
+	t(plainNames.filter(_apaCodedName).join(", "), "", "coded names: plain words, also with $ and %, are not codes");
+	t(codes.filter(function (n) { return !_apaCodedName(n); }).join(", "), "", "coded names: codes are codes");
+}
+
 function test_apaGroupsAndNotes() {
 	_reset();
 	var t = _assertEq;
@@ -1160,7 +1261,7 @@ function test_apaFigureSweep() {
 	var overview = titled({ title: "Histogram", containerTitles: ["Overview - Normal100(mu=0,sigma=1)"], plotName: "overview_hist", analysisName: "LDgaussianunivariate" });
 	t(noChain(overview), "Histogram of Normal100 (μ = 0, σ = 1)", "apa titles: 'Overview - x: Histogram' is a histogram of x, its parameters as symbols");
 	var pdf = titled({ title: "Density Plot", containerTitles: ["Probability Density Function"], plotName: "pdfContainer_pdfPlot", analysisName: "LDgaussianunivariate" });
-	t(noChain(pdf), "Probability Density Function", "apa titles: a title naming only the kind gives way to its heading");
+	t(noChain(pdf), "Probability Density Function of the Normal Distribution", "apa titles: a title naming only the kind gives way to its heading, which names the distribution (#102)");
 	var split = titled({ title: "Data Split", plotName: "plotDataSplit", analysisName: "mlClassificationKnn" });
 	var roc = titled({ title: "ROC Curves Plot", plotName: "rocCurve", analysisName: "mlClassificationKnn" });
 	t(split.title + " | " + roc.title + " | " + split.todo.join("|"), "Split of the Data Into Training and Test Sets | ROC Curves for Each Class | check the suggested title", "apa titles: poor plot names say what is shown");
@@ -1169,7 +1270,26 @@ function test_apaFigureSweep() {
 	var vsDot = titled({ title: "Each Appraiser vs Standard", containerTitles: ["Attributes Agreement Analysis"], plotName: "x", analysisName: "msaAttribute" });
 	t(noChain(vsDot), "Agreement of Each Appraiser With the Standard", "apa titles: the analysis's title is never in the figure's");
 	var est = titled({ title: "PClass", containerTitles: ["Estimates plots"], plotName: "estimatesPlots_PClass", analysisName: "RegressionLogistic", variables: ["PClass", "Survived"], facts: lp("PClass", "\"P(\" * \"Survived\" ~ \"=\" ~ \"1\" * \")\"") });
-	t(noChain(est) + " | " + est.todo.join("|"), "Estimated Probability of the Survived Level 1 by PClass | check the suggested title|write the level in words", "apa titles: an estimates plot from its plotmath y axis, its level to write in words");
+	t(noChain(est) + " | " + est.todo.join("|"), "Estimated Probability of the Survived Level 1 by PClass | check the suggested title|write the level in words|write out or explain these names: PClass", "apa titles: an estimates plot from its plotmath y axis, its level to write in words");
+	// #102: the remaining figure wording
+	var wordy = titled({ title: "PClass", containerTitles: ["Estimates plots"], plotName: "estimatesPlots_PClass", analysisName: "RegressionLogistic", variables: ["PClass", "Survived"], facts: lp("PClass", "\"P(\" * \"Survived\" ~ \"=\" ~ \"Yes\" * \")\"") });
+	t(noChain(wordy) + " | " + wordy.todo.indexOf("write the level in words"), "Estimated Probability of the Survived Level Yes by PClass | 1", "#102: a level in words still asks to be written as the reader knows it ('Level Yes')");
+	var quantile = titled({ title: "Standardized Quantile Residuals vs. Fitted Values", containerTitles: ["Diagnostic Plots"], plotName: "quantileResidualsVsFittedPlot", analysisName: "GeneralizedLinearModel", variables: ["Proportion", "Hours"] });
+	t(noChain(quantile), "Standardized Quantile Residuals Plotted Against Fitted Values", "#102: residuals 'vs.' a plotmath axis are plotted against it");
+	var capitalised = titled({ title: "Residuals vs. hse", containerTitles: ["Residuals vs. Covariates"], plotName: "residualsVsCovContainer_hse", analysisName: "RegressionLinear", variables: ["gpa", "hse", "hsm"], facts: lp("Hse", "Residuals") });
+	t(noChain(capitalised) + " | " + capitalised.todo.filter(function (x) { return /names/.test(x); }).join(""), "Residuals Plotted Against hse | write out or explain these names: hse", "#102: a code JASP's axis capitalised is written as the data has it");
+	var forecast = titled({ title: "Overall Forecast", containerTitles: [], plotName: "forecastPlots_overall", analysisName: "Prophet", variables: ["visits", "date"], options: { dependent: "visits" } });
+	t(noChain(forecast), "Overall Forecast of Visits", "#102: a plain lower-case name gets title case");
+	var strata = titled({ title: "Survival Curves", containerTitles: [], plotName: "surivalPlot", analysisName: "NonParametricSurvivalAnalysis", variables: ["time", "status", "x"], options: { strata: ["x"] } });
+	t(noChain(strata) + " | " + strata.todo.filter(function (x) { return /names/.test(x); }).join(""), "Survival Curves by x | write out or explain these names: x", "#102: a code stays as written, with its to-do");
+	var normal = titled({ title: "Histogram", containerTitles: ["Overview - Normal100(mu=0,sigma=1)"], plotName: "overview_hist", analysisName: "LDgaussianunivariate", variables: ["Normal100(mu=0,sigma=1)"] });
+	t(normal.todo.indexOf("write out or explain these names: Normal100") !== -1, true, "#102: Normal100 gets the write-out to-do (" + normal.todo.join("|") + ")");
+	var funnel = titled({ title: "Funnel Plot", containerTitles: [], plotName: "funnelPlotContainer_funnelPlot", analysisName: "ClassicalMetaAnalysis", variables: [], facts: lp("Effect Size", "Standard Error") });
+	t(noChain(funnel), "Funnel Plot of Effect Size Against Standard Error", "#102: a funnel plot says it is one");
+	var grid = titled({ title: "Combined Plot Grid", containerTitles: ["Plot Grid"], plotName: "plotGridContainer_plotGrid", analysisName: "jaspPlotBuilder", variables: [] });
+	t(grid.todo.indexOf("make the title say what the figure shows") !== -1, true, "#102: a grid of figures asks for a title, not 'Grid Combining the Custom Figures'");
+	var growth = titled({ title: "", containerTitles: ["Curve plot"], plotName: "modelContainer_curveplot", analysisName: "LatentGrowthCurve", variables: ["gpa1", "gpa2"], facts: { panels: 1, plots: [{ geoms: ["GeomLine"], x: "Time", y: "Value" }] } });
+	t(noChain(growth), "Observed and Model-Implied Growth Curves Over Time", "#102: a growth curve plot is named, not 'Value by Time'");
 	var anova = titled({ title: "", containerTitles: ["Descriptives", "Descriptives plots"], plotName: "descriptivesContainer_containerDescriptivesPlots_", analysisName: "AnovaBayesian", variables: ["Height", "Pitch"],
 		options: { dependent: { types: ["scale"], value: "Height" }, descriptivePlotHorizontalAxis: { types: ["nominal"], value: "Pitch" } } });
 	t(noChain(anova), "Mean Height by Pitch", "apa titles: JASP's picture of a means plot from the options");
@@ -1220,7 +1340,7 @@ function test_apaFigureSweep() {
 		["scatter-vs", {"title": "Scatterplot of Height vs Weight", "containerTitles": ["Scatter Plots"], "plotName": "scatter_Height", "analysisName": "Descriptives", "variables": ["Height", "Weight"], "facts": {"panels": 1, "plots": [{"geoms": ["GeomPoint"], "x": "Height", "y": "Weight"}]}}, "Weight Plotted Against Height | check the suggested title"],
 		["interaction-facets", {"title": "", "containerTitles": ["Descriptives", "Descriptives plots"], "plotName": "anovaContainer_descriptivesContainer_containerDescriptivesPlots_", "analysisName": "Anova", "variables": ["Score", "A", "B", "C"], "options": {"dependent": "Score", "descriptivePlotHorizontalAxis": "A", "descriptivePlotSeparateLines": "B", "descriptivePlotSeparatePlot": "C"}, "facts": {"panels": 3, "plots": [{"geoms": ["GeomErrorbar", "GeomLine", "GeomPoint"], "x": "A", "y": "Score", "colour": "B"}]}}, "Mean Score by A and B for Each Level of C | check the suggested title; say what the error bars show; write out or explain these names: A, B, C"],
 		["onechar", {"title": "", "containerTitles": ["Descriptives", "Descriptives plots"], "plotName": "anovaContainer_descriptivesContainer_containerDescriptivesPlots_", "analysisName": "Anova", "variables": ["y", "a", "b"], "facts": {"panels": 1, "plots": [{"geoms": ["GeomErrorbar", "GeomLine", "GeomPoint"], "x": "a", "y": "y", "colour": "b"}]}}, "Mean Y by a and b | check the suggested title; say what the error bars show; write out or explain these names: y, a, b"],
-		["snake", {"title": "q1_tot", "containerTitles": ["Boxplots"], "plotName": "boxPlot_q1_tot", "analysisName": "TTestIndependentSamples", "variables": ["q1_tot", "cond"], "facts": {"panels": 1, "plots": [{"geoms": ["GeomBoxplot"], "x": "cond", "y": "q1_tot"}]}}, "Distribution of q1 Tot by Cond | check the suggested title; write out or explain these names: q1_tot, cond"],
+		["snake", {"title": "q1_tot", "containerTitles": ["Boxplots"], "plotName": "boxPlot_q1_tot", "analysisName": "TTestIndependentSamples", "variables": ["q1_tot", "cond"], "facts": {"panels": 1, "plots": [{"geoms": ["GeomBoxplot"], "x": "cond", "y": "q1_tot"}]}}, "Distribution of q1 Tot by cond | check the suggested title; write out or explain these names: q1_tot, cond"],
 		["level-colon-split", {"title": "Gender: Non-binary: other", "containerTitles": ["Descriptives", "Descriptives plots"], "plotName": "rmAnovaContainer_descriptivesContainer_containerDescriptivesPlots_Gender: Non-binary: other", "analysisName": "AnovaRepeatedMeasures", "variables": ["Gender", "Time"], "options": {"descriptivePlotSeparatePlot": "Gender", "descriptivePlotYAxisLabel": "Mean Score"}, "facts": {"panels": 1, "plots": [{"geoms": ["GeomErrorbar", "GeomLine", "GeomPoint"], "x": "Time", "y": "Mean Score"}]}}, "Mean Score by Time for the Non-Binary: Other Group | check the suggested title; say what the error bars show"],
 		["custom-label-wrong", {"title": "", "containerTitles": ["Descriptives", "Descriptives plots"], "plotName": "rmAnovaContainer_descriptivesContainer_containerDescriptivesPlots_", "analysisName": "AnovaRepeatedMeasures", "variables": ["Time", "Cond"], "options": {"descriptivePlotYAxisLabel": "Median reaction time (ms)"}, "facts": {"panels": 1, "plots": [{"geoms": ["GeomErrorbar", "GeomLine", "GeomPoint"], "x": "Time", "y": "Median reaction time (ms)", "colour": "Cond"}]}}, "Median Reaction Time (ms) by Time and Cond | check the suggested title; say what the error bars show; write out or explain these names: Cond"],
 		["mean-of-variance", {"title": "", "containerTitles": ["Descriptives", "Descriptives plots"], "plotName": "anovaContainer_descriptivesContainer_containerDescriptivesPlots_", "analysisName": "Anova", "variables": ["SD of RT", "Group"], "facts": {"panels": 1, "plots": [{"geoms": ["GeomErrorbar", "GeomLine", "GeomPoint"], "x": "Group", "y": "SD of RT"}]}}, "SD of RT by Group | check the suggested title; say what the error bars show; write out or explain these names: SD of RT"],
@@ -1471,7 +1591,7 @@ function test_buildAPAFigure() {
 		facts: { panels: 1, plots: [{ geoms: ["GeomBar"], x: "contGamma", y: "Density" }] }, variables: ["contGamma"], earlierTitles: earlier }, 2); };
 	var gamma = dist("Gamma", []);
 	var expo = dist("Exponential", [{ number: 1, title: gamma.title, containers: ["Gamma", "Empirical plots"] }]);
-	t(gamma.title + " | " + expo.title + " | " + expo.todo.join("|"), "Distribution of Cont Gamma | Distribution of Cont Gamma (Exponential) | check the suggested title", "figure titles: the containers' words that differ tell twins apart");
+	t(gamma.title + " | " + expo.title + " | " + expo.todo.join("|"), "Distribution of Cont Gamma | Distribution of Cont Gamma (Exponential) | check the suggested title|write out or explain these names: contGamma", "figure titles: the containers' words that differ tell twins apart");
 	var bsts = function (c, earlier) { return buildAPAFigure({ title: "", containerTitles: [c], plotName: "p", analysisName: "bayesianStateSpace", options: {}, facts: { panels: 1, plots: [{ geoms: ["GeomPoint"], x: "Time", y: "Distribution" }] }, variables: [], earlierTitles: earlier }, 2).title; };
 	t(bsts("Error Plots", [{ number: 1, title: bsts("Control Plots", []), containers: ["Control Plots"] }]), "Distribution by Time (Error)", "figure titles: 'Control Plots' and 'Error Plots' tell twins apart");
 	// a split variable saved as { types, value }
@@ -1861,6 +1981,7 @@ function runAllUtilTests() {
 	test_apaChangeLog();
 	test_apaMixedDf();
 	test_apaGroupsAndNotes();
+	test_apaTableTitles();
 
 	return {
 		passed: utilsTestPassed,

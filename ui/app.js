@@ -391,10 +391,12 @@
 		saveFileSettings({ copied: copied });
 	}
 
-	// The APA title without its placeholder: what the sidebar and card header show
+	// The APA title as the table will have it, the suggested title included, without the reminders after it: what the
+	// sidebar and card header show. A part still to fill in ("[what was measured]") stays, so the list doesn't call a
+	// table by a title it won't have.
 	function tidyTitle(apa, fallback) {
 		const line = apa && apa.text ? apa.text.split("\n")[1] || "" : "";
-		const title = line.replace(/\s*\[[^\]]*\]\s*$/, "").trim();
+		const title = line.replace(/(\s*\[(describe what was measured|say how it differs from (Table|Figure) \d+)\])+\s*$/, "").trim();
 		return title || fallback;
 	}
 
@@ -416,7 +418,8 @@
 			// kept, by the table's place, with a new number put in when it changed (a reload after JASP saved, a table left
 			// out or put back, or a new first number build only what changed)
 			const same = entries.map(function (e) { return rawTexts.get(e.t) || ""; }).join("\u0000") + "\u0000"
-				+ stableJSON(analysis.sampleSize === undefined ? null : analysis.sampleSize) + "\u0000" + stableJSON(analysis.variables === undefined ? null : analysis.variables);
+				+ stableJSON(analysis.sampleSize === undefined ? null : analysis.sampleSize) + "\u0000" + stableJSON(analysis.variables === undefined ? null : analysis.variables)
+				+ "\u0000" + stableJSON(analysis.roles === undefined ? null : analysis.roles) + "\u0000" + (analysis.name || "");
 			const before = apaMemo.get(same);
 			const built = memo.get(same) || new Map();  // (analyses with the same tables share one)
 			memo.set(same, built);
@@ -466,6 +469,8 @@
 								.filter(Boolean),
 							dataSampleSize: analysis.sampleSize,  // counted from the saved data, used when the tables don't say
 							variableNames: analysis.variables,    // lets the first column be headed "Variable" when it lists them
+							roles: analysis.roles,                // the variables by role (dependent, fixedFactors, ...), for the title
+							analysisName: analysis.name,          // the analysis's kind ("Anova"), for the title
 							shownTable: plain[j]                  // the table as JASP shows it, so the change list includes decimals
 						}, wanted);
 					}
@@ -486,7 +491,36 @@
 			return { title: title, name: analysis.name, sampleSize: analysis.sampleSize, variables: analysis.variables || [], items: items, plotsOnly: items.length === 0 };
 		});
 		apaMemo = memo;
+		differentTitles(result);
 		return result;
+	}
+	// Two tables in the report with the same title: each gets a reminder to say how it differs from the other (APA 7,
+	// 7.11), on a copy, so the kept render (apaMemo) stays as built
+	function differentTitles(groups) {
+		const first = new Map();
+		const twins = [];
+		for (const group of groups)
+			for (const item of group.items) {
+				if (!item.apa || item.left || !item.number)
+					continue;
+				const title = (item.apa.text.split("\n")[1] || "").trim().toLowerCase();
+				if (!first.has(title))
+					first.set(title, item);
+				else
+					twins.push([item, first.get(title)]);
+			}
+		const marked = new Set();
+		for (const [item, other] of twins) {
+			item.apa = apaTableTitleDiffers(item.apa, other.number);
+			if (!marked.has(other)) {
+				other.apa = apaTableTitleDiffers(other.apa, item.number);
+				marked.add(other);
+			}
+		}
+		for (const [item, other] of twins) {
+			item.title = tidyTitle(item.apa, item.title);
+			other.title = tidyTitle(other.apa, other.title);
+		}
 	}
 	// The APA tables of the last render, by analysis and the table's place in it (see build)
 	let apaMemo = new Map();
@@ -919,8 +953,8 @@
 		return [part(items.filter(function (i) { return !i.fig; }), "Table", "Tables"), part(items.filter(function (i) { return i.fig; }), "Figure", "Figures")].filter(Boolean).join(" and ");
 	}
 
-	// To-dos beyond the title. Almost every table asks for a better title, so the dot only marks extra work.
-	function extraTodos(item) { return item.apa ? item.apa.todo.filter(function (t) { return todoKind(t) !== "title"; }) : []; }
+	// To-dos still open, the title's included: a title to check or finish is work like any other
+	function extraTodos(item) { return item.apa ? item.apa.todo : []; }
 
 	// The ring counts copies (the yellow parts can only be finished in the document, so "copied" is what the app can
 	// know). It turns amber while copied tables still have yellow parts, and the line under it says what's left.
@@ -969,9 +1003,9 @@
 		$id("barProgress").hidden = !state.file || reportItems().length === 0 || (state.sidebar && !isNarrow());
 	}
 
-	// The mark after a table's name. Copied: a tick (with a small yellow dot while it has extra yellow parts).
-	// Not copied: yellow dot for extra work (headings, names, page), a quiet dot when only the title is left,
-	// green when there is nothing to add. Renumbered or changed since copying: a "copy again" mark.
+	// The mark after a table's name. Copied: a tick (with a small yellow dot while it has yellow parts left).
+	// Not copied: a yellow dot for work after pasting (the title, headings, names, page), green when there is nothing
+	// to add. Renumbered or changed since copying: a "copy again" mark.
 	function updateMark(item) {
 		const mark = item.link.querySelector(".mark");
 		mark.textContent = "";
@@ -987,8 +1021,8 @@
 		else if (copy === "unsure") { kind = "stale"; label = "Different from your copy (Coralline was updated, or JASP's values changed): copy it again to be sure"; }
 		else if (copy === "updated") { kind = "copied" + (extra > 0 ? " more" : ""); label = "Copied. Coralline's APA version changed since then (an app update): copy it again if you want the update"; }
 		else if (copy === "ok") { kind = "copied" + (extra > 0 ? " more" : ""); label = todo > 0 ? "Copied. Finish the " + highlightedParts(todo) + " in your document" : "Copied"; }
-		else if (extra > 0) { kind = "todo"; label = plural(todo, "highlighted part", "highlighted parts") + " to finish after pasting"; }
-		else if (todo > 0) { kind = "title"; label = item.fig ? "Finish the title after pasting" : "Add a title after pasting"; }  // a figure's may be suggested, to check
+		else if (todo > 0 && item.apa.todo.every(function (t) { return todoKind(t) === "title"; })) { kind = "todo"; label = item.fig ? "Finish the title after pasting" : "Check or finish the title after pasting"; }
+		else if (todo > 0) { kind = "todo"; label = plural(todo, "highlighted part", "highlighted parts") + " to finish after pasting"; }
 		else { kind = "ready"; label = "Nothing to add: ready to paste"; }
 		mark.className = "mark " + kind;
 		mark.title = label;
@@ -1237,7 +1271,7 @@
 		// Each pattern is the start of the builder's own wording, so words inside a to-do (a variable named
 		// "subtitle" in "write out or explain these names: subtitle") can't change its kind
 		if (figure && pictures && pictures.indexOf(text) !== -1) return "picture:" + text.toLowerCase();
-		if (/^(make the title |check the suggested title|write the level in words)/.test(text)) return "title";
+		if (/^(make the title |check the suggested title|write the level in words|spell out )/.test(text)) return "title";
 		if (/^put the (table|figure) on a landscape page/.test(text)) return "landscape";
 		if (/^make the figure smaller/.test(text)) return "smaller";
 		if (figure) return /^describe what Panels? /.test(text) ? "panels" : "note:" + text;
@@ -1270,8 +1304,18 @@
 		// Up to four variables are named; more would make a long title
 		const list = vars.length === 0 ? "[what was measured]" : vars.length > 4 ? "the Study Variables"
 			: vars.length === 1 ? vars[0] : vars.slice(0, -1).join(", ") + " and " + vars[vars.length - 1];
-		if (kind === "title")
-			p("Write a short title that says what the table shows, in Title Case. For example: <i>" + esc(item.title + " for " + list) + "</i>." + (vars.length > 4 ? " Naming all " + vars.length + " variables would make the title long; the table names them." : "") + " Use words, not JASP's column names. Replace the yellow text with it after pasting.");
+		if (kind === "title" && /^check the suggested/.test(text))
+			p("Coralline wrote this title from the kind of table and the analysis's variables in their roles (what was measured, the groups, the predictors). Check that it says what the table shows, and change it after pasting if it doesn't. Keep it short, in Title Case.");
+		else if (kind === "title" && /differ/.test(text)) {
+			const other = (/Table (\d+)/.exec(text) || [])[1];
+			p((other ? "Table " + other + " has" : "Another table has") + " the same title. Add what sets this one apart, for example the model, group or sample it shows: <i>" + esc(item.title) + " for Women</i>.");
+		}
+		else if (kind === "title" && /^spell out /.test(text)) {
+			const word = text.replace(/^spell out /, "").replace(/ in the title.*$/, "");
+			p("<i>" + esc(word) + "</i> is an abbreviation the note can't write out for you. Write it out in the title, or keep it and explain it at the end of the note: <i>" + esc(word) + " = …</i>");
+		}
+		else if (kind === "title")
+			p("Write a short title that says what the table shows, in Title Case. For example: <i>" + esc(/\[/.test(item.title) ? item.title.replace(/\[what was measured\]/g, list) : item.title + " for " + list) + "</i>." + (vars.length > 4 ? " Naming all " + vars.length + " variables would make the title long; the table names them." : "") + " Use words, not JASP's column names. Replace the yellow text with it after pasting.");
 		else if (kind === "names") {
 			const word = (text.split(":")[1] || "").split(",")[0].trim();
 			p("Replace " + (word ? "<i>" + esc(word) + "</i>" : "each short name") + " with what it measures (for example, <i>Reading score</i>), or keep it and explain it in the note: <i>" + esc(word || "drp") + " = …</i>");
