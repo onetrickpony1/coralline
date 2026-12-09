@@ -1028,9 +1028,17 @@ apaGgplot <- function(p, changes) {
   # a plot whose text sizes follow the data (ML's decision tree draws each node label twice, one layer sized by a
   # mapping): resizing only the fixed layers would pull the two copies apart
   sizedText <- any(vapply(p$layers, function(l) grepl("Text|Label", class(l$geom)[1]) && "size" %in% names(l$mapping), FALSE))
+  textBuilt <- NULL
   if (!sizedText) for (i in seq_along(p$layers)) if (grepl("Text|Label", class(p$layers[[i]]$geom)[1])) {
     size <- p$layers[[i]]$aes_params$size
     if (is.null(size) && is.null(p$layers[[i]]$mapping$size)) size <- p$layers[[i]]$geom$default_aes$size
+    # ggplot2 4 sizes text from the theme by default (from_theme(fontsize), not a number): the size it is drawn at
+    # (the meta-analysis funnel plot's study labels printed at 7 pt)
+    if (!is.null(size) && !is.numeric(size)) {
+      if (is.null(textBuilt)) textBuilt <- tryCatch(suppressMessages(suppressWarnings(ggplot2::ggplot_build(p))), error = function(e) NULL)
+      drawn <- if (!is.null(textBuilt) && i <= length(textBuilt$data)) unique(textBuilt$data[[i]]$size)
+      size <- if (is.numeric(drawn) && length(drawn) == 1) drawn else NULL
+    }
     # (isTRUE: some geoms' default size is NA, which ML's decision tree labels have)
     if (is.numeric(size) && length(size) == 1 && isTRUE(size < minSize)) p$layers[[i]]$aes_params$size <- minSize
     if (is.numeric(size) && length(size) == 1 && isTRUE(size > 14 / (2.845 * apaScaleK))) p$layers[[i]]$aes_params$size <- 14 / (2.845 * apaScaleK)
@@ -1885,6 +1893,7 @@ plotFacts <- function(p) {
     txt <- unlist(lapply(seq_along(g$layers), function(j) {
       if (!grepl("Text|Label", class(g$layers[[j]]$geom)[1]) || j > length(built)) return(NULL)
       v <- built[[j]]$label
+      if (is.factor(v)) v <- as.character(v)   # labels from a factor column: their text, not R code ("structure(1L, ...)")
       if (is.null(v)) NULL else vapply(v, function(x) paste(deparse(x), collapse = ""), "")
     }))
     lab <- function(x) {   # a title set on the scale wins over the plot's labels, as ggplot draws it

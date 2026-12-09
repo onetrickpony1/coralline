@@ -338,6 +338,13 @@ cell <- ggplot(data.frame(x = 0.5, y = 0.5, l = "95% CI [−.253, .139]"), aes(x
 fq <- fitCellText(cell, 0.9, apaFamily)
 check(fq$layers[[1]]$aes_params$size * 2.845 * apaScaleK < 9 && fq$layers[[1]]$aes_params$size * 2.845 * apaScaleK >= 8 - 1e-9, TRUE, "cell text smaller, 8 pt at least")
 check(fq$coordinates$clip, "off", "cell text not cut at the panel's edge")
+# text at ggplot2 4's default size (from_theme(fontsize), not a number): 8 pt or more once printed, as the
+# meta-analysis funnel plot's study labels
+labelled <- ggplot(data.frame(x = 1:2, y = 1:2, l = c("Aronson (1948)", "Hart & Sutherland (1977)")), aes(x, y, label = l)) + geom_point() + geom_text()
+lq <- apaGgplot(labelled, list(add = function(x) NULL))
+check(isTRUE(min(ggplot_build(lq)$data[[2]]$size) * 2.845 * apaScaleK >= 8 - 1e-9), TRUE, "default-sized text raised to 8 pt")
+check(plotFacts(labelled + geom_text(data = data.frame(x = 1, y = 1, f = factor("Comstock et al (1974)")), aes(x, y, label = f), inherit.aes = FALSE))$plots[[1]]$text,
+  c("\"Aronson (1948)\"", "\"Hart & Sutherland (1977)\"", "\"Comstock et al (1974)\""), "facts: labels from a factor are their text, not R code")
 check(ggplot_build(apaText(ggplot(data.frame(x = 1, y = 1, l = "95% CI: [1.2, 3.4]"), aes(x, y, label = l)) + geom_text()))$data[[1]]$label,
   "95% CI [1.2, 3.4]", "an interval without the colon (6.43)")
 # panel letters on a figure of several plots; none on a plot with a header or a pie beside it

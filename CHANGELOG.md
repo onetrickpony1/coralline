@@ -136,6 +136,7 @@
 - **Meta-analysis figures give the number of studies** in their note, as the tables do: Number of studies = 13, with the number of effects and the total N when they are known.
 - **Circular distribution plots explain their marks:** the note says that the dots are the observed directions, that the dashed bars are a rose diagram of how often the directions fall in each sector, and that the arrow shows the mean direction and the mean resultant length, each only when the plot draws it.
 - **A figure title no longer doubles the word before a level.** JASP titles the plot of one operator "Operator" plus the level, so a level that already starts with the word gave "Operator Operator A"; the figure title now says Operator A. Levels that repeat a word themselves, such as Bora Bora, keep both words.
+- **Text in a redrawn plot at ggplot's default size prints at 8 pt or more.** The meta-analysis funnel plot's study labels printed at about 7 pt, because ggplot2 4 gives that size from the theme and the 8 pt check only saw sizes given as numbers.
 
 ## 0.3.0 - 2026-11-23
 
