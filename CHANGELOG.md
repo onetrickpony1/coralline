@@ -145,6 +145,7 @@
 - **Short category labels stay on one row.** Repeated measures levels were measured by JASP's coded names ("JaspColumn_9_Encoded") instead of the words drawn, so "Low" and "High" in the Bugs example went on two rows with plenty of room. Text is now measured as it is drawn.
 - **Survival risk tables keep a gap after their row labels.** Since the counts print at 8 pt, the first count nearly touched "At Risk" and "Events" (the Leukemia example); the labels now sit a little further left, and the table stays lined up with the plot.
 - **The legend of a scatter plot with side densities fits in the picture.** Descriptives put it in the small corner between the two density plots, where its title and labels were cut off (ReproducibilityProject); it now sits below the plot.
+- **One-sided hypotheses are written the same in the picture and the note.** Bayesian plots drew BF₀- with a hyphen and the pie's labels as "data | H0" and "data | H-"; they now show a true minus (BF₀₋) and subscripts (H₀, H₋) in the plot's own font, as the note writes them.
 
 ## 0.3.0 - 2026-11-23
 

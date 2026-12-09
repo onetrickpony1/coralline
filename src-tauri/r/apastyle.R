@@ -1935,6 +1935,8 @@ plotFacts <- function(p) {
       if (is.factor(v)) v <- as.character(v)   # labels from a factor column: their text, not R code ("structure(1L, ...)")
       if (is.null(v)) NULL else vapply(v, function(x) paste(deparse(x), collapse = ""), "")
     }))
+    # the facts keep the hyphen of BF[0]['-'] (#92 draws a true minus): buildAPAFigure reads that form for the note
+    txt <- gsub("\\[(\\s*)(['\"])\u2212(['\"])(\\s*)\\]", "[\\1\\2-\\3\\4]", txt, perl = TRUE)
     lab <- function(x) {   # a title set on the guide or the scale wins over the plot's labels, as ggplot draws it
       sc <- tryCatch(g$scales$get_scales(x), error = function(e) NULL)
       v <- if (!is.null(guideTitle(sc))) guideTitle(sc) else if (!is.null(sc) && !inherits(sc$name, "waiver") && !is.null(sc$name)) sc$name else g$labels[[x]]
@@ -2238,6 +2240,24 @@ quotedMap <- function(v, f) vapply(v, function(x) {
   x
 }, "", USE.NAMES = FALSE)
 quotedMinus <- function(v) quotedMap(v, trueMinus)
+# Hypotheses written with a hyphen in Bayesian plots (#92): plotmath subscripts BF[0]['-'] and H['-'] get a true minus,
+# and the pie's plain labels "data | H0" and "data | H-" subscripts, as the note writes them (BF₀₋, H₀, H₋)
+hypothesisMinus <- function(v) if (is.character(v)) gsub("\\[(\\s*)(['\"])-(['\"])(\\s*)\\]", "[\\1\\2\u2212\\3\\4]", v, perl = TRUE) else v
+# (plain labels become plotmath, H[0] and H['−'], drawn in the plot's own font: Liberation Sans has no subscript
+# characters, and a label in another font stood out). NULL when no label is such a hypothesis.
+hypothesisPlotmath <- function(v) {
+  if (!is.character(v)) return(NULL)
+  m <- regmatches(v, regexec("^(data \\| )?H([01+-])$", v))
+  hit <- lengths(m) == 3
+  if (!any(hit)) return(NULL)
+  sub <- c("0" = "0", "1" = "1", "+" = "'+'", "-" = "'\u2212'")
+  vapply(seq_along(v), function(i) {
+    if (is.na(v[i])) return(v[i])
+    if (!hit[i]) return(paste(deparse(v[i]), collapse = ""))
+    h <- paste0("H[", sub[[m[[i]][3]]], "]")
+    if (nzchar(m[[i]][2])) paste0(deparse(m[[i]][2]), "*", h) else h
+  }, "")
+}
 # plotmath: a number in scientific notation outside the quotes ("BF[0][1] == 1.61e-45", JASP's Bayes factors) as a
 # power of ten, 1.61 %*% 10^-45, which plotmath draws as 1.61 × 10⁻⁴⁵ (#61); inside quotes as sciNotation writes it
 plotmathSci <- function(v) vapply(v, function(x) {
@@ -2339,13 +2359,14 @@ apaText <- function(p) {
       v <- corrDecimals(v, rLayer)
       parse <- isTRUE(l$geom_params$parse)
       v <- if (parse) plotmathColon(v) else ciColon(v)
-      v <- if (parse) quotedMinus(plotmathSci(v)) else trueMinus(sciNotation(v))
+      v <- if (parse) hypothesisMinus(quotedMinus(plotmathSci(v))) else trueMinus(sciNotation(v))
       if (any(grepl("%\\*% 10\\^|\u00d7 10[\u207b\u2070\u00b9\u00b2\u00b3\u2074-\u2079]", v))) sci <<- TRUE
       if (boundedFill && isNumberText(v) && all(abs(suppressWarnings(as.numeric(sub("\u2212", "-", v[!is.na(v) & nzchar(v)])))) <= 1, na.rm = TRUE))
         v <- dropZero(trimws(v))
       v
     }
     if (is.character(l$aes_params$label)) l$aes_params$label <- fix(l$aes_params$label)
+    if (!isTRUE(l$geom_params$parse) && !is.null(hp <- hypothesisPlotmath(l$aes_params$label))) { l$aes_params$label <- hp; l$geom_params$parse <- TRUE }
     # a text layer without data of its own draws the plot's data (JASP's prior/posterior headers do)
     if (inherits(l$data, "waiver") && is.data.frame(p$data))
       for (col in names(p$data)) if (is.character(p$data[[col]])) p$data[[col]] <- fix(p$data[[col]])
@@ -2369,6 +2390,7 @@ apaText <- function(p) {
           l$data <- d; l$data$.apaLabel <- fixed
         }
         l$mapping$label <- ggplot2::aes(label = .apaLabel)$label
+        if (!isTRUE(l$geom_params$parse) && !is.null(hp <- hypothesisPlotmath(l$data$.apaLabel))) { l$data$.apaLabel <- hp; l$geom_params$parse <- TRUE }
       }
     }
     # the exponent of a power of ten is drawn at about 0.7 of the label's size (plotmath's superscripts, and the

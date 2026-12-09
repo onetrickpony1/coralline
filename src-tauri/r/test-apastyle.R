@@ -434,6 +434,22 @@ pq <- ggplot_build(apaText(ggplot(data.frame(x = 1, y = 1, l = pm), aes(x, y, la
 check(grepl("CI'\\s*:", pq) || grepl("CI:", pq), FALSE, "plotmath interval: no colon")
 check(is.expression(parse(text = pq)), TRUE, "plotmath interval: still parses")
 check(quotedMinus("'a'~'-1'"), "'a'~'−1'", "plotmath in single quotes: true minus")
+# #92: one-sided hypotheses in Bayesian plots: a true minus in plotmath subscripts, subscripts in the pie's labels
+check(hypothesisMinus(c("BF[0]['-'] == 7", "Evidence~'for'~H[\"-\"]", "BF['+'][0] == 1", "a - b")),
+  c("BF[0]['\u2212'] == 7", "Evidence~'for'~H[\"\u2212\"]", "BF['+'][0] == 1", "a - b"), "#92: plotmath subscript minus")
+check(hypothesisPlotmath(c("data | H0", "data | H-", "H+", "data | H1", "Hello", NA)),
+  c('"data | "*H[0]', '"data | "*H[\'\u2212\']', "H['+']", '"data | "*H[1]', '"Hello"', NA), "#92: pie labels as plotmath subscripts")
+check(is.null(hypothesisPlotmath(c("Hello", "H2"))), TRUE, "#92: other labels stay plain")
+bfPlot <- ggplot(data.frame(x = 1, y = 1)) + annotate("text", x = 1, y = 1, label = "BF[0]['-'] == 7", parse = TRUE) + annotate("text", x = 1, y = 2, label = "data | H-")
+bq <- apaText(bfPlot)
+check(c(bq$layers[[1]]$aes_params$label, bq$layers[[2]]$aes_params$label), c("BF[0]['\u2212'] == 7", '"data | "*H[\'\u2212\']'), "#92: in the plot's text layers")
+check(isTRUE(bq$layers[[2]]$geom_params$parse) && is.expression(parse(text = bq$layers[[2]]$aes_params$label)), TRUE, "#92: the pie label is parsed")
+pie <- ggplot(data.frame(x = 1:2, y = 1:2, lab = c("data | H0", "data | H-")), aes(x, y, label = lab)) + geom_text()
+pq <- apaText(pie)
+check(list(pq$layers[[1]]$data$.apaLabel, isTRUE(pq$layers[[1]]$geom_params$parse)), list(c('"data | "*H[0]', '"data | "*H[\'\u2212\']'), TRUE), "#92: mapped pie labels")
+check(inherits(tryCatch(ggplotGrob(pq), error = function(e) e), "gtable"), TRUE, "#92: the pie labels draw")
+check(is.expression(parse(text = bq$layers[[1]]$aes_params$label)), TRUE, "#92: still parses")
+check(any(grepl("BF[0]['-']", plotFacts(bq)$plots[[1]]$text, fixed = TRUE)), TRUE, "#92: the facts keep the form the note reads")
 # panel letters on a faceted plot; JASP's "a) " before the headings goes
 fw <- ggplot(data.frame(x = 1:4, y = 1:4, f = rep(c("a) Prior", "b) Posterior"), each = 2)), aes(x, y)) + geom_point() + facet_wrap(~f, ncol = 1)
 fp <- apaPlot(fw)
