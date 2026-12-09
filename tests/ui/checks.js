@@ -636,11 +636,18 @@
 		app.show(mixed, "Mixed.jasp");
 		app.showFigures({ available: false });
 		var note = document.querySelector("#figures .figure-status");
-		expect(!!note && note.textContent === "This file has 3 plots. Coralline redraws plots as APA figures only on Linux, with JASP installed from Flathub.", "#79: the plots a file has are mentioned where figures can't be made (" + (note && note.textContent) + ")");
+		expect(!!note && note.textContent === "This file has 3 plots. Coralline redraws plots as APA figures with JASP installed: on Linux from Flathub, on Windows 0.98.8 or later, on a Mac 0.99.0 or later.", "#79: the plots a file has are mentioned where figures can't be made (" + (note && note.textContent) + ")");
 		app.show({ analyses: [{ id: 1, name: "Plots", title: "Plots", variables: [], plots: 1, tables: [] }] }, "Plots only.jasp");
 		var only = document.getElementById("plotsOnly");
-		expect(!!only && /only makes plots\. Coralline redraws plots as APA figures only on Linux, with JASP installed from Flathub\./.test(only.textContent) && !document.querySelector("#figures"),
+		expect(!!only && only.textContent.endsWith("only makes plots. Coralline redraws plots as APA figures with JASP installed: on Linux from Flathub, on Windows 0.98.8 or later, on a Mac 0.99.0 or later.") && !document.querySelector("#figures"),
 			"#79: a file of plots only says where figures are made, once (" + (only && only.textContent) + ")");
+		// the app's reason, when it gave one (a JASP too old, none found)
+		app.show(mixed, "Mixed.jasp");
+		app.showFigures({ available: false, why: "JASP 0.98.1 in C:\\JASP is too old for figures: they need JASP 0.98.8 or later on Windows." });
+		note = document.querySelector("#figures .figure-status");
+		expect(!!note && note.textContent === "This file has 3 plots. Plots aren't redrawn as APA figures on this computer: JASP 0.98.1 in C:\\JASP is too old for figures: they need JASP 0.98.8 or later on Windows.",
+			"the app's reason figures can't be made here (" + (note && note.textContent) + ")");
+		app.showFigures({ available: false });
 		app.show({ analyses: [{ id: 1, name: "Plots", title: "Plots", variables: [], tables: [] }] }, "No count.jasp");
 		app.showFigures({ available: null });
 		app.showFigures(null);

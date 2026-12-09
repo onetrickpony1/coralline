@@ -2,6 +2,7 @@ pub mod data;
 pub mod figures;
 pub mod jasp;
 mod paths;
+mod runner;
 
 #[cfg(feature = "app")]
 mod app;

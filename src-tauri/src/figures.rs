@@ -1,9 +1,9 @@
 //! Plots as APA figures: reruns a file's analyses in JASP's own R (`r/figures.R`) and reads back what it drew:
 //! one PNG per plot (returned as a data URI), its size and facts, and the rerun's results so the caller can check
-//! them against the file before trusting the pictures. Only JASP's Flatpak on Linux is supported so far; `Runner`
-//! holds what differs between systems, with stubs for Windows and macOS.
+//! them against the file before trusting the pictures. What differs between systems (where JASP is, how its R is
+//! started and stopped) is in runner.rs.
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use crate::runner::Runner;
 
 const SCRIPTS: [(&str, &str); 5] = [
     ("figures.R", include_str!("../r/figures.R")),
@@ -15,8 +15,8 @@ const SCRIPTS: [(&str, &str); 5] = [
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("JASP isn't installed on this computer in a way Coralline can use yet (on Linux it needs JASP's Flatpak)")]
-    NoJasp,
+    #[error("{0}")]
+    NoJasp(String),
     #[error("{0}")]
     Io(#[from] std::io::Error),
     #[error("{0}: {1}")]
@@ -36,9 +36,9 @@ pub fn work_dir() -> PathBuf {
     crate::jasp::cache_dir().join("figures")
 }
 
-/// Whether this computer has a JASP that Coralline can redraw plots with
-pub fn available() -> bool {
-    Runner::find().is_some()
+/// Whether this computer has a JASP that Coralline can redraw plots with, else why not
+pub fn available() -> Result<(), String> {
+    Runner::find().map(|_| ())
 }
 
 /// Noto Sans (SIL Open Font License, licence alongside in `fonts/`), cut down to Latin, Greek, Cyrillic, punctuation,
@@ -51,155 +51,11 @@ const FONTS: [(&str, &[u8]); 3] = [
     ("NotoSans-Italic.ttf", include_bytes!("../fonts/NotoSans-Italic.ttf")),
 ];
 
-/// How to start JASP's R on this computer: the program, the arguments that come before figures.R's own, and the
-/// environment R gets (on top of each run's own: `TMPDIR`, `CORALLINE_FONTS`, and `R_LIBS_USER`, `R_PROFILE_USER` and
-/// `R_ENVIRON_USER` set to a file that doesn't exist, plus empty `R_LIBS` and `R_LIBS_SITE` outside the Flatpak, so
-/// the user's own R set-up stays out). figures.R reads
-/// `CORALLINE_MODULE_LIBS` (JASP's `Modules/module_libs`) and `JASP_MODULES` (`Modules/binary_pkgs`), and finds
-/// both above R's own folder when they aren't set (r/paths.R).
-#[derive(Debug, Clone)]
-pub(crate) struct Runner {
-    program: std::ffi::OsString,
-    args: Vec<std::ffi::OsString>,
-    env: Vec<(std::ffi::OsString, std::ffi::OsString)>,
-    sandbox: Sandbox,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-enum Sandbox {
-    /// R runs as a child of Coralline (Windows, macOS): the environment is set on the process, R gets its own process
-    /// group (Unix) or no console window (Windows), and a run that takes too long is stopped with all its children.
-    None,
-    /// JASP's Flatpak (Linux): the environment goes in as `--env=` options, the work folder is shared with
-    /// `--filesystem=`, and `--die-with-parent` ends the sandbox, with every R in it, when its process is killed.
-    Flatpak { app: &'static str },
-}
-
-impl Runner {
-    /// The JASP this computer has, or None when there's none Coralline can use
-    fn find() -> Option<Runner> {
-        if cfg!(target_os = "linux") {
-            return Runner::flatpak();
-        }
-        if cfg!(windows) {
-            return Runner::windows();
-        }
-        if cfg!(target_os = "macos") {
-            return Runner::macos();
-        }
-        None
-    }
-
-    /// JASP's Flatpak, installed for the user or the whole system
-    fn flatpak() -> Option<Runner> {
-        let app = "org.jaspstats.JASP";
-        let ok = Command::new("flatpak").args(["info", app]).output().map(|o| o.status.success()).unwrap_or(false);
-        ok.then(|| Runner {
-            program: "flatpak".into(),
-            args: ["run", "--die-with-parent", "--env=LC_ALL=C.UTF-8", "--command=Rscript"].iter().map(Into::into).collect(),
-            env: Vec::new(),
-            sandbox: Sandbox::Flatpak { app },
-        })
-    }
-
-    /// JASP on Windows: not supported yet. To fill in: find JASP's folder `<J>` (the one holding JASPDesktop.exe: the
-    /// MSI's `JASP.Document\shell\open\command`, an MSIX package's install location, or a zip folder the user picks;
-    /// JASP 0.98.8 or later, whose `Modules\manifests` paths.R reads), then `program` = `<J>\R\bin\x64\Rscript.exe`
-    /// (not `R\bin\Rscript.exe`, a launcher that starts that one as a child), and `env` = `R_HOME` and `RHOME` =
-    /// `<J>\R`, `TZDIR` = `<J>\R\share\zoneinfo`, `JAGS_HOME` = `<J>\R\opt\jags\`, `JASP_MODULES` =
-    /// `<J>\Modules\binary_pkgs`, `CORALLINE_MODULE_LIBS` = `<J>\Modules\module_libs`, `JASP_VERSION` when known.
-    /// `command` already adds no console window and the user-R variables; `stop` kills the tree with taskkill (a Job
-    /// Object with kill-on-close would also cover Coralline crashing).
-    fn windows() -> Option<Runner> {
-        None
-    }
-
-    /// JASP on macOS: not supported yet. To fill in: find `JASP.app` (`/Applications`, `~/Applications`, or by its
-    /// bundle id `org.jaspstats.jasp` through `mdfind`; the newest `CFBundleVersion`), `<R>` = the canonical path of
-    /// `Contents/Frameworks/R.framework/Versions/<4.5-arm64 or 4.5-x86_64>/Resources`, then `program` =
-    /// `<R>/bin/Rscript` and `env` = `RHOME`, `R_HOME` and `JASP_R_HOME` = `<R>` (without them Rscript runs a CRAN R
-    /// or fails), `LANG` and `LC_ALL` = `en_US.UTF-8`, `TZDIR` = `<R>/share/zoneinfo`, `JAGS_HOME` =
-    /// `<R>/opt/jags/lib/JAGS/`, `JASP_MODULES` = `Contents/Modules/binary_pkgs`, `CORALLINE_MODULE_LIBS` =
-    /// `Contents/Modules/module_libs`, `JASP_VERSION` from Info.plist. `command` and `stop` already use a process group.
-    fn macos() -> Option<Runner> {
-        None
-    }
-
-    /// The command for one run: `script_args` after figures.R's path, `temp` as R's temporary folder (None: R's
-    /// default), `fonts` as the folder of `FONTS`
-    fn command(&self, work: &Path, temp: Option<&Path>, fonts: &Path, script_args: &[&std::ffi::OsStr]) -> Command {
-        let mut command = Command::new(&self.program);
-        command.args(&self.args);
-        let mut env = self.env.clone();
-        if let Some(temp) = temp {
-            env.push(("TMPDIR".into(), temp.into()));
-        }
-        env.push(("CORALLINE_FONTS".into(), fonts.into()));
-        // the user's own R set-up stays out (a CRAN R's library, ~/.Rprofile, ~/.Renviron): files that don't exist
-        let none = work.join("no-user-r");
-        for name in ["R_LIBS_USER", "R_PROFILE_USER", "R_ENVIRON_USER"] {
-            env.push((name.into(), none.clone().into()));
-        }
-        if self.sandbox == Sandbox::None {
-            for name in ["R_LIBS", "R_LIBS_SITE"] {
-                env.push((name.into(), "".into()));
-            }
-        }
-        match &self.sandbox {
-            Sandbox::Flatpak { app } => {
-                for (name, value) in &env {
-                    command.arg(env_arg(name, value));
-                }
-                command.arg(filesystem_arg(work));
-                command.arg(app);
-            }
-            Sandbox::None => {
-                command.envs(env);
-                #[cfg(unix)]
-                std::os::unix::process::CommandExt::process_group(&mut command, 0);
-                #[cfg(windows)]
-                std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-            }
-        }
-        command.args(script_args);
-        command
-    }
-
-    /// Stops a run and everything it started. Flatpak: killing its process ends the sandbox (`--die-with-parent`).
-    /// Otherwise R's process group on Unix (figures.R starts an R per module), and on Windows the whole tree with
-    /// taskkill, as Rscript.exe starts R.exe as a child that killing Rscript.exe alone leaves running.
-    fn stop(&self, child: &mut std::process::Child) {
-        if self.sandbox == Sandbox::None {
-            #[cfg(unix)]
-            if let Ok(group) = libc::pid_t::try_from(child.id()) {
-                // SAFETY: kill() with a negative pid signals that process group, the one R was put in at its start
-                unsafe { libc::kill(-group, libc::SIGKILL) };
-            }
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                let _ = Command::new("taskkill")
-                    .args(["/T", "/F", "/PID", &child.id().to_string()])
-                    .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .creation_flags(CREATE_NO_WINDOW)
-                    .status();
-            }
-        }
-        let _ = child.kill();
-        let _ = child.wait();
-    }
-}
-
-/// Windows: start a console program (Rscript.exe, taskkill) without opening a console window
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
 /// Reruns the file's analyses and draws their plots. Returns figures.json with each picture as `src` (a data
 /// URI), plus `rerun`: the rerun's results, one entry per analysis.
 pub fn render(jasp: &Path) -> Result<serde_json::Value, Error> {
     crate::jasp::read_path(jasp)?; // the same check as opening a file: a .jasp with results, else a clear message
-    let runner = Runner::find().ok_or(Error::NoJasp)?;
+    let runner = Runner::find().map_err(Error::NoJasp)?;
     render_with(jasp, &runner, &work_dir(), RUN_LIMIT)
 }
 
@@ -239,7 +95,7 @@ fn render_with(jasp: &Path, runner: &Runner, work: &Path, limit: std::time::Dura
             let skip: Vec<String> = skipped_analyses(&input).iter().map(usize::to_string).collect();
             std::fs::write(out.join("skip.txt"), skip.join("\n")).map_err(|e| Error::Work(workplace, e))
         })
-        .and_then(|()| run_r(runner, limit, work, &scripts, &fonts, &input, &log, &temp, &out));
+        .and_then(|()| run_r(runner, limit, work, &scripts, &fonts, &input, &log, &temp, &run, &out));
     // checked against the copy that was rerun, not the file as it is now: JASP may have saved it during the run
     let figures = result.and_then(|()| collect(&input, &out));
     let _ = std::fs::remove_dir_all(&out);
@@ -270,23 +126,32 @@ fn clear_leftovers(work: &Path) {
 const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 #[allow(clippy::too_many_arguments)]
-fn run_r(runner: &Runner, limit: std::time::Duration, work: &Path, scripts: &Path, fonts: &Path, input: &Path, log: &Path, temp: &Path, out: &Path) -> Result<(), Error> {
+fn run_r(runner: &Runner, limit: std::time::Duration, work: &Path, scripts: &Path, fonts: &Path, input: &Path, log: &Path, temp: &Path, run: &str, out: &Path) -> Result<(), Error> {
     let script = scripts.join("figures.R");
-    // R refuses to start with a temporary folder whose path has a space ("'R_TempDir' contains space"); then R keeps
-    // its default, inside the sandbox for the Flatpak. (R on Windows first tries the folder's short 8.3 name.)
-    let temp = if cfg!(windows) || !has_space(temp) { Some(temp) } else { None };
+    // R refuses a temporary folder whose path has a space (runner::r_temp)
+    let (temp, own_temp) = crate::runner::r_temp(temp, run);
+    let result = run_r_in(runner, limit, work, &script, fonts, input, log, temp.as_deref(), out);
+    if let Some(own) = own_temp {
+        let _ = std::fs::remove_dir_all(own);
+    }
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_r_in(runner: &Runner, limit: std::time::Duration, work: &Path, script: &Path, fonts: &Path, input: &Path, log: &Path, temp: Option<&Path>, out: &Path) -> Result<(), Error> {
     let mut command = runner.command(work, temp, fonts, &[script.as_os_str(), input.as_os_str(), out.as_os_str(), work.as_os_str()]);
     // R's messages go to a file: a pipe nobody reads while we wait could fill up and stall R
     let messages = std::fs::File::create(log).map_err(|e| Error::Work("couldn't write Coralline's work folder for figures", e))?;
     command.stdout(std::process::Stdio::null()).stderr(messages);
     let mut child = command.spawn().map_err(|e| Error::Start(runner.program.to_string_lossy().into_owned(), e))?;
+    let guard = runner.guard(&child);
     let began = std::time::Instant::now();
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
         }
         if began.elapsed() > limit {
-            runner.stop(&mut child);
+            runner.stop(&mut child, &guard);
             return Err(Error::R(format!("it took longer than {} minutes, so Coralline stopped it", limit.as_secs() / 60)));
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
@@ -307,55 +172,15 @@ fn run_r(runner: &Runner, limit: std::time::Duration, work: &Path, scripts: &Pat
     Ok(())
 }
 
-/// Whether a path has a space in it (R takes no temporary folder with one), whatever its encoding
-fn has_space(path: &Path) -> bool {
-    #[cfg(unix)]
-    return std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).contains(&b' ');
-    #[cfg(windows)]
-    return std::os::windows::ffi::OsStrExt::encode_wide(path.as_os_str()).any(|c| c == u16::from(b' '));
-    #[cfg(not(any(unix, windows)))]
-    return path.to_string_lossy().contains(' ');
-}
-
-/// An `--env=NAME=VALUE` option for Flatpak, with the value (a path) passed as bytes like `filesystem_arg`
-fn env_arg(name: &std::ffi::OsStr, value: &std::ffi::OsStr) -> std::ffi::OsString {
-    let mut arg = std::ffi::OsString::from("--env=");
-    arg.push(name);
-    arg.push("=");
-    arg.push(value);
-    arg
-}
-
-/// The `--filesystem` option that shares the work folder with JASP's sandbox. Flatpak reads anything after a `:` as
-/// a mode (`:ro`, `:create`) and takes `\` as an escape, so both are escaped; the path is passed as bytes, so a
-/// folder name that isn't UTF-8 still arrives as it is.
-fn filesystem_arg(work: &Path) -> std::ffi::OsString {
-    let mut arg = std::ffi::OsString::from("--filesystem=");
-    #[cfg(unix)]
-    {
-        use std::os::unix::ffi::{OsStrExt, OsStringExt};
-        let mut bytes = arg.into_vec();
-        for &b in work.as_os_str().as_bytes() {
-            if b == b'\\' || b == b':' {
-                bytes.push(b'\\');
-            }
-            bytes.push(b);
-        }
-        arg = std::ffi::OsString::from_vec(bytes);
-    }
-    #[cfg(not(unix))]
-    arg.push(work.to_string_lossy().replace('\\', "\\\\").replace(':', "\\:"));
-    arg
-}
-
 /// At most this many of R's last message lines are shown, each cut at `LINE_LIMIT` characters: enough for R's error,
 /// not a whole log in the window.
 const SHOWN_LINES: usize = 8;
 const LINE_LIMIT: usize = 300;
 
 /// Why a run that ended badly ended, in words: R's own error when it wrote one, else what the exit status says
-/// (a signal, or exit code 137 from Flatpak's sandbox for a killed R, usually means the computer ran out of memory).
-fn failure(code: Option<i32>, signal: Option<i32>, log: &str) -> String {
+/// (a signal, or exit code 137 from Flatpak's sandbox for a killed R, usually means the computer ran out of memory;
+/// on macOS signal 9 can also be the system refusing a program; on Windows a crash ends with an NTSTATUS code).
+pub(crate) fn failure(code: Option<i32>, signal: Option<i32>, log: &str) -> String {
     let lower = log.to_lowercase();
     let detail = messages_shown(log);
     let killed = signal == Some(9) || code == Some(137);
@@ -364,7 +189,10 @@ fn failure(code: Option<i32>, signal: Option<i32>, log: &str) -> String {
     } else if lower.contains("org.jaspstats.jasp") && lower.contains("not installed") {
         Some("JASP's Flatpak isn't installed for this user or system.".to_string())
     } else if killed {
-        Some("R was killed (signal 9), most often because the computer ran out of memory. Close other programs and try again.".to_string())
+        let mac = if cfg!(target_os = "macos") { " macOS also stops a program it won't let run: if this keeps happening, open JASP once, then try again." } else { "" };
+        Some(format!("R was killed (signal 9), most often because the computer ran out of memory. Close other programs and try again.{mac}"))
+    } else if let Some(text) = code.and_then(windows_status) {
+        Some(text)
     } else if let Some(s) = signal {
         Some(format!("R was stopped by signal {s}."))
     } else if detail.is_empty() {
@@ -380,6 +208,21 @@ fn failure(code: Option<i32>, signal: Option<i32>, log: &str) -> String {
         (Some(c), false) => format!("{c}\n{detail}"),
         (None, _) => detail,
     }
+}
+
+/// What a Windows exit code that is an NTSTATUS (a crash, not R's own exit) means, in words
+fn windows_status(code: i32) -> Option<String> {
+    let status = code as u32;
+    if status < 0xC000_0000 {
+        return None;
+    }
+    Some(match status {
+        0xC000_0017 | 0xC000_012D => "R ran out of memory. Close other programs and try again.".to_string(),
+        0xC000_0135 | 0xC000_007B => format!("Windows couldn't load a file JASP's R needs (0x{status:08X}). Reinstalling JASP may help."),
+        0xC000_0022 => format!("Windows didn't let Coralline run JASP's R (access denied, 0x{status:08X})."),
+        0xC000_013A => "R was stopped (Ctrl+C or the computer shutting down).".to_string(),
+        _ => format!("R crashed (0x{status:08X})."),
+    })
 }
 
 /// The part of R's messages worth showing: from R's last error on (or the last lines when there is none), without
@@ -1075,6 +918,10 @@ mod tests {
         assert!(super::failure(Some(2), None, locale).contains("exit code 2"), "only locale warnings count as no message");
         let alloc = super::failure(Some(1), None, "Error: cannot allocate vector of size 2.3 Gb\nExecution halted");
         assert!(alloc.starts_with("R ran out of memory") && alloc.contains("2.3 Gb"), "{alloc}");
+        assert_eq!(super::failure(Some(0xC000_0005_u32 as i32), None, ""), "R crashed (0xC0000005).");
+        assert!(super::failure(Some(0xC000_0135_u32 as i32), None, "").contains("couldn't load a file"));
+        assert!(super::failure(Some(0xC000_0017_u32 as i32), None, "").starts_with("R ran out of memory"));
+        assert!(super::failure(Some(0xC000_0022_u32 as i32), None, "").contains("access denied"));
         let missing = super::failure(Some(1), None, "error: app/org.jaspstats.JASP/x86_64/master not installed");
         assert!(missing.contains("isn't installed"), "{missing}");
         // a huge log: only the end from R's last error, a few short lines
@@ -1092,7 +939,7 @@ mod tests {
     #[test]
     fn the_sandbox_gets_the_work_folder_whatever_its_name() {
         use std::os::unix::ffi::{OsStrExt, OsStringExt};
-        let arg = |p: &[u8]| super::filesystem_arg(std::path::Path::new(std::ffi::OsStr::from_bytes(p))).into_vec();
+        let arg = |p: &[u8]| crate::runner::filesystem_arg(std::path::Path::new(std::ffi::OsStr::from_bytes(p))).into_vec();
         assert_eq!(arg(b"/home/a b/.cache/coralline"), b"--filesystem=/home/a b/.cache/coralline");
         assert_eq!(arg(b"/tmp/c:ache/x"), b"--filesystem=/tmp/c\\:ache/x");
         assert_eq!(arg(b"/tmp/back\\slash"), b"--filesystem=/tmp/back\\\\slash");
@@ -1225,13 +1072,13 @@ mod tests {
     /// folder, the work folder)
     #[cfg(unix)]
     fn fake_run(name: &str, script: &str, jasp_v: i64) -> (Result<serde_json::Value, super::Error>, std::path::PathBuf) {
-        let flatpak = super::Sandbox::Flatpak { app: "org.jaspstats.JASP" };
+        let flatpak = crate::runner::Sandbox::Flatpak { app: "org.jaspstats.JASP" };
         fake_run_with(name, &format!("while [ \"${{1#--}}\" != \"$1\" ]; do shift; done; shift; input=\"$2\"; out=\"$3\"\n{script}"), jasp_v, flatpak, "c:ache 'é\\x", super::RUN_LIMIT)
     }
 
     /// `fake_run` with the script started directly (`sandbox`), in a work folder of the given name, with a time limit
     #[cfg(unix)]
-    fn fake_run_with(name: &str, script: &str, jasp_v: i64, sandbox: super::Sandbox, work: &str, limit: std::time::Duration) -> (Result<serde_json::Value, super::Error>, std::path::PathBuf) {
+    fn fake_run_with(name: &str, script: &str, jasp_v: i64, sandbox: crate::runner::Sandbox, work: &str, limit: std::time::Duration) -> (Result<serde_json::Value, super::Error>, std::path::PathBuf) {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("coralline-fake-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1242,7 +1089,7 @@ mod tests {
         let fake = dir.join("fake-r.sh");
         std::fs::write(&fake, format!("#!/bin/sh\ninput=\"$2\"; out=\"$3\"; jasp='{}'\n{script}\n", jasp.display())).unwrap();
         std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let runner = super::Runner { program: fake.into(), args: Vec::new(), env: vec![("CORALLINE_TEST".into(), "ħ".into())], sandbox };
+        let runner = crate::runner::Runner { program: fake.into(), args: Vec::new(), env: vec![("CORALLINE_TEST".into(), "ħ".into())], sandbox };
         let result = super::render_with(&jasp, &runner, &work, limit);
         (result, dir)
     }
@@ -1258,19 +1105,19 @@ case "$TMPDIR" in "$4"/tmp-*) ;; *) exit 12;; esac
 [ "$CORALLINE_TEST" = "ħ" ] || exit 15
 [ "$R_LIBS_USER" = "$4/no-user-r" ] && [ "$R_PROFILE_USER" = "$4/no-user-r" ] && [ "$R_ENVIRON_USER" = "$4/no-user-r" ] || exit 19
 [ -z "$R_LIBS" ] && [ "${R_LIBS_SITE-unset}" = "" ] || exit 20"#;
-        let (result, dir) = fake_run_with("direct", &format!("{check}\n{WRITE_RESULTS}"), 1, super::Sandbox::None, "cache-ċ", super::RUN_LIMIT);
+        let (result, dir) = fake_run_with("direct", &format!("{check}\n{WRITE_RESULTS}"), 1, crate::runner::Sandbox::None, "cache-ċ", super::RUN_LIMIT);
         std::fs::remove_dir_all(dir).unwrap();
         assert!(result.is_ok(), "{:?}", result.err().map(|e| e.to_string()));
         // a work folder with a space: R would refuse it as its temporary folder, so it keeps its own
         let check = r#"case "$TMPDIR" in "$4"/*) exit 16;; esac"#;
-        let (result, dir) = fake_run_with("space", &format!("{check}\n{WRITE_RESULTS}"), 1, super::Sandbox::None, "my cache", super::RUN_LIMIT);
+        let (result, dir) = fake_run_with("space", &format!("{check}\n{WRITE_RESULTS}"), 1, crate::runner::Sandbox::None, "my cache", super::RUN_LIMIT);
         std::fs::remove_dir_all(dir).unwrap();
         assert!(result.is_ok(), "{:?}", result.err().map(|e| e.to_string()));
         // the Flatpak gets them as options (and no TMPDIR in a folder with a space)
         let check = r#"for a in "$@"; do case "$a" in --env=TMPDIR=*) exit 17;; esac; done
 case "$*" in *--env=CORALLINE_TEST=ħ*--env=CORALLINE_FONTS=*--filesystem=*org.jaspstats.JASP*) ;; *) exit 18;; esac
 while [ "${1#--}" != "$1" ]; do shift; done; shift; input="$2"; out="$3""#;
-        let flatpak = super::Sandbox::Flatpak { app: "org.jaspstats.JASP" };
+        let flatpak = crate::runner::Sandbox::Flatpak { app: "org.jaspstats.JASP" };
         let (result, dir) = fake_run_with("flatpak-env", &format!("{check}\n{WRITE_RESULTS}"), 1, flatpak, "my cache", super::RUN_LIMIT);
         std::fs::remove_dir_all(dir).unwrap();
         assert!(result.is_ok(), "{:?}", result.err().map(|e| e.to_string()));
@@ -1281,7 +1128,7 @@ while [ "${1#--}" != "$1" ]; do shift; done; shift; input="$2"; out="$3""#;
     fn a_run_that_takes_too_long_is_stopped_with_everything_it_started() {
         // R per module: figures.R starts more R sessions, which must stop with it
         let script = r#"sleep 120 & echo $! > "$4/child.pid"; sleep 120"#;
-        let (result, dir) = fake_run_with("limit", script, 1, super::Sandbox::None, "work", std::time::Duration::from_secs(1));
+        let (result, dir) = fake_run_with("limit", script, 1, crate::runner::Sandbox::None, "work", std::time::Duration::from_secs(1));
         let error = result.unwrap_err().to_string();
         assert!(error.contains("took longer"), "{error}");
         let pid: libc::pid_t = std::fs::read_to_string(dir.join("work/child.pid")).unwrap().trim().parse().unwrap();

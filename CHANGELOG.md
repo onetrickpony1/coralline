@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Features
+- **Figures on Windows and Mac.** With JASP 0.98.8 or later on Windows (installed with its installer or unpacked into Program Files; from the Microsoft Store only if Windows lets other programs run its R) or JASP 0.99.0 or later on a Mac (in Applications), plots are redrawn as APA figures there too, as on Linux. Where figures can't be made, the window says why: no JASP found, a JASP too old, or a JASP whose R the system won't let Coralline run. A rerun that takes too long is stopped with everything JASP's R started, and on Windows closing Coralline stops it too.
 - **Open With for .jasp files on every system.** On Linux the file manager offers Coralline for `.jasp` files (with JASP's own file type, so both apps are listed). On Windows, right-click a `.jasp` file and choose **Open with › Coralline**; JASP stays the app a double-click opens. On a Mac, **Open With** in Finder and dropping a file on the Dock icon open it in Coralline, also when Coralline is already open. Uninstalling removes all of it.
 - **Uninstall.** `install.sh --uninstall` and `install.ps1 -Uninstall` remove Coralline with its menu entries, settings and work files, and on Windows Coralline is listed in **Settings › Apps** with an **Uninstall** button. The README lists every folder Coralline writes to.
 - **A Coralline app on the Mac.** The installer puts **Coralline** in the Applications folder of your home folder, so it opens from Finder, Launchpad and Spotlight instead of only from Terminal.

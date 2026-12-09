@@ -71,6 +71,14 @@ function Remove-Coralline {
 			Write-Host "Removed $path"
 		}
 	}
+	# R's temporary folders for users whose folder names have a space (figures, src-tauri/src/runner.rs), shared by
+	# every user of the computer: only what is left of this user's
+	$rtmp = Join-Path $env:ProgramData 'coralline-tmp'
+	if (Test-Path -LiteralPath $rtmp) {
+		Get-ChildItem -LiteralPath $rtmp -Directory -ErrorAction SilentlyContinue | Where-Object { (Get-Acl -LiteralPath $_.FullName -ErrorAction SilentlyContinue).Owner -eq [Security.Principal.WindowsIdentity]::GetCurrent().Name } |
+			Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
+		Remove-Item -LiteralPath $rtmp -ErrorAction SilentlyContinue   # only if nothing else is in it
+	}
 	Update-UserPath -remove $folder
 	$entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline'
 	# The shared .jasp keys the installer had to create (recorded in the uninstall entry), read before it goes
