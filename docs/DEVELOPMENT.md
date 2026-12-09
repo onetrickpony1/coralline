@@ -17,9 +17,21 @@ Figures need Linux and JASP from [Flathub](https://flathub.org/apps/org.jaspstat
 
 ```sh
 cd src-tauri/r
-flatpak run --command=Rscript --filesystem="$PWD" org.jaspstats.JASP test-apastyle.R
+flatpak run --command=Rscript --filesystem="$(dirname "$PWD")" org.jaspstats.JASP test-apastyle.R
 flatpak run --command=Rscript --filesystem="$PWD" org.jaspstats.JASP test-engine.R
 flatpak run --command=Rscript --filesystem="$PWD" org.jaspstats.JASP test-readjasp.R
+flatpak run --command=Rscript --filesystem="$PWD" org.jaspstats.JASP test-paths.R
+```
+
+(test-apastyle.R also reads `src-tauri/fonts`.) `test-paths.R` checks where the scripts find JASP's packages, on made-up Flatpak, Windows and macOS layouts and on unpacked JASP installers when they are there (see the file's top). The scripts find JASP's modules above R's own folder (`paths.R`), so on another system any JASP's `Rscript` run from `src-tauri/r` works too; `CORALLINE_MODULE_LIBS` and `JASP_MODULES` point them elsewhere.
+
+On Windows and macOS JASP has Liberation Sans, the figures' font, only inside its R package fontLiberation, which `apaUseFonts` registers. `src-tauri/fonts` holds Noto Sans 2.015 (SIL Open Font License, licence alongside), built into the program to draw the few characters Liberation Sans lacks there, cut down with fontTools to what a figure can need:
+
+```sh
+for s in Regular Bold Italic; do
+  pyftsubset /usr/share/fonts/noto/NotoSans-$s.ttf --output-file=src-tauri/fonts/NotoSans-$s.ttf \
+    --unicodes="U+0020-007E,U+00A0-024F,U+0370-03FF,U+0400-04FF,U+1E00-1EFF,U+2000-206F,U+2070-209F,U+20A0-20CF,U+2100-214F,U+2150-218F,U+2190-21FF,U+2200-22FF,U+2300-23FF,U+25A0-25FF,U+FFFD"
+done
 ```
 
 The corpus check runs every table in JASP's Data Library through the copier and checks it: no crashes, every number of JASP's in the copy, APA *p* values, no exponents outside Bayes factors, every column headed, *N* from the tables matching *N* from the data.
@@ -76,7 +88,7 @@ CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull requ
 - shellcheck on `install.sh`, `install.command` and `tools/check-release.sh`, and PSScriptAnalyzer on `install.ps1`;
 - `install.sh` and `install.ps1` install the latest release on a clean runner and uninstall it again, checking that nothing is left and that the Windows user PATH comes back unchanged.
 
-Not in CI: the R tests (`test-apastyle.R`, `test-engine.R`, `test-readjasp.R`) need JASP's own R from Flathub, which is too heavy for every push, so run them by hand when you change `src-tauri/r/`. The release builds (`--release` for the four targets) only run when a tag is pushed; if one fails, the release stays a draft.
+Not in CI: the R tests (`test-apastyle.R`, `test-engine.R`, `test-readjasp.R`, `test-paths.R`) need JASP's own R from Flathub, which is too heavy for every push, so run them by hand when you change `src-tauri/r/`. The release builds (`--release` for the four targets) only run when a tag is pushed; if one fails, the release stays a draft.
 
 ## Releases
 

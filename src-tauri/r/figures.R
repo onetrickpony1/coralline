@@ -84,6 +84,7 @@ suppressPackageStartupMessages({ library(jaspTools); library(jaspBase); library(
 if (!jaspTools:::.isSetupComplete()) suppressMessages(setupJaspTools(installJaspModules = FALSE, installJaspCorePkgs = FALSE, quiet = TRUE))
 suppressMessages({ setPkgOption("module.dirs", jaspModuleDirs(libs, modulesRoot)); setPkgOption("reinstall.modules", FALSE) })
 oldwd <- setwd(here); source("readjasp.R"); source("apastyle.R"); setwd(oldwd)
+apaUseFonts(Sys.getenv("CORALLINE_FONTS"))   # Liberation Sans and Noto Sans where the system lacks them
 source(file.path(here, "engine.R"))   # what JASP's engine provides: globals, name encoding, decoding, drawing
 
 pt <- 10; portraitw <- 451 / 72; landscapew <- 9; portraith <- 8; landscapeh <- 451 / 72; dpi <- 300; k <- 5 / (530 / 72)   # one scale: a 530 px JASP plot becomes 5 in, its text 10 pt

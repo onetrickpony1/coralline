@@ -2,6 +2,32 @@ apaScaleK <- 5 / (530 / 72)   # how much figures.R shrinks every plot (a 530 px 
 apaVariables <- character()   # the data's column names, set by figures.R: title case leaves them as they are
 # APA 7 touches on a finished JASP plot (ggplot or jaspGraphsPlot), applied after the rerun.
 apaFamily <- "Liberation Sans"
+# Fonts for computers without Liberation Sans (Windows and macOS, where JASP brings it only inside its R package
+# fontLiberation) and Noto Sans (which Coralline ships, cut down, SIL OFL: src-tauri/fonts; `dir` holds
+# NotoSans-{Regular,Bold,Italic}.ttf). A family is registered only when the system has no font of that name, so an
+# installed copy always wins (JASP's Flatpak has both, and keeps its output). When Liberation Sans had to be
+# registered, the system's fallback for the few characters it lacks (subscript minus, superscript zero) would differ
+# from computer to computer, so Noto Sans, when it has them, draws them instead (apaBundledFallback, plotGlyphs).
+apaBundledFallback <- NA_character_
+# (`installed` and `as`, the names to register them under, let a test register them on a system that has them)
+apaUseFonts <- function(dir, installed = NULL, as = c("Liberation Sans", "Noto Sans"),
+  liberation = system.file("fonts", "liberation-fonts", package = "fontLiberation")) {
+  if (is.null(installed)) installed <- tryCatch(unique(c(systemfonts::system_fonts()$family, systemfonts::registry_fonts()$family)),
+    error = function(e) character())
+  noto <- if (is.character(dir) && length(dir) == 1 && nzchar(dir)) dir else ""
+  faces <- list(file.path(liberation, paste0("LiberationSans", c("-Regular", "-Bold", "-Italic", "-BoldItalic"), ".ttf")),
+    file.path(noto, paste0("NotoSans", c("-Regular", "-Bold", "-Italic", "-Bold"), ".ttf")))
+  added <- character()
+  for (i in 1:2) {
+    f <- faces[[i]]
+    if (as[i] %in% installed || !all(file.exists(f))) next
+    ok <- tryCatch({ systemfonts::register_font(as[i], plain = f[1], bold = f[2], italic = f[3], bolditalic = f[4]); TRUE },
+      error = function(e) FALSE)
+    if (ok) added <- c(added, as[i])
+  }
+  if (as[1] %in% added && (as[2] %in% added || as[2] %in% installed)) assign("apaBundledFallback", as[2], envir = globalenv())
+  invisible(added)
+}
 minorWords <- c("a","an","and","as","at","but","by","for","if","in","nor","of","off","on","or","per","so","the","to","up","via","vs.","vs","yet")
 # Math functions keep their lower case in titles: "log(Income Level)", plotmath sin^-1 * sqrt(x)
 mathFunctions <- c("sin", "cos", "tan", "asin", "acos", "atan", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh",
@@ -293,6 +319,10 @@ plotGlyphs <- function(p, fallback = systemfonts::font_fallback, fonts = systemf
   gi <- tryCatch(systemfonts::glyph_info(ch, family = apaFamily), error = function(e) NULL)
   if (is.null(gi) || !any(gi$index == 0)) return(none)
   miss <- unique(gi$glyph[gi$index == 0])
+  if (!is.na(apaBundledFallback)) {
+    bundled <- tryCatch(systemfonts::glyph_info(miss, family = apaBundledFallback), error = function(e) NULL)
+    if (!is.null(bundled) && all(bundled$index != 0)) return(list(family = apaBundledFallback, missing = miss, found = TRUE))
+  }
   fb <- tryCatch(fallback(paste(miss, collapse = ""), family = apaFamily)$path, error = function(e) NA_character_)
   installed <- tryCatch(fonts(), error = function(e) NULL)
   fam <- if (is.null(installed)) NA_character_ else installed$family[match(fb, installed$path)]

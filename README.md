@@ -138,3 +138,5 @@ To see a file's tables as JSON instead: `coralline --json results.jasp`. On Wind
 ## License
 
 AGPL-3.0-or-later, because the table code comes from JASP, which is AGPL-3.0. See [LICENSE](LICENSE).
+
+The fonts are under the SIL Open Font License 1.1: Inter in the window (`ui/fonts`), and Noto Sans, for some characters in the figures (`src-tauri/fonts`), each with its licence alongside.
