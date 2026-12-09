@@ -90,6 +90,10 @@
 - **Correlation plots no longer say their straight line is a smoothed (loess) fit.** The note now says it is the least-squares regression line. The Scatter plots section's smoother setting only describes the scatter plots.
 - **Mixed-model notes give both levels of the data**: N = 130 participants (260 observations), as APA asks for multilevel data (6.43), in tables and figures. The groups are named after the model's grouping factor: participants for a factor such as Subject or ID, the factor's own word for common ones such as school, class, child or item (N = 40 schools, N = 12 children), and groups otherwise.
 - **Figure titles no longer say "Mean" twice** for variables whose name already says it (Average Pleasantness, mean_rt), and words such as "up" in a title are capitalised (Slant Up).
+- **Reloading a big file is about five times faster.** When JASP saves (or you press Ctrl+R), Coralline only rebuilds the tables of analyses that changed; the others keep their APA version. Figures are no longer built again every time the tables are drawn, and their pictures are only fingerprinted when a copy needs it.
+- **Searching and Copy all no longer stall on files with hundreds of tables.** Cards shown again by a search start their animation together, and Copy all saves your copy marks and redraws the progress once instead of once per table.
+- **Reading a file whose analyses use the same variables is faster:** each count of the data is made once.
+- **Clicks no longer get slower over a long session.** Every redraw of the cards (each reload) left a listener for its card menus behind, which kept the old cards in memory.
 
 ## 0.3.0 - 2026-11-23
 

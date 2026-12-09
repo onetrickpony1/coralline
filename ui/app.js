@@ -191,9 +191,20 @@
 		return { clean: clean, fill: fill, cleanData: cleanData };
 	})();
 
-	// HTML for the clipboard: the builder's markup, cleaned again so nothing from the file reaches Word
-	function clipboardHTML(html) {
-		return apaClipboardHTML(markup.clean(html, "page"));
+	// HTML for the clipboard: the builder's markup, cleaned again so nothing from the file reaches Word. A table or
+	// figure, or several joined by `between` (Copy all), each cleaned once per APA version. Each part is
+	// whole (it closes every tag it opens), so cleaning the parts gives what cleaning them joined gives.
+	const cleanCopies = new WeakMap();
+	function clipboardOf(apas, between) {
+		const parts = apas.map(function (apa) {
+			let clean = cleanCopies.get(apa);
+			if (clean === undefined) {
+				clean = markup.clean(apa.html, "page");
+				cleanCopies.set(apa, clean);
+			}
+			return clean;
+		});
+		return apaClipboardHTML(parts.join(between === undefined ? "" : markup.clean(between, "page")));
 	}
 
 	// ---- Building the APA tables ----
@@ -294,27 +305,58 @@
 	}
 
 	// A short fingerprint of a table's copy, without its number: tells whether Coralline's APA version changed
-	function contentHash(item) { return hashText(item.apa.text.split("\n").slice(1).join("\n")); }
+	// (kept per APA version: copy marks, the filters and the progress ask for it often)
+	const contentHashes = new WeakMap();
+	function contentHash(item) {
+		let h = contentHashes.get(item.apa);
+		if (h === undefined) {
+			h = hashText(item.apa.text.split("\n").slice(1).join("\n"));
+			contentHashes.set(item.apa, h);
+		}
+		return h;
+	}
 	// A fingerprint of JASP's own values for the table or figure: tells whether JASP's results changed since a copy.
 	// Coralline's output can change with an app update while JASP's values stay the same. Taken from the values as
 	// they came, before markup.cleanData (see rawHashes), so a change in the cleaning isn't taken for one in JASP.
 	function jaspHash(item) {
 		if (item.jaspHash === undefined)
-			item.jaspHash = hashText(stableJSON(item.source || null));
+			item.jaspHash = sourceHash(item.source || null);
 		return item.jaspHash;
 	}
 	// The fingerprints of JASP's values per table and figure object of a file or figures run, made before cleaning
 	const rawHashes = new WeakMap();
 	function tableSource(t) { return { title: t.title, subtitle: t.subtitle, schema: t.schema, data: t.data, footnotes: t.footnotes }; }
 	function figureSource(fig) { return { title: fig.title, picture: fig.original || null }; }
-	function hashRaw(objects, source) {
+	// and each table's whole raw text, which tells whether its APA version can be kept from the last render
+	const rawTexts = new WeakMap();
+	function hashRaw(objects, source, keepText) {
 		for (const o of objects)
-			if (o && typeof o === "object" && !rawHashes.has(o))
+			if (o && typeof o === "object" && !rawHashes.has(o)) {
 				rawHashes.set(o, hashText(stableJSON(source(o))));
+				if (keepText)
+					rawTexts.set(o, stableJSON(o));
+			}
 	}
-	// A figures run, fingerprinted and then cleaned
+	// A figure's values are fingerprinted only when asked for (a copy mark), from a copy kept before cleaning: the
+	// pictures are large, and most figures are never copied
+	const sourceHashes = new WeakMap();
+	function sourceHash(source) {
+		if (!source || typeof source !== "object")
+			return hashText(stableJSON(source));
+		let h = sourceHashes.get(source);
+		if (h === undefined) {
+			h = hashText(stableJSON(source));
+			sourceHashes.set(source, h);
+		}
+		return h;
+	}
+	const rawFigures = new WeakMap();
+	// A figures run, its values kept as they came and then cleaned
 	function figuresData(data) {
-		hashRaw(data && Array.isArray(data.figures) ? data.figures : [], figureSource);
+		const kept = function (v) { return v && typeof v === "object" ? JSON.parse(stableJSON(v)) : v; };  // strings can't change
+		for (const fig of data && Array.isArray(data.figures) ? data.figures : [])
+			if (fig && typeof fig === "object" && !rawFigures.has(fig))
+				rawFigures.set(fig, figureSource({ title: kept(fig.title), original: kept(fig.original) }));
 		return markup.cleanData(data);
 	}
 
@@ -360,23 +402,36 @@
 	// the whole file, from the first number set for this file, skipping tables left out of the report.
 	function build(file, firstNumber) {
 		for (const analysis of file.analyses || [])
-			hashRaw(analysis && Array.isArray(analysis.tables) ? analysis.tables : [], tableSource);
+			hashRaw(analysis && Array.isArray(analysis.tables) ? analysis.tables : [], tableSource, true);
 		markup.cleanData(file);
 		const prefs = fileSettings();
 		let number = (firstNumber || prefs.start) - 1;
 		const seen = {};
 		const keys = tableKeys(file);
-		return file.analyses.map(function (analysis, a) {
+		const memo = new Map();
+		const result = file.analyses.map(function (analysis, a) {
 			const tables = analysis.tables || [];
 			const entries = tables.map(function (t, i) { return { t: t, i: i }; }).filter(function (e) { return e.t; });
-			const models = entries.map(function (e) { return usable(e.t) ? new JASPWidgets.table(e.t) : null; });
-			const plain = models.map(function (m) { return m ? plainTable(m) : null; });
+			// The APA tables of an analysis whose tables and data N are as in the last render are the same: they are
+			// kept, keyed by the table's place and number (a reload after JASP saved changes only what changed)
+			const same = entries.map(function (e) { return rawTexts.get(e.t) || ""; }).join("\u0000") + "\u0000"
+				+ stableJSON(analysis.sampleSize === undefined ? null : analysis.sampleSize) + "\u0000" + stableJSON(analysis.variables === undefined ? null : analysis.variables);
+			const before = apaMemo.get(same);
+			const built = memo.get(same) || new Map();  // (analyses with the same tables share one)
+			memo.set(same, built);
+			let models = null, plain = null;
+			const model = function (j) {
+				if (!models) {
+					models = entries.map(function (e) { return usable(e.t) ? new JASPWidgets.table(e.t) : null; });
+					plain = models.map(function (m) { return m ? plainTable(m) : null; });
+				}
+				return models[j];
+			};
 			const items = entries.map(function (entry, j) {
 				const key = keys[a][entry.i];
 				const rawTitle = _apaPlain(entry.t.title || "");
 				const item = { key: key, number: null, title: rawTitle || "Untitled table", rawTitle: rawTitle };
-				const model = models[j];
-				if (!model) {
+				if (!usable(entry.t)) {
 					// JASP shows these, but there is nothing to turn into an APA table
 					const message = entry.t.error && entry.t.error.errorMessage ? _apaPlain(entry.t.error.errorMessage) : "";
 					item.jasp = entry.t.status === "error" ? "error" : "empty";   // JASP's own state: shown calmly, not as our error
@@ -389,21 +444,28 @@
 				item.left = prefs.out.indexOf(key) !== -1 || (item.check && prefs.in.indexOf(key) === -1);
 				if (!item.left)
 					item.number = ++number;
-				item.model = model;
-				item.plain = plain[j];
+				// JASP's table as a model and as JASP shows it, made only when asked for (tests/corpus) or built
+				Object.defineProperty(item, "model", { enumerable: true, get: function () { return model(j); } });
+				Object.defineProperty(item, "plain", { enumerable: true, get: function () { model(j); return plain[j]; } });
 				item.source = tableSource(entry.t);
 				item.jaspHash = rawHashes.get(entry.t);
+				const place = j + "|" + (item.number || "");
 				try {
-					item.apa = buildAPATable(apaRenderTable(model), {
-						title: model.get("title"),
-						subtitle: model.get("subtitle"),
-						footnotes: model.get("footnotes"),
-						otherTables: plain.map(function (table, k) { return table && k !== j ? { table: table, title: models[k].get("title") } : null; })
-							.filter(Boolean),
-						dataSampleSize: analysis.sampleSize,  // counted from the saved data, used when the tables don't say
-						variableNames: analysis.variables,    // lets the first column be headed "Variable" when it lists them
-						shownTable: plain[j]                  // the table as JASP shows it, so the change list includes decimals
-					}, item.number || "");
+					item.apa = before && before.get(place);
+					if (!item.apa) {
+						const m = model(j);
+						item.apa = buildAPATable(apaRenderTable(m), {
+							title: m.get("title"),
+							subtitle: m.get("subtitle"),
+							footnotes: m.get("footnotes"),
+							otherTables: plain.map(function (table, k) { return table && k !== j ? { table: table, title: models[k].get("title") } : null; })
+								.filter(Boolean),
+							dataSampleSize: analysis.sampleSize,  // counted from the saved data, used when the tables don't say
+							variableNames: analysis.variables,    // lets the first column be headed "Variable" when it lists them
+							shownTable: plain[j]                  // the table as JASP shows it, so the change list includes decimals
+						}, item.number || "");
+					}
+					built.set(place, item.apa);
 					item.title = tidyTitle(item.apa, item.title);
 				} catch (e) {
 					item.error = String(e && e.message || e);
@@ -417,7 +479,11 @@
 				title += " (" + seen[title] + ")";
 			return { title: title, name: analysis.name, sampleSize: analysis.sampleSize, variables: analysis.variables || [], items: items, plotsOnly: items.length === 0 };
 		});
+		apaMemo = memo;
+		return result;
 	}
+	// The APA tables of the last render, by analysis (see build)
+	let apaMemo = new Map();
 
 	// ---- Small helpers ----
 
@@ -468,14 +534,26 @@
 		setTimeout(finish, 240);  // if no animation runs
 	}
 	function isShown(node) { return !node.hidden && !node.classList.contains("leaving"); }
-	// Plays a one-off animation class again, even if it is already set
+	// Plays a one-off animation class again, even if it is already set. The class comes back in a batch (before the
+	// next frame), so restarting many (cards shown again by the search, Copy all's marks) takes one layout, not one each.
+	let replays = null;
 	function replay(node, cls) {
 		if (state.reduced)
 			return;
 		node.classList.remove(cls);
-		void node.offsetWidth;
-		node.classList.add(cls);
-		node.addEventListener("animationend", function (e) { if (e.target === node) node.classList.remove(cls); }, { once: true });
+		if (!replays) {
+			replays = [];
+			queueMicrotask(function () {
+				const batch = replays;
+				replays = null;
+				void document.body.offsetWidth;  // the removal takes effect, so the animation starts again
+				for (const [n, c] of batch) {
+					n.classList.add(c);
+					n.addEventListener("animationend", function (e) { if (e.target === n) n.classList.remove(c); }, { once: true });
+				}
+			});
+		}
+		replays.push([node, cls]);
 	}
 
 	function svgIcon(paths) {
@@ -878,6 +956,18 @@
 			+ (stale > 0 ? " " + plural(stale, "copied table has", "copied tables have") + " a new number: copy " + (stale === 1 ? "it" : "them") + " again." : ""));
 	}
 
+	// A click outside an open card menu closes it. One listener for all cards: one per card would pile up with every
+	// render (a reload when JASP saves), each keeping its old card alive.
+	const openCardMenus = new Set();
+	document.addEventListener("pointerdown", function (e) {
+		for (const menu of Array.from(openCardMenus)) {
+			if (!menu.isConnected)
+				openCardMenus.delete(menu);
+			else
+				menu.closeFrom(e.target);
+		}
+	});
+
 	function card(item, id) {
 		const numberText = item.number ? "Table " + item.number : item.failed ? (item.jasp === "error" ? "Not computed in JASP" : "Empty in JASP") : item.error ? "Not converted" : "Not in report";
 		const head = el("header", { class: "card-head" }, [
@@ -915,10 +1005,18 @@
 		const cardMenu = el("div", { class: "card-menu glass", role: "group", "aria-label": "More for " + numberText }, [textItem, leaveItem]);
 		cardMenu.hidden = true;
 		const toggleCardMenu = function (open) {
-			if (open)
+			if (open) {
 				reveal(cardMenu);
-			else
+				openCardMenus.add(cardMenu);
+				cardMenu.closeFrom = function (target) {
+					if (isShown(cardMenu) && !cardMenu.contains(target) && target.closest(".card-more") !== moreButton)
+						toggleCardMenu(false);
+				};
+			}
+			else {
 				conceal(cardMenu);
+				openCardMenus.delete(cardMenu);
+			}
 			moreButton.setAttribute("aria-expanded", String(open));
 			if (open)
 				textItem.focus();
@@ -926,7 +1024,6 @@
 		moreButton.addEventListener("click", function () { toggleCardMenu(!isShown(cardMenu)); });
 		cardMenu.addEventListener("keydown", function (e) { if (e.key === "Escape") { e.stopPropagation(); toggleCardMenu(false); moreButton.focus(); } });
 		cardMenu.addEventListener("focusout", function (e) { if (!cardMenu.contains(e.relatedTarget) && e.relatedTarget !== moreButton) toggleCardMenu(false); });
-		document.addEventListener("pointerdown", function (e) { if (isShown(cardMenu) && !cardMenu.contains(e.target) && e.target.closest(".card-more") !== moreButton) toggleCardMenu(false); });
 		textItem.addEventListener("click", function () { toggleCardMenu(false); copyItem(item, true); });
 		leaveItem.addEventListener("click", function () { toggleCardMenu(false); setLeftOut(item, true); });
 		head.appendChild(el("div", { class: "actions" }, [changesButton, el("div", { class: "card-more-wrap" }, [moreButton, cardMenu]), button]));
@@ -1666,6 +1763,31 @@
 		return level !== undefined ? { n: groups[level] } : analysis.sampleSize;
 	}
 
+	// buildAPAFigure for a figure, kept until what it is built from changes: the figure (its run), its number, what
+	// the opened file says about its analysis, and the other figures' titles (`more`). Renders of the tables (a
+	// reload, a table left out) draw the figures again, and each figure is built twice (see figureItems).
+	const figuresBuilt = new WeakMap();
+	function figureBuilt(fig, data, number, more) {
+		const info = figureInfo(fig, data);
+		const asked = stableJSON([number, info.analysisName, info.variables, info.dataSampleSize === undefined ? null : info.dataSampleSize, more]);
+		const kept = figuresBuilt.get(fig) || {};
+		const pass = more ? "final" : "alone";
+		const got = kept[pass];
+		if (got && got.data === data && got.asked === asked) {
+			if (got.error)
+				throw got.error;
+			return got.apa;
+		}
+		const now = { data: data, asked: asked };
+		try { now.apa = buildAPAFigure(more ? Object.assign(info, more) : info, number); }
+		catch (e) { now.error = e; }
+		kept[pass] = now;
+		figuresBuilt.set(fig, kept);
+		if (now.error)
+			throw now.error;
+		return now.apa;
+	}
+
 	function figureItems() {
 		const data = figures.data;
 		if (!data || !state.file)
@@ -1678,7 +1800,7 @@
 		// each of them (sameTitle), not only the later one
 		const norm = function (t) { return String(t || "").trim().replace(/[\s.,;:!?]+$/, "").toLowerCase(); };
 		const alone = shown.map(function (fig, k) {
-			try { return { number: k + 1, title: buildAPAFigure(figureInfo(fig, data), k + 1).title || "", containers: fig.containerTitles || [] }; }
+			try { return { number: k + 1, title: figureBuilt(fig, data, k + 1, null).title || "", containers: fig.containerTitles || [] }; }
 			catch (e) { return { number: k + 1, title: "", containers: [] }; }
 		});
 		return shown.map(function (fig, k) {
@@ -1686,9 +1808,9 @@
 			// Keyed like tables, by the analysis's id and the plot's name, so a copy mark stays on its figure
 			const analysis = (state.file.analyses || [])[fig.analysis - 1];
 			const key = uniqueKey(used, "f" + (analysis ? analysis.id ?? fig.analysis : fig.analysis) + "-" + (fig.name || k));
-			const item = { key: key, fig: fig, number: ++number, redrawn: !!(fig.trusted && fig.src), source: figureSource(fig), jaspHash: rawHashes.get(fig) };
+			const item = { key: key, fig: fig, number: ++number, redrawn: !!(fig.trusted && fig.src), source: rawFigures.get(fig) || figureSource(fig) };
 			try {
-				item.apa = buildAPAFigure(Object.assign(figureInfo(fig, data), { earlierTitles: earlier.slice(), sameTitle: sameTitle }), item.number);
+				item.apa = figureBuilt(fig, data, item.number, { earlierTitles: earlier.slice(), sameTitle: sameTitle });
 				earlier.push({ number: item.number, title: item.apa.title || "", containers: fig.containerTitles || [] });
 				// the title for the list and card head, without the to-do placeholders the figure itself carries
 				item.title = _apaPlain(item.apa.title || "") || "Untitled figure";
@@ -1752,7 +1874,7 @@
 		// C copies the figure, T its text only (title, note and to-dos, without the picture)
 		item.copyFigure = function (asText) {
 			setCurrent(id);
-			copyRaw(asText ? null : clipboardHTML(item.apa.html), item.apa.text).then(function () {
+			copyRaw(asText ? null : clipboardOf([item.apa]), item.apa.text).then(function () {
 				markCopied(item);
 				if (!asText) {
 					swapLabel(button, [tick(), "Copied"], function () { button.classList.remove("primary"); button.classList.add("done"); });
@@ -1846,12 +1968,17 @@
 		});
 	}
 
+	// One item or many (Copy all): the settings are saved and the progress drawn once
 	function markCopied(item) {
-		state.copied.set(item.key, { n: item.number, h: contentHash(item), d: jaspHash(item) });
+		const items = Array.isArray(item) ? item : [item];
+		for (const i of items)
+			state.copied.set(i.key, { n: i.number, h: contentHash(i), d: jaspHash(i) });
 		saveCopied();
-		updateMark(item);
-		replay(item.link.querySelector(".mark"), "pop-in");
-		updateCardState(item);
+		for (const i of items) {
+			updateMark(i);
+			replay(i.link.querySelector(".mark"), "pop-in");
+			updateCardState(i);
+		}
 		updateProgress();
 		// In the "To copy" view, a copied table leaves the list once the button has said "Copied"
 		if (state.filter === "todo") {
@@ -1885,7 +2012,7 @@
 			return;
 		}
 		setCurrent(item.id);
-		copyRaw(asText ? null : clipboardHTML(item.apa.html), item.apa.text).then(function () {
+		copyRaw(asText ? null : clipboardOf([item.apa]), item.apa.text).then(function () {
 			markCopied(item);
 			const button = item.button;
 			if (!asText && button) {
@@ -1910,10 +2037,10 @@
 				toast("None of the tables shown is in your report, so there is nothing to copy.", true);
 			return;
 		}
-		const html = items.map(function (i) { return i.apa.html; }).join('<p style="' + apaTextStyle + '; margin: 0pt;">&nbsp;</p>');  // a blank line in the copy's font
+		const between = '<p style="' + apaTextStyle + '; margin: 0pt;">&nbsp;</p>';  // a blank line in the copy's font
 		const text = items.map(function (i) { return i.apa.text; }).join("\n\n");
-		copyRaw(asText ? null : clipboardHTML(html), text).then(function () {
-			items.forEach(markCopied);
+		copyRaw(asText ? null : clipboardOf(items.map(function (i) { return i.apa; }), between), text).then(function () {
+			markCopied(items);
 			const left = items.reduce(function (n, i) { return n + i.apa.todo.length; }, 0);
 			toast(plural(items.length, "table", "tables") + " copied" + (asText ? " as plain text" : "") + ". " + (left > 0 ? "Paste them, then finish the " + highlightedParts(left) + "." : "Paste them into your document."));
 		}, function (e) {

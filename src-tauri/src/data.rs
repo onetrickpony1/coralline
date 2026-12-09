@@ -61,6 +61,9 @@ pub struct Data {
     /// Stored columns the analysis being counted reads as scale (set by `sample_size`): JASP gives those as numbers,
     /// so text that isn't a number is missing there
     as_scale: RefCell<BTreeSet<String>>,
+    /// Answers to the counting queries already run: analyses often count the same variables, and each query reads
+    /// the whole data set
+    answers: RefCell<BTreeMap<String, f64>>,
 }
 
 /// JASP's own missing-value list (Settings::defaultEmptyValues), used when the file has none
@@ -310,6 +313,7 @@ impl Data {
             labelled,
             column_types,
             as_scale: RefCell::new(BTreeSet::new()),
+            answers: RefCell::new(BTreeMap::new()),
         })
     }
 
@@ -413,14 +417,28 @@ impl Data {
         *self.as_scale.borrow_mut() = scale;
     }
 
+    /// The one number a query gives, worked out once per data set (it can't change while it is open)
+    fn answer(&self, sql: &str) -> rusqlite::Result<f64> {
+        if let Some(&known) = self.answers.borrow().get(sql) {
+            return Ok(known);
+        }
+        let value: f64 = self.connection.query_row(sql, [], |r| r.get(0))?;
+        self.answers.borrow_mut().insert(sql.to_string(), value);
+        Ok(value)
+    }
+
+    /// A count (exact: counts are far below 2^53)
+    fn count_query(&self, sql: &str) -> rusqlite::Result<u64> {
+        self.answer(sql).map(|n| n as u64)
+    }
+
     fn count(&self, columns: &[&str]) -> rusqlite::Result<u64> {
         let mut conditions: Vec<String> = columns.iter().map(|c| self.present(c)).collect();
         if let Some(filter) = &self.filter {
             conditions.push(format!("\"{filter}\" = 1"));
         }
         let condition = if conditions.is_empty() { "1".to_string() } else { conditions.join(" AND ") };
-        self.connection
-            .query_row(&format!("SELECT COUNT(*) FROM \"{}\" WHERE {condition}", self.table), [], |r| r.get(0))
+        self.count_query(&format!("SELECT COUNT(*) FROM \"{}\" WHERE {condition}", self.table))
     }
 
     fn sum(&self, count_column: &str, columns: &[&str]) -> rusqlite::Result<u64> {
@@ -438,11 +456,8 @@ impl Data {
             "COALESCE((SELECT CAST(originalValueJson AS REAL) FROM Labels WHERE columnId = {id} AND value = \"{count_column}\" LIMIT 1), CAST(\"{count_column}\" AS REAL))"
             )
         };
-        let total: f64 = self.connection.query_row(
-            &format!("SELECT COALESCE(SUM({value}), 0) FROM \"{}\" WHERE {}", self.table, conditions.join(" AND ")),
-            [],
-            |r| r.get(0),
-        )?;
+        let total: f64 =
+            self.answer(&format!("SELECT COALESCE(SUM({value}), 0) FROM \"{}\" WHERE {}", self.table, conditions.join(" AND ")))?;
         Ok(total.round() as u64)
     }
 
@@ -450,8 +465,7 @@ impl Data {
     fn count_any(&self, columns: &[&str]) -> rusqlite::Result<u64> {
         let any = columns.iter().map(|c| format!("({})", self.present(c))).collect::<Vec<_>>().join(" OR ");
         let filter = self.filter.as_ref().map_or("1".to_string(), |f| format!("\"{f}\" = 1"));
-        self.connection
-            .query_row(&format!("SELECT COUNT(*) FROM \"{}\" WHERE ({any}) AND {filter}", self.table), [], |r| r.get(0))
+        self.count_query(&format!("SELECT COUNT(*) FROM \"{}\" WHERE ({any}) AND {filter}", self.table))
     }
 
     /// Names in an option's value that are columns of the dataset
@@ -480,11 +494,7 @@ impl Data {
         } else {
             format!("\"{column}\"")
         };
-        self.connection.query_row(
-            &format!("SELECT COUNT(DISTINCT {group}) FROM \"{}\" WHERE {}", self.table, conditions.join(" AND ")),
-            [],
-            |r| r.get(0),
-        )
+        self.count_query(&format!("SELECT COUNT(DISTINCT {group}) FROM \"{}\" WHERE {}", self.table, conditions.join(" AND ")))
     }
 
     /// Meta-analyses: studies (rows with every variable the analysis drops rows on), effects in multilevel
@@ -918,6 +928,21 @@ pub(crate) mod tests {
         // x is missing in row 2, group in row 4
         let o = options(json!({ "types": ["scale", "nominal"], "value": ["x", "group"] }), Some("listwise"));
         assert_eq!(data.sample_size(&o), Some(SampleSize::N(2)));
+    }
+
+    #[test]
+    fn repeated_counts_are_read_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("d.sqlite");
+        sample_db(&path);
+        let data = Data::open(&path).unwrap();
+        let o = options(json!({ "types": ["scale", "nominal"], "value": ["x", "group"] }), Some("listwise"));
+        assert_eq!(data.sample_size(&o), Some(SampleSize::N(2)));
+        let asked = data.answers.borrow().len();
+        assert!(asked > 0);
+        // the same variables again (another analysis of them): the same N, from the answers already found
+        assert_eq!(data.sample_size(&o), Some(SampleSize::N(2)));
+        assert_eq!(data.answers.borrow().len(), asked);
     }
 
     #[test]
