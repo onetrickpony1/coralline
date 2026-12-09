@@ -271,6 +271,26 @@
 		app.showFigures(null);
 	}
 
+	// Buttons in menus and lists show the focus ring, not only the faint tint they also get on hover
+	(function () {
+		var feedback = document.querySelector(".side-foot button");
+		var menuItem = document.querySelector(".menu > button");
+		var ringed = function (node) {
+			if (!node) return "missing";
+			node.focus();
+			var cs = getComputedStyle(node), shown = node.matches(":focus-visible") ? cs.outlineStyle + " " + cs.outlineWidth : "no focus-visible";
+			node.blur();
+			return shown;
+		};
+		var foot = ringed(feedback);
+		expect(foot === "solid 2px" || foot === "no focus-visible", "the side list's footer buttons show the focus ring (" + foot + ")");
+		document.getElementById("menu").hidden = false;
+		var item = ringed(menuItem);
+		document.getElementById("menu").hidden = true;
+		expect(item === "solid 2px" || item === "no focus-visible", "menu items show the focus ring (" + item + ")");
+		expect(foot !== "no focus-visible" || item !== "no focus-visible", "focus-visible could be checked");
+	})();
+
 	var buttonOf = function (item, text) { return Array.from(document.getElementById(item.id).querySelectorAll("button")).find(function (b) { return b.textContent.indexOf(text) !== -1; }); };
 	var press = function (key, shift) { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: key, shiftKey: !!shift, bubbles: true })); };
 	var searchBox = document.getElementById("search");

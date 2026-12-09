@@ -114,6 +114,7 @@
 - **Big files render faster.** In a test file with every table of JASP's Data Library and the computer slowed down four times, opening went from about 13.3 s to 8.4 s, and a reload or a new first table number from about 13 s to 8.5 s. The tables and figures come out the same, byte for byte.
 - **The help for a page-width to-do says to delete its reminder line** (landscape page, split the table, make the figure smaller) instead of only removing the yellow, which left the reminder in the document. The figure to-dos about lines and shaded bands get examples about lines and bands. (#70)
 - **Screen readers hear what the table list's counts count**: "ANOVA, 2 in your report" instead of "ANOVA 2", which sounded like a second ANOVA, and "Figures, 2 figures". A left-out table's dash is no longer read out, and the arrow in **What changed** is read as "becomes". (#71)
+- **The keyboard focus shows on menu and list buttons too**: the card menu, the main menu, Open recent, the table list's footer and the rules in **What changed** now get the focus ring, not only a faint tint that looked the same as hovering. (#72)
 
 ## 0.3.0 - 2026-11-23
 
