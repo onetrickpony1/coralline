@@ -1497,6 +1497,72 @@ measureDevice <- function(W) {
   ok <- tryCatch({ ragg::agg_png(f, width = W, height = W, units = "in", res = 288); TRUE }, error = function(e) FALSE)
   if (!ok) grDevices::pdf(NULL, width = W, height = W)
 }
+# The printed size (inches) of a single-panel plot's panel, drawn at the picture's size: c(width, height), or NULL
+panelSizeIn <- function(p) {
+  if (length(apaFigureIn) != 2 || !all(is.finite(apaFigureIn))) return(NULL)
+  W <- apaFigureIn[1] / apaScaleK; H <- apaFigureIn[2] / apaScaleK
+  f <- tempfile(fileext = ".png"); old <- grDevices::dev.cur()
+  ok <- tryCatch({ ragg::agg_png(f, width = W, height = H, units = "in", res = 288); TRUE }, error = function(e) FALSE)
+  if (!ok) return(NULL)
+  on.exit({ grDevices::dev.off(); unlink(f); if (old > 1) grDevices::dev.set(old) }, add = TRUE)
+  g <- tryCatch(suppressMessages(suppressWarnings(ggplot2::ggplotGrob(p))), error = function(e) NULL)
+  if (is.null(g)) return(NULL)
+  k <- which(g$layout$name == "panel")
+  if (length(k) != 1) return(NULL)
+  side <- function(units, from, to, total) {
+    null <- vapply(seq_along(units), function(i) identical(grid::unitType(units[i]), "null"), FALSE)
+    fixed <- sum(vapply(which(!null), function(i) tryCatch(grid::convertUnit(units[i], "in", valueOnly = TRUE), error = function(e) 0), 0))
+    share <- sum(as.numeric(units[null]))
+    own <- sum(vapply(from:to, function(i) if (null[i]) (total - fixed) * as.numeric(units[i]) / share else 0, 0))
+    own * apaScaleK
+  }
+  c(side(g$widths, g$layout$l[k], g$layout$r[k], W), side(g$heights, g$layout$t[k], g$layout$b[k], H))
+}
+# Labels written beside points (the meta-analysis funnel plot's study names) that run into each other: the layer is
+# drawn with ggrepel instead, which moves the labels apart and joins each to its point with a line; the points and
+# the text stay as they are. A white edge keeps the letters readable on dark shading (#93). Only labels that touch
+# at the printed size change anything.
+repelLabels <- function(p, changes) {
+  if (!inherits(p, "ggplot") || !inherits(p$facet, "FacetNull") || !requireNamespace("ggrepel", quietly = TRUE)) return(p)
+  geoms <- vapply(p$layers, function(l) class(l$geom)[1], "")
+  if (!any(geoms %in% c("GeomPoint", "GeomJaspPoint"))) return(p)
+  idx <- which(geoms == "GeomText")
+  if (!length(idx)) return(p)
+  b <- tryCatch(suppressMessages(suppressWarnings(ggplot2::ggplot_build(p))), error = function(e) NULL)
+  size <- panelSizeIn(p)
+  if (is.null(b) || is.null(size)) return(p)
+  pp <- b$layout$panel_params[[1]]
+  xr <- tryCatch(pp$x$continuous_range, error = function(e) NULL); yr <- tryCatch(pp$y$continuous_range, error = function(e) NULL)
+  if (!is.numeric(xr) || !is.numeric(yr) || diff(xr) == 0 || diff(yr) == 0) return(p)
+  for (i in idx) {
+    l <- p$layers[[i]]; d <- b$data[[i]]
+    if (isTRUE(l$geom_params$parse) || !is.data.frame(d) || nrow(d) < 2 || !all(c("x", "y", "label") %in% names(d))) next
+    lab <- as.character(d$label)
+    pt <- (if (is.numeric(d$size)) d$size else 3.88) * ggplot2::.pt * apaScaleK
+    w <- textWidthIn(lab, pt[1]); h <- pt / 72
+    hj <- if (is.numeric(d$hjust)) d$hjust else 0.5
+    cx <- (d$x - xr[1]) / diff(xr) * size[1]; cy <- (d$y - yr[1]) / diff(yr) * size[2]
+    x0 <- cx - hj * w; x1 <- x0 + w; y0 <- cy - h / 2; y1 <- cy + h / 2
+    touch <- FALSE
+    for (a in seq_len(nrow(d) - 1)) for (z in (a + 1):nrow(d))
+      if (x0[a] < x1[z] && x0[z] < x1[a] && y0[a] < y1[z] && y0[z] < y1[a]) touch <- TRUE
+    if (!touch) next
+    # only labels of points: each one within a quarter inch of a point drawn in the plot (a forest plot's text
+    # columns share the points' rows, far from them, and stay as they are)
+    pts <- do.call(rbind, lapply(which(geoms %in% c("GeomPoint", "GeomJaspPoint")), function(j) b$data[[j]][, c("x", "y")]))
+    px <- (pts$x - xr[1]) / diff(xr) * size[1]; py <- (pts$y - yr[1]) / diff(yr) * size[2]
+    onPoint <- vapply(seq_len(nrow(d)), function(a) any(sqrt((px - cx[a])^2 + (py - cy[a])^2) <= 0.25), FALSE)
+    if (!all(onPoint)) next
+    data <- if (is.data.frame(l$data)) l$data else p$data
+    family <- l$aes_params$family %||% apaFamily
+    p$layers[[i]] <- ggrepel::geom_text_repel(data = data, mapping = l$mapping, inherit.aes = l$inherit.aes,
+      size = d$size[1], family = family, colour = if (is.character(d$colour)) d$colour[1] else "black",
+      bg.colour = "white", bg.r = 0.12, min.segment.length = 0, segment.size = 0.3, max.overlaps = Inf, seed = 1,
+      box.padding = 0.15, point.padding = 0.1)
+    changes$add("labels that ran into each other moved apart, each joined to its point")
+  }
+  p
+}
 # A legend below or above the plot, in one row wider than the picture (MetaAnalysis' risk-of-bias summary cut off its
 # last key): two rows
 legendRows <- function(p, built, changes) {
@@ -1841,6 +1907,7 @@ apaPlot <- function(p) {
     p <- safeStep(p, "zeros on bounded values", changes, function(p) areaProbabilityText(fillBreaks(boundedText(p, bounded))))
     p <- safeStep(p, "fewer ticks where their labels would touch", changes, function(p) if (inherits(p$facet, "FacetNull")) crowdedXTicks(p, apaPanelIn, changes) else p)
     p <- safeStep(p, "text kept inside the panel", changes, function(p) fitTextX(p, changes))
+    p <- safeStep(p, "labels moved apart", changes, function(p) repelLabels(p, changes))
     p <- safeStep(p, "panel letters", changes, function(p) facetLetters(p, changes))
   }
   else if (inherits(p, "jaspGraphsPlot")) {

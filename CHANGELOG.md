@@ -146,6 +146,7 @@
 - **Survival risk tables keep a gap after their row labels.** Since the counts print at 8 pt, the first count nearly touched "At Risk" and "Events" (the Leukemia example); the labels now sit a little further left, and the table stays lined up with the plot.
 - **The legend of a scatter plot with side densities fits in the picture.** Descriptives put it in the small corner between the two density plots, where its title and labels were cut off (ReproducibilityProject); it now sits below the plot.
 - **One-sided hypotheses are written the same in the picture and the note.** Bayesian plots drew BF₀- with a hyphen and the pie's labels as "data | H0" and "data | H-"; they now show a true minus (BF₀₋) and subscripts (H₀, H₋) in the plot's own font, as the note writes them.
+- **Labels that run into each other are moved apart, or flagged.** Labels beside points (the funnel plot's study names in the BCG example) are spread out and joined to their points, with a white edge on dark bands; labels in path and network diagrams, which can't be moved, give the figure a to-do naming them (Grand Point Average, Political Democracy, Mental Ability).
 
 ## 0.3.0 - 2026-11-23
 

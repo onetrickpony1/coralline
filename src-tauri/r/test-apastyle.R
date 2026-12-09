@@ -434,6 +434,20 @@ pq <- ggplot_build(apaText(ggplot(data.frame(x = 1, y = 1, l = pm), aes(x, y, la
 check(grepl("CI'\\s*:", pq) || grepl("CI:", pq), FALSE, "plotmath interval: no colon")
 check(is.expression(parse(text = pq)), TRUE, "plotmath interval: still parses")
 check(quotedMinus("'a'~'-1'"), "'a'~'−1'", "plotmath in single quotes: true minus")
+# #93: labels beside points that run into each other are moved apart (ggrepel); labels apart stay as drawn
+oldFig <- apaFigureIn; apaFigureIn <- c(5, 4)
+near <- ggplot(data.frame(x = c(1, 1.05, 3), y = c(1, 1.02, 3), s = c("Frimodt-Moller et al (1973)", "Coetzee & Berjak (1968)", "Aronson (1948)")), aes(x, y, label = s)) +
+  geom_point() + geom_text(hjust = 0, nudge_x = 0.05) + xlim(0, 4) + ylim(0, 4)
+log <- character(); nq <- repelLabels(near, list(add = function(x) log <<- c(log, x)))
+check(list(class(nq$layers[[2]]$geom)[1], length(log)), list("GeomTextRepel", 1L), "#93: touching labels repelled")
+check(identical(nq$layers[[1]], near$layers[[1]]) && identical(nq$data, near$data), TRUE, "#93: the points and the data stay")
+far <- ggplot(data.frame(x = c(1, 3), y = c(1, 3), s = c("Aronson (1948)", "Hart (1977)")), aes(x, y, label = s)) + geom_point() + geom_text(hjust = 0) + xlim(0, 4) + ylim(0, 4)
+check(class(repelLabels(far, noChanges)$layers[[2]]$geom)[1], "GeomText", "#93: labels apart stay")
+cols <- ggplot(data.frame(x = c(3, 3.2), y = c(1, 1.05), s = c("Frimodt-Moller et al", "Comstock et al")), aes(x, y)) + geom_point() +
+  geom_text(aes(x = 0, label = s), hjust = 0) + geom_text(aes(x = 0.3, label = "1973"), hjust = 0) + xlim(0, 4) + ylim(0, 4)
+check(unname(vapply(repelLabels(cols, noChanges)$layers[2:3], function(l) class(l$geom)[1], "")), c("GeomText", "GeomText"), "#93: text columns away from the points stay (forest plot)")
+check(inherits(tryCatch(ggplotGrob(nq), error = function(e) e), "gtable"), TRUE, "#93: the repelled labels draw")
+apaFigureIn <- oldFig
 # #92: one-sided hypotheses in Bayesian plots: a true minus in plotmath subscripts, subscripts in the pie's labels
 check(hypothesisMinus(c("BF[0]['-'] == 7", "Evidence~'for'~H[\"-\"]", "BF['+'][0] == 1", "a - b")),
   c("BF[0]['\u2212'] == 7", "Evidence~'for'~H[\"\u2212\"]", "BF['+'][0] == 1", "a - b"), "#92: plotmath subscript minus")
@@ -783,6 +797,17 @@ check(identical(ax$name, "apaRowLabels") && isTRUE(abs(grid::convertX(ax$vp$x, "
 check(identical(rl$widths, risk$widths), TRUE, "#87: the columns keep their widths, so the panel stays lined up")
 km <- ggplotGrob(ggplot(data.frame(x = 1:3, y = 3:1), aes(x, y)) + geom_step())
 check(identical(roomForRowLabels(km, 3)$grobs[[which(km$layout$name == "axis-l")]]$name, km$grobs[[which(km$layout$name == "axis-l")]]$name), TRUE, "#87: a plot with no text in its panel keeps its axis")
+# #93: labels of a diagram that overlap give the figure a to-do; labels apart give none
+for (e in parse("engine.R")) if (is.call(e) && identical(e[[1]], as.name("<-")) && as.character(e[[2]]) %in% c("textBoxes", "labelOverlapTodo")) eval(e)
+ov <- data.frame(label = c("1.00", "2.00", "x1"), x0 = c(0, 0.05, 2), x1 = c(0.3, 0.35, 2.2), y0 = c(0, 0.02, 2), y1 = c(0.1, 0.12, 2.1))
+check(grepl("\u201c1.00\u201d and \u201c2.00\u201d", labelOverlapTodo(ov)), TRUE, "#93: overlapping diagram labels: a to-do naming them")
+check(is.null(labelOverlapTodo(ov[c(1, 3), ])), TRUE, "#93: labels apart: no to-do")
+check(is.null(labelOverlapTodo(data.frame(label = c("a", "b"), x0 = 0, x1 = 1, y0 = c(0, 0.13), y1 = c(0.1, 0.23)))), TRUE, "#93: labels with room between them: no to-do")
+check(is.character(labelOverlapTodo(data.frame(label = c("0.98", "0.26"), x0 = 0, x1 = 0.1, y0 = c(0.12, 0), y1 = c(0.22, 0.1)))), TRUE, "#93: labels closer than a quarter of their height: a to-do")
+grDevices::pdf(NULL); plot.new(); plot.window(c(0, 1), c(0, 1))
+tb <- textBoxes(c(0.2, 0.8), c(0.5, 0.5), labels = c("ab", ""), cex = 1)
+check(list(nrow(tb), isTRUE(abs((tb$x0 + tb$x1) / 2 - 0.2) < 1e-9)), list(1L, TRUE), "#93: text boxes centred, empty labels left out")
+grDevices::dev.off()
 # #48: qgraph labels at the floor or more (plotQgraph, engine.R)
 for (e in parse("engine.R")) if (is.call(e) && identical(e[[1]], as.name("<-")) && identical(e[[2]], as.name("plotQgraph"))) eval(e)
 if (requireNamespace("qgraph", quietly = TRUE)) {
@@ -793,6 +818,15 @@ if (requireNamespace("qgraph", quietly = TRUE)) {
   grDevices::pdf(NULL, width = 3, height = 3); plotQgraph(q, 12); grDevices::dev.off()
   untrace("text.default", where = asNamespace("graphics"))
   check(length(sizes) > 0 && min(sizes) >= 12 - 1e-6, TRUE, "#48: qgraph node and edge labels at 12 pt or more")
+  # #93: edges that cross in the middle put their labels on top of each other: the drawing leaves a to-do
+  x4 <- matrix(0, 4, 4); x4[1, 3] <- .4; x4[2, 4] <- .7
+  q4 <- qgraph::qgraph(x4, layout = rbind(c(0, 0), c(1, 0), c(1, 1), c(0, 1)), DoNotPlot = TRUE, edge.labels = TRUE, directed = TRUE)
+  assign("apaDrawTodos", character(), envir = globalenv())
+  grDevices::pdf(NULL, width = 3, height = 3); plotQgraph(q4, 8); grDevices::dev.off()
+  check(length(grep("run into each other", get("apaDrawTodos", envir = globalenv()))), 1L, "#93: crossing edge labels: a to-do")
+  assign("apaDrawTodos", character(), envir = globalenv())
+  grDevices::pdf(NULL, width = 3, height = 3); plotQgraph(q, 8); grDevices::dev.off()
+  check(length(get("apaDrawTodos", envir = globalenv())), 0L, "#93: a diagram whose labels are apart: no to-do")
 }
 # #61: scientific notation in text layers as a power of ten
 check(sciNotation(c("BF01 = 1.61e-45", "6.22e+44", "x1e5", "abc", NA)), c("BF01 = 1.61 \u00d7 10\u207b\u2074\u2075", "6.22 \u00d7 10\u2074\u2074", "x1e5", "abc", NA), "#61: text")

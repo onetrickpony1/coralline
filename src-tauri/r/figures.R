@@ -125,6 +125,7 @@ for (i in seq_along(opts)) {
       "too many panels to fit even a landscape page with readable text"   # JASP's own picture is better
     } else tryCatch({
       q <- nameYAxis(apaPlot(fig$obj), decodeNames(fig$title))
+      assign("apaDrawTodos", character(), envir = globalenv())   # to-dos the drawing itself finds (engine.R: labels of a diagram that overlap)
       ragg::agg_png(file.path(outDir, png), width = w, height = h, units = "in", res = dpi * k); drawJasp(q); dev.off()
       # a picture of one flat colour means nothing was drawn (some plot kinds draw outside ggplot)
       pixels <- png::readPNG(file.path(outDir, png))
@@ -134,6 +135,9 @@ for (i in seq_along(opts)) {
     entry <- rapply(list(analysis = i, name = fig$getUnique, title = fig$title, error = if (isTRUE(drawn)) NULL else drawn,
       widthIn = w * k, heightIn = h * k, landscape = landscape, facts = tryCatch(plotFacts(if (is.null(q)) fig$obj else q), error = function(e) NULL), changes = if (is.null(q)) NULL else attr(q, "apaChanges")),
       decode, classes = "character", how = "replace")
+    drawTodos <- get0("apaDrawTodos", envir = globalenv(), ifnotfound = character())
+    if (length(drawTodos) && is.list(entry$facts)) entry$facts$todos <- unique(c(entry$facts$todos, decode(drawTodos)))
+    assign("apaDrawTodos", character(), envir = globalenv())
     entry$facts <- factsArrays(entry$facts)
     if (!is.null(entry$changes)) entry$changes <- I(as.character(entry$changes))   # an array, also with one change
     entry$png <- if (isTRUE(drawn)) png else NULL

@@ -250,13 +250,46 @@ keepHiddenGuides <- function(p) {
 plotQgraph <- function(q, smallest) {
   pq <- qgraph:::plot.qgraph
   env <- new.env(parent = environment(pq))
+  boxes <- list()
   env$text <- function(..., cex = 1) {
     ps <- graphics::par("ps"); pc <- graphics::par("cex")
     floorCex <- smallest / (ps * pc)
-    graphics::text(..., cex = pmax(if (is.null(cex)) 1 else cex, floorCex))
+    cex <- pmax(if (is.null(cex)) 1 else cex, floorCex)
+    boxes[[length(boxes) + 1]] <<- tryCatch(textBoxes(..., cex = cex), error = function(e) NULL)
+    graphics::text(..., cex = cex)
   }
   environment(pq) <- env
   pq(q)
+  todo <- labelOverlapTodo(do.call(rbind, boxes))
+  if (!is.null(todo)) assign("apaDrawTodos", unique(c(get0("apaDrawTodos", envir = globalenv(), ifnotfound = character()), todo)), envir = globalenv())
+  invisible()
+}
+# The boxes (user coordinates) of the labels a call to text() draws, as it draws them: centred unless adj says otherwise
+textBoxes <- function(x, y = NULL, labels = seq_along(x), adj = NULL, pos = NULL, offset = 0.5, vfont = NULL, cex = 1, font = NULL, ...) {
+  xy <- grDevices::xy.coords(x, y, recycle = TRUE)
+  n <- length(xy$x)
+  labels <- rep_len(as.character(if (is.expression(labels)) vapply(labels, function(e) paste(deparse(e), collapse = ""), "") else labels), n)
+  cex <- rep_len(cex, n)
+  w <- vapply(seq_len(n), function(i) graphics::strwidth(labels[i], cex = cex[i], font = font), 0)
+  h <- vapply(seq_len(n), function(i) graphics::strheight(labels[i], cex = cex[i], font = font), 0)
+  ax <- if (length(adj)) adj[1] else 0.5; ay <- if (length(adj) > 1) adj[2] else 0.5
+  data.frame(label = labels, x0 = xy$x - ax * w, x1 = xy$x + (1 - ax) * w, y0 = xy$y - ay * h, y1 = xy$y + (1 - ay) * h)[nzchar(trimws(labels)) & is.finite(xy$x) & is.finite(xy$y), ]
+}
+# Labels drawn in a network or path diagram that run into each other (#93: SEM loadings where arrows cross, residual
+# variances side by side): qgraph places them itself and has no way to move them apart, so the figure gets a to-do.
+# The boxes are R's measure of the ink (strwidth, strheight: no room above or below); labels closer than a quarter of
+# their height (less than a word space) read as one ("0.98" over "0.26" above Txt in Mental Ability).
+labelOverlapTodo <- function(b) {
+  if (!is.data.frame(b) || nrow(b) < 2) return(NULL)
+  pairs <- character()
+  for (a in seq_len(nrow(b) - 1)) for (z in (a + 1):nrow(b)) {
+    m <- 0.25 * min(b$y1[a] - b$y0[a], b$y1[z] - b$y0[z])
+    if (b$x0[a] < b$x1[z] + m && b$x0[z] < b$x1[a] + m && b$y0[a] < b$y1[z] + m && b$y0[z] < b$y1[a] + m)
+      pairs <- c(pairs, sprintf("\u201c%s\u201d and \u201c%s\u201d", b$label[a], b$label[z]))
+  }
+  if (!length(pairs)) return(NULL)
+  sprintf("labels in the diagram run into each other (%s%s): move them apart in the picture, or give the values in the text or a table",
+    paste(head(unique(pairs), 2), collapse = ", "), if (length(unique(pairs)) > 2) sprintf(" and %d more", length(unique(pairs)) - 2) else "")
 }
 # Row labels of a table drawn as a plot (survival risk tables: "At Risk", "Events" beside the counts) moved left by
 # `pad` points. floorFonts raises the counts to 8 pt in a drawing whose columns are already laid out, and the first
