@@ -776,6 +776,13 @@ named <- ggplot(data.frame(x = 1:13, y = 1:13), aes(x, y)) + geom_point() + scal
 check(length(crowdedXTicks(named, 1.6)$scales$get_scales("x")$breaks), 13L, "#53: named ticks are never thinned")
 check(length(crowdedXTicks(apaScales(big) + theme(axis.text.x = element_text(angle = 30)), 1.6)$scales$get_scales("x")$breaks), 6L, "#53: angled labels are not thinned")
 apaPanelIn <- Inf
+# #61: a power of ten's exponent under 8 pt is a to-do (plotmath and plain text); none at a size that prints it at 8
+for (pz in c(TRUE, FALSE)) {
+  st <- apaText(ggplot(data.frame(x = 1, y = 1)) + annotate("text", x = 1, y = 1, label = if (pz) 'BF[0][1] == "1.61e-45"' else "BF01 = 1.61e-45", parse = pz, size = 3.5))
+  check(any(grepl("exponents of the powers of ten", attr(st, "apaTodos"))), TRUE, paste("#61: small exponent: a to-do, parse =", pz))
+}
+check(is.null(attr(apaText(ggplot(data.frame(x = 1, y = 1)) + annotate("text", x = 1, y = 1, label = "BF01 = 1.61e-45", size = 6)), "apaTodos")), TRUE, "#61: exponent at 8 pt: no to-do")
+check(is.null(attr(apaText(ggplot(data.frame(x = 1, y = 1)) + annotate("text", x = 1, y = 1, label = "BF01 = 1.61", size = 3.5)), "apaTodos")), TRUE, "#61: no power of ten: no to-do")
 # #55: 5 bar fills can't all be 3:1 apart: a to-do says colour alone tells them apart
 bars5 <- ggplot(data.frame(x = letters[1:5], y = 1:5, g = factor(1:5)), aes(x, y, fill = g)) + geom_col() + labs(fill = "Cluster")
 check(any(grepl("the 5 Cluster groups are told apart by colour alone", plotFacts(apaPlot(bars5))$todos)), TRUE, "#55: bars of 5 groups: a to-do, the title's case kept")

@@ -2264,6 +2264,7 @@ apaText <- function(p) {
   boundedFill <- any(vapply(p$scales$scales, function(s) any(s$aesthetics %in% c("fill", "colour")) && isTRUE(s$apaBounded), FALSE)) ||
     corrHeatmap(p)
   for (l in texts) {
+    sci <- FALSE   # a power of ten written in the layer ("1.61 × 10⁻⁴⁵"): its exponent is drawn smaller
     corr <- corrCell || any(boundedStat(labelsOf(l)))
     rLayer <- any(corrStat(labelsOf(l))) || (corrCell && any(vapply(texts, function(t) any(corrStat(labelsOf(t))), FALSE)))
     fix <- function(v) {
@@ -2274,6 +2275,7 @@ apaText <- function(p) {
       parse <- isTRUE(l$geom_params$parse)
       v <- if (parse) plotmathColon(v) else ciColon(v)
       v <- if (parse) quotedMinus(plotmathSci(v)) else trueMinus(sciNotation(v))
+      if (any(grepl("%\\*% 10\\^|\u00d7 10[\u207b\u2070\u00b9\u00b2\u00b3\u2074-\u2079]", v))) sci <<- TRUE
       if (boundedFill && isNumberText(v) && all(abs(suppressWarnings(as.numeric(sub("\u2212", "-", v[!is.na(v) & nzchar(v)])))) <= 1, na.rm = TRUE))
         v <- dropZero(trimws(v))
       v
@@ -2303,6 +2305,17 @@ apaText <- function(p) {
         }
         l$mapping$label <- ggplot2::aes(label = .apaLabel)$label
       }
+    }
+    # the exponent of a power of ten is drawn at about 0.7 of the label's size (plotmath's superscripts, and the
+    # superscript digits of the font). Under 8 pt (B2) it is a to-do: a larger label runs out of the small cells
+    # JASP gives these headers, and its exponent is cut (#61)
+    if (sci) {
+      size <- l$aes_params$size
+      if (!is.numeric(size) || length(size) != 1) size <- tryCatch(l$geom$default_aes$size, error = function(e) 3.88)
+      if (!is.numeric(size)) size <- 3.88
+      ept <- size * ggplot2::.pt * apaScaleK * 0.7
+      if (ept < 8 - 1e-9) attr(p, "apaTodos") <- unique(c(attr(p, "apaTodos"), sprintf(
+        "the exponents of the powers of ten in the plot print at about %.0f pt, under 8 pt: give the values in the text or the note", ept)))
     }
   }
   p
