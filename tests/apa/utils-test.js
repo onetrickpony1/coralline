@@ -2169,6 +2169,9 @@ function test_apaCorrelationPairs() {
 	huge.data[0].pearsonbf = 8.503722540877e41;
 	var hugeApa = build(huge, { analysisName: "CorrelationBayesian" });
 	t(/8\.50×10<sup>41<\/sup>/.test(hugeApa.html) && hugeApa.text.indexOf("8.50×10⁴¹") !== -1, true, "correlation pairs: a huge Bayes factor is written 8.50×10⁴¹, also in plain text");
+	var edge = JSON.parse(JSON.stringify(bayesPairs));
+	edge.data[0].pearsonbf = 9995000;
+	t(/1\.00×10<sup>7<\/sup>/.test(build(edge, { analysisName: "CorrelationBayesian" }).html), true, "correlation pairs: 9,995,000 rounds up to 1.00×10⁷");
 	// One decimal count for every r in the matrix
 	var small = JSON.parse(JSON.stringify(pairwise));
 	small.data[2]["pearson_estimate"] = -0.0071;

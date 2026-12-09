@@ -1407,12 +1407,10 @@ function _apaPowerOfTen(cell) {
 		let value = parseFloat((m[2] + (m[3] || "")).replace(/,/g, ""));
 		if (!(value >= 1e6) || !isFinite(value))
 			return;
-		let exponent = Math.floor(Math.log10(value));
-		let mantissa = (value / Math.pow(10, exponent)).toFixed(2);
-		if (mantissa === "10.00") {
-			mantissa = "1.00";
-			exponent++;
-		}
+		// rounded in decimal on the value itself (9,995,000 gives 1.00×10⁷, not 9.99×10⁶ from 9.995 in binary)
+		let parts = value.toExponential(2).split("e");
+		let mantissa = parts[0];
+		let exponent = parseInt(parts[1], 10);
 		let sup = document.createElement("sup");
 		sup.textContent = String(exponent);
 		let parent = node.parentNode;

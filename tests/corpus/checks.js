@@ -108,7 +108,8 @@
 						var h = expHead.length ? expGrid.grid[expHead.length - 1][i.col] : null;
 						var heading = h ? _apaLabel(h) : "";
 						// (a matrix names the statistic on the row: BF₁₀, VS-MPR)
-						var rowLabel = expGrid.grid[i.row].some(function (cell) { return cell && cell !== i.cell && /^(BF|log|VS-MPR)/i.test(_apaLabel(cell)); });
+						// (only the row's label cells, the variable and statistic columns before the values)
+						var rowLabel = expGrid.grid[i.row].slice(0, Math.min(2, i.col)).some(function (cell) { return cell && cell !== i.cell && /^(BF|log\s*\(BF|VS-MPR)/i.test(_apaLabel(cell)); });
 						if (!/^(BF|log|Error|P\(|VS-MPR)/.test(heading) && !rowLabel)
 							entry.problems.push("exponent notation outside a Bayes column (" + heading + ")");
 					});
