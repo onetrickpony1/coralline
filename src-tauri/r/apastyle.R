@@ -262,6 +262,9 @@ textWidthIn <- function(v, pt, family = apaFamily) {
   if (is.expression(v) || is.list(v)) v <- vapply(v, function(x) paste(deparse(x), collapse = ""), "")
   if (!length(v)) return(numeric())
   v <- as.character(v); v[is.na(v)] <- ""
+  # measured as drawn: the plot still holds JASP's encoded names ("JaspColumn_9_Encoded" for a repeated measures
+  # level "Low"), which are decoded when it's drawn
+  v <- unname(as.character(get0(".decodeColNamesLax", envir = globalenv(), ifnotfound = identity)(v)))
   shown <- gsub('italic\\(|bold\\(|paste\\(|\\)$|"|~|\\*', "", v)
   shown <- gsub("\\b(alpha|beta|gamma|delta|theta|rho|tau|mu|sigma|lambda|omega|phi|chi|eta)\\b", "x", shown)
   lines <- strsplit(shown, "\n", fixed = TRUE)

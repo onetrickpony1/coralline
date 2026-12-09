@@ -216,6 +216,17 @@ check(grep("title", log, value = TRUE), "axis title 'TimeOfDay' -> 'Time of Day'
 axisScale <- ggplot(data.frame(a = 1:2, b = 1:2), aes(a, b)) + geom_point() + scale_x_continuous(name = enc)
 log <- character(); invisible(apaGgplot(axisScale, list(add = function(x) log <<- c(log, x))))
 check(grep("title", log, value = TRUE), "axis title 'TimeOfDay' -> 'Time of Day'", "What changed for a scale's title, decoded")
+# #91: category labels are measured as drawn, decoded: repeated measures levels are encoded names ("Low" and
+# "High" in Bugs), which measured as "JaspColumn_9_Encoded" put two short labels on two rows
+assign(".decodeColNamesLax", function(x) { x <- gsub("JaspColumn_9_Encoded", "Low", x, fixed = TRUE); gsub("JaspColumn_10_Encoded", "High", x, fixed = TRUE) }, envir = globalenv())
+check(textWidthIn("JaspColumn_9_Encoded", 10), textWidthIn("Low", 10), "an encoded name measured as its decoded text")
+lv <- c("JaspColumn_9_Encoded", "JaspColumn_10_Encoded")
+rm2 <- data.frame(x = factor(lv[c(1, 2, 1, 2)], levels = lv), y = c(6, 6.5, 7.4, 8.1), g = factor(lv[c(1, 1, 2, 2)], levels = lv))
+rmPlot <- ggplot(rm2, aes(x, y, group = g, shape = g)) + geom_line() + geom_point() + labs(shape = "Frighteningness")
+oldPanel <- apaPanelIn; apaPanelIn <- 4.06
+log <- character(); invisible(apaGgplot(rmPlot, list(add = function(x) log <<- c(log, x))))
+check(any(grepl("two rows", log)), FALSE, "#91: two short encoded labels stay on one row")
+apaPanelIn <- oldPanel
 rm(".decodeColNamesLax", envir = globalenv())
 # themes of other packages: no crash on elements of another class (ggtext's element_markdown, ggplot2 4), no gridlines
 noChanges <- list(add = function(x) NULL)
