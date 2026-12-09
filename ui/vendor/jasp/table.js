@@ -1446,7 +1446,7 @@ var apaFigureAbbreviationMeanings = { "BF₊₀": "Bayes factor in favour of a p
 	"BF₀₊": "Bayes factor in favour of the null hypothesis over a positive effect", "BF₋₀": "Bayes factor in favour of a negative effect over the null hypothesis",
 	"BF₀₋": "Bayes factor in favour of the null hypothesis over a negative effect", "BF0u": "Bayes factor of the null hypothesis against the unconstrained hypothesis",
 	"BFu0": "Bayes factor of the unconstrained hypothesis against the null hypothesis", "BF": "Bayes factor", "SEM": "structural equation modelling",
-	"ROC": "receiver operating characteristic", "t-SNE": "t-distributed stochastic neighbour embedding", "X-mR": "individual values and moving range" };
+	"ROC": "receiver operating characteristic", "t-SNE": "t-distributed stochastic neighbor embedding", "X-mR": "individual values and moving range" };
 
 function _apaFigureAbbreviationText(text) {
 	// Plot text with R's plotmath turned into what the reader sees: BF[1][0], BF["10"] and BF[10] -> BF₁₀, BF['+'][0] -> BF₊₀;
@@ -4071,7 +4071,7 @@ function _apaSuggestFigureTitle(facts, info) {
 	// a means plot whose y axis has no title (the repeated measures' levels): its points are means
 	if (x && !y && has(/Errorbar/) && has(/Point/) && info && /descripti/i.test(info.plotName || "")) {
 		let dependent = info && typeof (info.options || {}).dependent === "string" && info.options.dependent ? info.options.dependent : null;
-		let saysMean = dependent && /^(mean|means|median|mode|sd|standard deviation|variance|total|sum|count|number|proportion|percentage|percent|frequency|min|max|minimum|maximum)\b/i.test(_apaTidyVariableNames(dependent, info.variables || []));
+		let saysMean = dependent && /^(mean|means|average|avg|median|mode|sd|standard deviation|variance|total|sum|count|number|proportion|percentage|percent|frequency|min|max|minimum|maximum)\b/i.test(_apaTidyVariableNames(dependent, info.variables || []));
 		return (dependent ? (saysMean ? "" : apaTitleCase(i18n("Mean")) + " ") + dependent + " " + i18n("by") : apaTitleCase(i18n("Means by"))) + " " + x + (legend && legend !== x ? " " + i18n("and") + " " + legend : "");
 	}
 	if (!x || !y || countY || /quantile|residual|fitted|predicted|index|observation|theoretical|iteration/i.test(x + " " + y))
@@ -4079,7 +4079,7 @@ function _apaSuggestFigureTitle(facts, info) {
 	// what the marks are: box and violin plots show the distribution in each group, a descriptives plot's points and
 	// error bars the means, so a box plot and a means plot of the same variables don't get the same title
 	let what = has(/Boxplot|Violin/) ? apaTitleCase(i18n("Distribution of")) + " "
-		: has(/Errorbar/) && has(/Point/) && info && /descripti/i.test(info.plotName || "") && !/^(mean|means|median|mode|sd|standard deviation|variance|total|sum|count|number|proportion|percentage|percent|frequency|min|max|minimum|maximum)\b/i.test(_apaTidyVariableNames(y, (info && info.variables) || [])) ? apaTitleCase(i18n("Mean")) + " " : "";
+		: has(/Errorbar/) && has(/Point/) && info && /descripti/i.test(info.plotName || "") && !/^(mean|means|average|avg|median|mode|sd|standard deviation|variance|total|sum|count|number|proportion|percentage|percent|frequency|min|max|minimum|maximum)\b/i.test(_apaTidyVariableNames(y, (info && info.variables) || [])) ? apaTitleCase(i18n("Mean")) + " " : "";
 	// a scatter plot against a variable that isn't a factor: y plotted against x ("by" would read as groups)
 	let factorNames = [];
 	for (let key of ["fixedFactors", "randomFactors", "betweenSubjectFactors", "group", "groupingVariable", "splitBy", "factors", "repeatedMeasuresFactors"]) {
@@ -4437,8 +4437,10 @@ function _apaShapeFigureTitle(info, current) {
 // are defined): "SEM by Sum Score" from a standard error of measurement analysis, "ROC Curves", "(ANOVA)"
 function _apaSpellOutFigureTitle(title, info) {
 	let analysis = (info && info.analysisName) || "";
-	let words = [[/\bROC\b/g, i18n("Receiver Operating Characteristic")], [/\bt-SNE\b/g, i18n("t-Distributed Stochastic Neighbour Embedding")],
-		[/\bANOVA\b/g, i18n("Analysis of Variance")], [/\bX-mR\b/g, i18n("Individuals and Moving Range")]];
+	let words = [[/\bANOVA\b/g, i18n("Analysis of Variance")], [/\bX-mR\b/g, i18n("Individuals and Moving Range")]];
+	// (only in the machine-learning analyses, which name their plots so: a variable called ROC stays as it is)
+	if (/^ml/.test(analysis))
+		words.push([/\bROC\b/g, i18n("Receiver Operating Characteristic")], [/\bt-SNE\b/g, i18n("t-Distributed Stochastic Neighbor Embedding")]);
 	if (/standardErrorOfMeasurement/.test(analysis))
 		words.push([/\bSEM\b/g, i18n("Standard Error of Measurement")]);
 	else if (/^(SEM|BainSem|MediationAnalysis|LatentGrowthCurve|confirmatoryFactorAnalysis)/.test(analysis))

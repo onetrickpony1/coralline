@@ -1340,7 +1340,9 @@ function test_apaFigureSweep() {
 	var roc = titled({ title: "ROC Curves Plot", containerTitles: [], plotName: "rocCurve", analysisName: "mlClassificationDecisionTree", variables: [] });
 	t(roc.title, "Receiver Operating Characteristic Curves for Each Class", "#104: ROC in a figure title is said in words");
 	var tsne = titled({ title: "t-SNE Cluster Plot", containerTitles: [], plotName: "plot2dCluster", analysisName: "mlClusteringKMeans", variables: [] });
-	t(tsne.title, "Clusters in a t-Distributed Stochastic Neighbour Embedding Projection", "#104: t-SNE in a figure title is said in words");
+	t(tsne.title, "Clusters in a t-Distributed Stochastic Neighbor Embedding Projection", "#104: t-SNE in a figure title is said in words, spelt as JASP spells (Neighbor)");
+	var rocVariable = titled({ title: "", containerTitles: ["Descriptives plots"], plotName: "anovaContainer_descriptivesContainer_containerDescriptivesPlots_", analysisName: "Anova", variables: ["ROC", "Group"], facts: { panels: 1, plots: [{ geoms: ["GeomErrorbar", "GeomPoint"], x: "Group", y: "ROC" }] } });
+	t(/\bROC\b/.test(rocVariable.title) && !/Receiver/.test(rocVariable.title), true, "a variable named ROC outside machine learning is left alone (" + rocVariable.title + ")");
 	var residualPair = titled({ title: "Residuals Pitch - Residuals Light", plotName: "corrPlot_Residuals Pitch_Residuals Light", analysisName: "Correlation", options: { variables: { value: ["Residuals Pitch", "Residuals Light"] }, partialOutVariables: { value: [] } }, variables: ["Residuals Pitch", "Residuals Light"] });
 	t(residualPair.title, "Correlation Between the Residuals of Pitch and Light", "#104: columns of residuals are the residuals of each variable");
 	var partialPair = titled({ title: "Revise - Exam", plotName: "corrPlot_Revise_Exam", analysisName: "Correlation", options: { variables: { value: ["Revise", "Exam"] }, partialOutVariables: { value: ["Anxiety"] } }, variables: ["Revise", "Exam", "Anxiety"] });
@@ -1653,7 +1655,8 @@ function test_buildAPAFigure() {
 	// "Mean" isn't written twice: the tidied name already says it
 	var meanOf = function (y) { return buildAPAFigure({ title: "", containerTitles: ["Descriptives", "Descriptives plots"], plotName: "anovaContainer_descriptivesContainer_containerDescriptivesPlots_", analysisName: "Anova", options: {},
 		facts: { panels: 1, plots: [{ geoms: ["GeomErrorbar", "GeomPoint"], x: "Condition", y: y }] }, variables: [y, "Condition"] }, 1).title; };
-	t(meanOf("AveragePleasantness") + " | " + meanOf("mean_rt") + " | " + meanOf("avg score") + " | " + meanOf("Score"), "Mean Average Pleasantness by Condition | Mean Rt by Condition | Mean Avg Score by Condition | Mean Score by Condition", "figure titles: a means plot always says Mean, also of a name that is an average (#104)");
+	t(meanOf("AveragePleasantness") + " | " + meanOf("mean_rt") + " | " + meanOf("avg score") + " | " + meanOf("Score"), "Average Pleasantness by Condition | Mean Rt by Condition | Avg Score by Condition | Mean Score by Condition", "figure titles: no Mean before a name that starts with a statistic word (Average, Mean, Total, Median, Sum)");
+	t(meanOf("Total Score") + " | " + meanOf("Median Time") + " | " + meanOf("Sum Score"), "Total Score by Condition | Median Time by Condition | Sum Score by Condition", "figure titles: no Mean before Total, Median or Sum");
 	t(meanOf("SD of RT"), "SD of RT by Condition", "figure titles: no Mean before a name that is another statistic");
 	// a suggestion that would be an earlier figure's title takes the containers' words that differ
 	var dist = function (c, earlier) { return buildAPAFigure({ title: "", containerTitles: [c, "Empirical plots"], plotName: "distributionResults1_empiricalPlots_hist", analysisName: "LDgammaunivariate", options: {},
