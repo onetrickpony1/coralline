@@ -1162,6 +1162,36 @@ sleep 120"#;
 
     #[cfg(unix)]
     #[test]
+    fn a_stopped_run_stops_sessions_whose_ids_were_never_written_down() {
+        // sessions.pid stays empty: a session of its own (setsid) started by R, and one started by R's child, are
+        // found from the live process table
+        let script = r#"perl -e 'use POSIX; POSIX::setsid(); exec @ARGV' sleep 120 & echo $! > "$4/session.pid"
+sh -c 'perl -e "use POSIX; POSIX::setsid(); exec @ARGV" sleep 120 & echo $! > "$1/grandchild.pid"; wait' sh "$4" &
+while [ ! -s "$4/grandchild.pid" ]; do sleep 0.05; done
+: > "$3/sessions.pid"
+sleep 120"#;
+        let (result, dir) = fake_run_with("unlisted", script, 1, crate::runner::Sandbox::None, "work", std::time::Duration::from_secs(2));
+        assert!(result.unwrap_err().to_string().contains("took longer"));
+        for file in ["session.pid", "grandchild.pid"] {
+            let pid: libc::pid_t = std::fs::read_to_string(dir.join("work").join(file)).unwrap().trim().parse().unwrap();
+            let gone = (0..50).any(|_| {
+                // SAFETY: signal 0 only checks whether the process exists
+                let alive = unsafe { libc::kill(pid, 0) } == 0 && !std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.contains(") Z "));
+                if alive {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                !alive
+            });
+            assert!(gone, "{file}: a session missing from sessions.pid was left running");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+        // the process table: this process is among its parent's descendants, and nothing descends from a missing id
+        assert!(crate::runner::descendants(std::os::unix::process::parent_id()).contains(&std::process::id()));
+        assert!(crate::runner::descendants(u32::MAX - 1).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_stopped_run_leaves_alone_a_program_that_got_an_old_sessions_id() {
         // a session that ended long ago, whose id the system has since given to another program (here one in a
         // session of its own, as a session would be, but not started by the run's R): sessions.pid still lists it

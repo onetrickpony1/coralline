@@ -46,18 +46,25 @@ if (!nzchar(onlyModule) && length(moduleList) > 1) {
   windows <- .Platform$OS.type == "windows"
   rscript <- file.path(R.home("bin"), if (windows) "Rscript.exe" else "Rscript")
   childArgs <- function(m) c(file.path(here, "figures.R"), jaspFile, outDir, workDir, modulesRoot, m)
-  # one session at a time, the arguments quoted for the system's own command line (the module is an argument:
-  # system2's env argument only works on Unix, Windows puts it on the command line)
-  runNow <- function(m) system2(rscript, shQuote(childArgs(m), type = if (windows) "cmd" else "sh"))
+  # one session at a time: with processx when there is one, so its process id goes to sessions.pid as it starts
+  # (Coralline stops it with the run), else with system2, the arguments quoted for the system's own command line
+  # (the module is an argument: system2's env argument only works on Unix, Windows puts it on the command line)
+  pidFile <- file.path(outDir, "sessions.pid")
+  hasProcessx <- requireNamespace("processx", quietly = TRUE)
+  if (hasProcessx) source(file.path(here, "sessions.R"))
+  runAlone <- function(m) system2(rscript, shQuote(childArgs(m), type = if (windows) "cmd" else "sh"))
+  runNow <- function(m) {
+    p <- if (hasProcessx) startSessions(rscript, list(childArgs(m)), pidFile)[[1]] else NULL
+    if (is.null(p) || is.character(p)) runAlone(m) else p$wait()
+  }
   # side by side, so a file with two modules takes about as long as its slower module, not both added up, with
   # processx, which JASP bundles with its modules on every system (parallel's forks don't exist on Windows); the
   # very first run on this computer sets jaspTools up, which one session must finish before the others start
   rest <- moduleList
   if (!file.exists(file.path(rlib, "jaspTools", "setup_complete.txt"))) { runNow(rest[1]); rest <- rest[-1] }
-  if (length(rest) > 1 && requireNamespace("processx", quietly = TRUE)) {
-    source(file.path(here, "sessions.R"))
-    sessions <- startSessions(rscript, lapply(rest, childArgs), file.path(outDir, "sessions.pid"))
-    for (p in sessions) if (is.character(p)) runNow(p[length(p)]) else p$wait()   # (a session that couldn't start: alone, after)
+  if (length(rest) > 1 && hasProcessx) {
+    sessions <- startSessions(rscript, lapply(rest, childArgs), pidFile)
+    for (p in sessions) if (is.character(p)) runAlone(p[length(p)]) else p$wait()   # (a session that couldn't start: alone, after)
   } else for (m in rest) runNow(m)
   analyses <- list(); figures <- list(); rerun <- vector("list", length(analysisModules))
   for (m in moduleList) {

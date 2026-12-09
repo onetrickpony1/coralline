@@ -188,32 +188,45 @@ impl Runner {
     }
 
     /// Stops a run and everything it started. Flatpak: killing its process ends the sandbox (`--die-with-parent`).
-    /// Unix: first the groups of the R sessions figures.R started side by side, whose process ids it writes to
-    /// `sessions` (sessions.R: processx gives each a session of its own, outside R's group), but only those that
-    /// are still a child or later descendant of the run's R, so an id the system has given since to another program
-    /// is left alone; then R's own group (processx's supervisor is in it). Windows: the Job Object, which holds the sessions too; without one, taskkill on R's process tree,
+    /// Unix: first every process that descends from the run's R, each with its group: the R sessions figures.R
+    /// starts, whose process ids it writes to `sessions` (sessions.R: processx gives each a session of its own,
+    /// outside R's group), and any other found in the live process table; an id in `sessions` the system has given
+    /// since to another program doesn't descend from R and is left alone. Then R and its own group (processx's
+    /// supervisor is in it). Windows: the Job Object, which holds the sessions too; without one, taskkill on R's process tree,
     /// which reaches the sessions while R runs (the ids in `sessions` aren't used there: Windows reuses them soon).
     pub(crate) fn stop(&self, child: &mut std::process::Child, guard: &Guard, sessions: &Path) {
         if self.sandbox == Sandbox::None {
             #[cfg(unix)]
             {
+                let r = child.id();
                 let started: Vec<u32> = std::fs::read_to_string(sessions).unwrap_or_default().lines().filter_map(|l| l.trim().parse().ok()).collect();
-                let ours: Vec<u32> = started.iter().copied().filter(|&pid| descends_from(pid, child.id())).collect();
-                if std::env::var_os("CORALLINE_TRACE_STOP").is_some() {
-                    // for CI: what was listed, each one's parent, and which were stopped
-                    let parents: Vec<String> = started.iter().map(|&pid| format!("{pid} (parent {:?})", parent_of(pid))).collect();
-                    eprintln!("stopping R {}: sessions listed {parents:?}, stopped {ours:?}", child.id());
-                }
-                for pid in ours.into_iter().chain(std::iter::once(child.id())) {
-                    if let Ok(group) = libc::pid_t::try_from(pid) {
-                        // SAFETY: kill() with a negative pid signals that process group: a session's, which processx
-                        // made its leader, or R's own; then the process itself, in case it left its group
-                        unsafe {
-                            libc::kill(-group, libc::SIGKILL);
-                            libc::kill(group, libc::SIGKILL);
-                        }
+                let listed: Vec<u32> = started.iter().copied().filter(|&pid| descends_from(pid, r)).collect();
+                // and whatever else descends from R now, whether or not its id was written down (a session started
+                // some other way, or killed before its id reached the file): found from the live process table, a few
+                // times over, since a session may start another while the first ones are being stopped
+                let mut stopped: Vec<u32> = Vec::new();
+                for round in 0..3 {
+                    let mut now = descendants(r);
+                    if round == 0 {
+                        now.extend(listed.iter().copied());
                     }
+                    now.retain(|pid| !stopped.contains(pid));
+                    now.sort_unstable();
+                    now.dedup();
+                    if now.is_empty() {
+                        break;
+                    }
+                    for &pid in &now {
+                        kill_with_group(pid);
+                    }
+                    stopped.extend(now);
                 }
+                if std::env::var_os("CORALLINE_TRACE_STOP").is_some() {
+                    // for CI: what was listed, each one's parent, and what was stopped
+                    let parents: Vec<String> = started.iter().map(|&pid| format!("{pid} (parent {:?})", parent_of(pid))).collect();
+                    eprintln!("stopping R {r}: sessions listed {parents:?}, descendants stopped {stopped:?}");
+                }
+                kill_with_group(r);
             }
             #[cfg(windows)]
             match &guard.0 {
@@ -274,6 +287,65 @@ pub(crate) fn descends_from(pid: u32, ancestor: u32) -> bool {
         }
     }
     false
+}
+
+/// Unix: kills a process and its process group (a session's, which processx or R made it leader of, or R's own),
+/// unless that group is Coralline's own
+#[cfg(unix)]
+fn kill_with_group(pid: u32) {
+    let Ok(pid) = libc::pid_t::try_from(pid) else { return };
+    // SAFETY: getpgid and kill on a process id; a group is signalled only when it isn't this process's own
+    unsafe {
+        let group = libc::getpgid(pid);
+        if group > 1 && group != libc::getpgrp() {
+            libc::kill(-group, libc::SIGKILL);
+        }
+        libc::kill(pid, libc::SIGKILL);
+    }
+}
+
+/// Unix: every running process with its parent (/proc on Linux, the kernel's process list on a Mac, else ps)
+#[cfg(unix)]
+fn process_table() -> Vec<(u32, u32)> {
+    if let Ok(entries) = std::fs::read_dir("/proc") {
+        let pids: Vec<u32> = entries.flatten().filter_map(|e| e.file_name().to_str()?.parse().ok()).collect();
+        if !pids.is_empty() {
+            return pids.into_iter().filter_map(|pid| Some((pid, parent_of(pid)?))).collect();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut pids = vec![0 as libc::pid_t; 8192];
+        // SAFETY: the buffer's size in bytes is given; the call returns how many ids it wrote
+        let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), (pids.len() * std::mem::size_of::<libc::pid_t>()) as libc::c_int) };
+        if n > 0 {
+            return pids[..(n as usize).min(pids.len())].iter().filter_map(|&pid| u32::try_from(pid).ok()).filter(|&pid| pid > 0).filter_map(|pid| Some((pid, parent_of(pid)?))).collect();
+        }
+    }
+    let out = Command::new("ps").args(["-axo", "pid=,ppid="]).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    out.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
+        })
+        .collect()
+}
+
+/// Unix: the running children of `ancestor`, their children and so on
+#[cfg(unix)]
+pub(crate) fn descendants(ancestor: u32) -> Vec<u32> {
+    let table = process_table();
+    let mut found = Vec::new();
+    let mut next = vec![ancestor];
+    while let Some(parent) = next.pop() {
+        for &(pid, ppid) in &table {
+            if ppid == parent && pid != ancestor && !found.contains(&pid) {
+                found.push(pid);
+                next.push(pid);
+            }
+        }
+    }
+    found
 }
 
 /// Windows: ends a process and every process it started

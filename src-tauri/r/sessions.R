@@ -9,6 +9,7 @@ startSessions <- function(rscript, argsList, pidFile) {
     p <- tryCatch(processx::process$new(rscript, a, stdout = "", stderr = "", supervise = unix,
       cleanup_tree = requireNamespace("ps", quietly = TRUE), windows_hide_window = TRUE), error = function(e) NULL)
     if (is.null(p)) return(a)
+    # at once, as it starts (cat opens, writes and closes the file: nothing waits in a buffer)
     cat(p$get_pid(), "\n", file = pidFile, sep = "", append = TRUE)
     p
   })
