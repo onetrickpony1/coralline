@@ -1135,14 +1135,17 @@ while [ "${1#--}" != "$1" ]; do shift; done; shift; input="$2"; out="$3""#;
     fn a_run_that_takes_too_long_is_stopped_with_everything_it_started() {
         // R per module: figures.R starts more R sessions, which must stop with it. A child in R's process group, and
         // one in a session of its own (as processx starts them, setsid) whose id is in the out folder's sessions.pid,
-        // as sessions.R writes it
+        // as sessions.R writes it; and one whose parent is R's child, not R itself (a session started by a process R
+        // started)
         let script = r#"sleep 120 & echo $! > "$4/child.pid"
 perl -e 'use POSIX; POSIX::setsid(); exec @ARGV' sleep 120 & echo $! >> "$3/sessions.pid"; echo $! > "$4/session.pid"
+sh -c 'perl -e "use POSIX; POSIX::setsid(); exec @ARGV" sleep 120 & echo $! >> "$1/sessions.pid"; echo $! > "$2/grandchild.pid"; wait' sh "$3" "$4" &
+while [ ! -s "$4/grandchild.pid" ]; do sleep 0.05; done
 sleep 120"#;
         let (result, dir) = fake_run_with("limit", script, 1, crate::runner::Sandbox::None, "work", std::time::Duration::from_secs(2));
         let error = result.unwrap_err().to_string();
         assert!(error.contains("took longer than 2 seconds"), "{error}");
-        for file in ["child.pid", "session.pid"] {
+        for file in ["child.pid", "session.pid", "grandchild.pid"] {
             let pid: libc::pid_t = std::fs::read_to_string(dir.join("work").join(file)).unwrap().trim().parse().unwrap();
             let gone = (0..50).any(|_| {
                 // SAFETY: signal 0 only checks whether the process exists
@@ -1174,6 +1177,14 @@ sleep 120"#;
         assert!(alive, "another program with an old session's id was killed");
         assert_eq!(crate::runner::parent_of(std::process::id()), Some(std::os::unix::process::parent_id()));
         assert_eq!(crate::runner::parent_of(u32::MAX - 1), None, "a process that isn't there");
+        assert!(crate::runner::descends_from(std::process::id(), std::os::unix::process::parent_id()));
+        assert!(!crate::runner::descends_from(std::os::unix::process::parent_id(), std::process::id()), "a parent isn't a descendant");
+        assert!(!crate::runner::descends_from(u32::MAX - 1, std::process::id()));
+        // the Mac's way (ps) reads the same parents as /proc
+        for pid in [std::process::id(), std::os::unix::process::parent_id(), 1] {
+            assert_eq!(crate::runner::parent_from_ps(pid), crate::runner::parent_of(pid), "{pid}");
+        }
+        assert_eq!(crate::runner::parent_from_ps(u32::MAX - 1), None);
     }
 
     /// figures.json and rerun.json as figures.R writes them, with the rerun's table holding `v`

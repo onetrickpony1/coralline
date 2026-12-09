@@ -189,16 +189,21 @@ impl Runner {
 
     /// Stops a run and everything it started. Flatpak: killing its process ends the sandbox (`--die-with-parent`).
     /// Unix: first the groups of the R sessions figures.R started side by side, whose process ids it writes to
-    /// `sessions` (sessions.R: processx gives each a session of its own, outside R's group), but only those whose
-    /// parent is still this run's R, so an id the system has given since to another program is left alone; then R's
-    /// own group. Windows: the Job Object, which holds the sessions too; without one, taskkill on R's process tree,
+    /// `sessions` (sessions.R: processx gives each a session of its own, outside R's group), but only those that
+    /// are still a child or later descendant of the run's R, so an id the system has given since to another program
+    /// is left alone; then R's own group (processx's supervisor is in it). Windows: the Job Object, which holds the sessions too; without one, taskkill on R's process tree,
     /// which reaches the sessions while R runs (the ids in `sessions` aren't used there: Windows reuses them soon).
     pub(crate) fn stop(&self, child: &mut std::process::Child, guard: &Guard, sessions: &Path) {
         if self.sandbox == Sandbox::None {
             #[cfg(unix)]
             {
                 let started: Vec<u32> = std::fs::read_to_string(sessions).unwrap_or_default().lines().filter_map(|l| l.trim().parse().ok()).collect();
-                let ours: Vec<u32> = started.into_iter().filter(|&pid| parent_of(pid) == Some(child.id())).collect();
+                let ours: Vec<u32> = started.iter().copied().filter(|&pid| descends_from(pid, child.id())).collect();
+                if std::env::var_os("CORALLINE_TRACE_STOP").is_some() {
+                    // for CI: what was listed, each one's parent, and which were stopped
+                    let parents: Vec<String> = started.iter().map(|&pid| format!("{pid} (parent {:?})", parent_of(pid))).collect();
+                    eprintln!("stopping R {}: sessions listed {parents:?}, stopped {ours:?}", child.id());
+                }
                 for pid in ours.into_iter().chain(std::iter::once(child.id())) {
                     if let Ok(group) = libc::pid_t::try_from(pid) {
                         // SAFETY: kill() with a negative pid signals that process group: a session's, which processx
@@ -225,7 +230,8 @@ impl Runner {
     }
 }
 
-/// Unix: a process's parent (from /proc on Linux, else from ps), or None when it is gone
+/// Unix: a process's parent (from /proc on Linux, the kernel's proc_pidinfo on a Mac, else from ps), or None when it
+/// is gone
 #[cfg(unix)]
 pub(crate) fn parent_of(pid: u32) -> Option<u32> {
     if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
@@ -235,8 +241,39 @@ pub(crate) fn parent_of(pid: u32) -> Option<u32> {
     if std::path::Path::new("/proc/self/stat").exists() {
         return None; // a Linux /proc without this process: it is gone
     }
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: proc_pidinfo fills at most `size` bytes of a zeroed proc_bsdinfo
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as libc::c_int;
+        let n = unsafe { libc::proc_pidinfo(libc::c_int::try_from(pid).ok()?, libc::PROC_PIDTBSDINFO, 0, (&mut info as *mut libc::proc_bsdinfo).cast(), size) };
+        if n == size {
+            return Some(info.pbi_ppid);
+        }
+    }
+    parent_from_ps(pid)
+}
+
+/// A process's parent as ps tells it (a Mac has no /proc); ps pads the number with spaces
+#[cfg(unix)]
+pub(crate) fn parent_from_ps(pid: u32) -> Option<u32> {
     let out = Command::new("ps").args(["-o", "ppid=", "-p", &pid.to_string()]).output().ok()?;
     String::from_utf8_lossy(&out.stdout).trim().parse().ok()
+}
+
+/// Unix: whether `pid` is a child, grandchild or later descendant of `ancestor`, walking up its parents while
+/// they run (an id that belongs to another program now has a chain that doesn't reach `ancestor`)
+#[cfg(unix)]
+pub(crate) fn descends_from(pid: u32, ancestor: u32) -> bool {
+    let mut current = pid;
+    for _ in 0..64 {
+        match parent_of(current) {
+            Some(parent) if parent == ancestor => return true,
+            Some(parent) if parent > 1 && parent != current => current = parent,
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Windows: ends a process and every process it started
@@ -864,9 +901,93 @@ mod windows {
         }
     }
 
+    /// Who an access entry is for, compared as SIDs (EqualSid), so the same whether SDDL writes the SID in full or
+    /// as an alias (the built-in Administrator's is "LA")
     #[cfg(test)]
-    pub(super) fn current_user_sid() -> Option<String> {
-        user_sid()
+    #[derive(Debug, PartialEq)]
+    pub(super) enum Who {
+        User,
+        System,
+        Other(String),
+    }
+
+    /// An access entry: its type, who it is for, its flags and its rights
+    #[cfg(test)]
+    pub(super) type Entry = (u8, Who, u8, u32);
+
+    /// A file or folder's DACL (for tests): whether it is protected, and its entries
+    #[cfg(test)]
+    pub(super) fn dacl_entries(path: &Path) -> Result<(bool, Vec<Entry>), String> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, ConvertStringSidToSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT};
+        use windows_sys::Win32::Security::{
+            AclSizeInformation, EqualSid, GetAce, GetAclInformation, GetSecurityDescriptorControl, ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, DACL_SECURITY_INFORMATION,
+            PSECURITY_DESCRIPTOR, PSID, SE_DACL_PROTECTED,
+        };
+        let sid_of = |text: &str| -> Result<PSID, String> {
+            let w = wide(text);
+            let mut sid: PSID = std::ptr::null_mut();
+            // SAFETY: valid NUL-terminated input; freed by the caller with LocalFree
+            if unsafe { ConvertStringSidToSidW(w.as_ptr(), &mut sid) } == 0 {
+                return Err(format!("ConvertStringSidToSidW({text}): {}", std::io::Error::last_os_error()));
+            }
+            Ok(sid)
+        };
+        let user = sid_of(&user_sid().ok_or("no SID for this user")?)?;
+        let system = sid_of("S-1-5-18")?;
+        let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: the descriptor, which holds the DACL, and the SIDs are freed below; each entry is read within the
+        // ACL's own bounds as GetAce gives it
+        let result = unsafe {
+            let mut dacl: *mut ACL = std::ptr::null_mut();
+            let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            let error = GetNamedSecurityInfoW(wide_path.as_ptr(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, std::ptr::null_mut(), std::ptr::null_mut(), &mut dacl, std::ptr::null_mut(), &mut sd);
+            if error != ERROR_SUCCESS {
+                Err(format!("GetNamedSecurityInfoW: {}", std::io::Error::from_raw_os_error(error as i32)))
+            } else if dacl.is_null() {
+                LocalFree(sd);
+                Err("no DACL at all (open to everyone)".to_string())
+            } else {
+                let mut control = 0u16;
+                let mut revision = 0u32;
+                GetSecurityDescriptorControl(sd, &mut control, &mut revision);
+                let mut info: ACL_SIZE_INFORMATION = std::mem::zeroed();
+                GetAclInformation(dacl, (&mut info as *mut ACL_SIZE_INFORMATION).cast(), std::mem::size_of::<ACL_SIZE_INFORMATION>() as u32, AclSizeInformation);
+                let mut entries = Vec::new();
+                for i in 0..info.AceCount {
+                    let mut ace: *mut core::ffi::c_void = std::ptr::null_mut();
+                    if GetAce(dacl, i, &mut ace) == 0 {
+                        continue;
+                    }
+                    let ace = &*(ace as *const ACCESS_ALLOWED_ACE);
+                    let sid: PSID = (&ace.SidStart as *const u32).cast_mut().cast();
+                    let who = if EqualSid(sid, user) != 0 {
+                        Who::User
+                    } else if EqualSid(sid, system) != 0 {
+                        Who::System
+                    } else {
+                        let mut text: *mut u16 = std::ptr::null_mut();
+                        let mut name = String::from("?");
+                        if ConvertSidToStringSidW(sid, &mut text) != 0 {
+                            let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+                            name = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+                            LocalFree(text.cast());
+                        }
+                        Who::Other(name)
+                    };
+                    entries.push((ace.Header.AceType, who, ace.Header.AceFlags, ace.Mask));
+                }
+                LocalFree(sd);
+                Ok((control & SE_DACL_PROTECTED != 0, entries))
+            }
+        };
+        // SAFETY: allocated by ConvertStringSidToSidW
+        unsafe {
+            LocalFree(user);
+            LocalFree(system);
+        }
+        result
     }
 
     /// A Job Object that kills every process in it when it is closed: R, the R sessions figures.R starts, and
@@ -1050,20 +1171,25 @@ mod tests {
         let a = super::windows::private_dir(&parent, "1").unwrap();
         let b = super::windows::private_dir(&parent, "1").unwrap();
         assert_ne!(a, b, "a new name each time");
-        // the DACL as stored, read back with the system's own calls: protected (P), exactly the user and the
-        // system with full control for the folder and all in it, nothing inherited (no ID flag)
-        let user = super::windows::current_user_sid().expect("this user's SID");
-        let sddl = super::windows::dacl_sddl(&a).unwrap();
-        assert_eq!(sddl, format!("D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)"), "the folder's DACL");
+        // the DACL as stored, read back with the system's own calls and compared as SIDs: protected, exactly this
+        // user and the system, each allowed full control for the folder and all in it (OI, CI), nothing inherited
+        use super::windows::Who;
+        let full = windows_sys::Win32::Storage::FileSystem::FILE_ALL_ACCESS;
+        let (oi, ci, inherited) = (windows_sys::Win32::Security::OBJECT_INHERIT_ACE as u8, windows_sys::Win32::Security::CONTAINER_INHERIT_ACE as u8, windows_sys::Win32::Security::INHERITED_ACE as u8);
+        let sddl = super::windows::dacl_sddl(&a).unwrap_or_else(|e| e);
+        let (protected, entries) = super::windows::dacl_entries(&a).unwrap();
+        assert!(protected, "protected: {sddl}");
+        assert_eq!(entries, vec![(0, Who::User, oi | ci, full), (0, Who::System, oi | ci, full)], "the folder's DACL: {sddl}");
         // this user can work in it as R does: make a file and a folder, read the file back
         let file = a.join("Rf1a2b");
         std::fs::write(&file, "R writes here").unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "R writes here");
         std::fs::create_dir(a.join("Rtmp1a2b")).unwrap();
         std::fs::write(a.join("Rtmp1a2b").join("x"), "x").unwrap();
-        // what is made inside gets the same two entries, inherited
-        let inner = super::windows::dacl_sddl(&file).unwrap();
-        assert!(inner.contains(&format!(";;;{user})")) && inner.contains(";;;SY)") && inner.matches('(').count() == 2, "{inner}");
+        // what is made inside gets the same two, inherited
+        let inner_sddl = super::windows::dacl_sddl(&file).unwrap_or_else(|e| e);
+        let (_, inner) = super::windows::dacl_entries(&file).unwrap();
+        assert_eq!(inner, vec![(0, Who::User, inherited, full), (0, Who::System, inherited, full)], "a file inside: {inner_sddl}");
         assert!(super::windows::safe_parent(&parent), "a folder this user made");
         std::fs::remove_dir_all(&parent).unwrap();
     }

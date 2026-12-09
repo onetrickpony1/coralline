@@ -180,15 +180,21 @@ jobs:
         run: |
           list() { if [ "$RUNNER_OS" = Windows ]; then tasklist //FO CSV //NH | grep -iE '"(Rscript|R|Rterm)\.exe"' || true; else pgrep -lx 'R|Rscript' || true; fi; }
           if [ -n "$(list)" ]; then echo "R was running before the check:"; list; exit 1; fi
+          # the process tree (pid, parent, group), to see which R process started which session
+          tree() { if [ "$RUNNER_OS" != Windows ]; then ps -axo pid,ppid,pgid,command | grep -E 'coralline|/R( |$)|Rscript|exec/R|supervisor' | grep -v grep || true; fi; }
           start=$(date +%s)
-          if CORALLINE_RUN_LIMIT=15 src-tauri/target/release/coralline --figures "$JASP_DATA/6. Factor/G Factor.jasp" > /dev/null 2> figures-out/limit.err; then
+          CORALLINE_RUN_LIMIT=15 CORALLINE_TRACE_STOP=1 src-tauri/target/release/coralline --figures "$JASP_DATA/6. Factor/G Factor.jasp" > /dev/null 2> figures-out/limit.err &
+          run=$!
+          sleep 10; echo "during the run:"; tree
+          if wait "$run"; then
             echo "the run wasn't stopped"; exit 1
           fi
           echo "stopped after $(( $(date +%s) - start )) s:"; cat figures-out/limit.err
           grep -q "took longer than 15 seconds" figures-out/limit.err
+          if [ "$RUNNER_OS" != Windows ]; then grep -q "^stopping R .*stopped \[[0-9]" figures-out/limit.err || { echo "no R session was stopped"; exit 1; }; fi
           sleep 5
           left=$(list)
-          if [ -n "$left" ]; then echo "R left running:"; echo "$left"; exit 1; fi
+          if [ -n "$left" ]; then echo "R left running:"; echo "$left"; tree; exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
