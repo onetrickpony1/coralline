@@ -140,6 +140,8 @@
 - **A plot of one level gets that level's N.** ANOVA's descriptives plots drawn one per level of a factor (Gender: Female, Gender: Male) each gave the whole data set's N in the note (N = 92 for both in the Bugs example, instead of 63 and 29).
 - **Legend titles set by the legend itself are tidied too.** ANOVA's descriptives plots title their legend this way, so Tooth Growth's legend kept "supp" while its axes became Dose and Len; it is now Supp, and the figure's note and title checks see it.
 - **Plots of a distribution itself get no N.** Discover Distributions' density, cumulative probability and quantile plots draw the chosen distribution, not the data, yet their notes ended with the data set's N (N = 1,000 in the Normal distribution example). Its plots of the data keep the N.
+- **Bayesian contingency tables keep JASP's picture without a misleading reason.** Their log odds ratio plot is drawn from posterior samples, so a rerun never matches; the card now says the analysis has random parts instead of naming a Bayes factor that differed, and the analysis is no longer rerun for nothing.
+- **Figures of analyses with overwhelming Bayes factors are redrawn.** A Bayes factor the file saved as 1.6e14 can come back as ∞ in the rerun (R can't hold such odds), which made the check fail. Bayes factors of 10 billion or more on both sides now count as the same (the Singers example's Bayesian ANOVA).
 
 ## 0.3.0 - 2026-11-23
 

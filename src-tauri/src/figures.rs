@@ -322,8 +322,10 @@ fn random_analysis(analysis: &serde_json::Value) -> Option<String> {
 /// Analyses outside those modules that draw at random whatever their options: forecasts with simulated intervals
 /// (Prophet), MCMC (JAGS, Bayesian state space models), networks (layout and bootstraps), Bayesian process models
 /// (MCMC) and Learn Bayes's simulations without a seed. Learn Stats's sampling lessons and Learn Bayes's MCMC set a
-/// seed, so they rerun the same.
-const RANDOM_ANALYSES: [&str; 9] = [
+/// seed, so they rerun the same. Bayesian contingency tables draw only the log odds ratio plot, from posterior samples
+/// (and sample the Bayes factor of an independent multinomial design), so a rerun never matches either.
+const RANDOM_ANALYSES: [&str; 10] = [
+    "ContingencyTablesBayesian",
     "Prophet",
     "JAGS",
     "bayesianStateSpace",
@@ -416,7 +418,12 @@ fn tables<'a>(value: &'a serde_json::Value, path: String, out: &mut Vec<(String,
 fn number(value: &serde_json::Value) -> Option<f64> {
     match value {
         serde_json::Value::Number(n) => n.as_f64(),
-        serde_json::Value::String(s) => s.trim().parse().ok(),
+        serde_json::Value::String(s) => match s.trim() {
+            // JASP writes R's Inf as ∞
+            "∞" | "+∞" => Some(f64::INFINITY),
+            "-∞" | "−∞" => Some(f64::NEG_INFINITY),
+            t => t.parse().ok(),
+        },
         _ => None,
     }
 }
@@ -443,8 +450,14 @@ fn number(value: &serde_json::Value) -> Option<f64> {
 /// `2 RELATIVE |ln p|`. p values that differ by less than the floor are both shown as < .001 and pass as near zero.
 ///
 /// Counts (columns of JASP's type `integer` holding whole numbers: df, N, frequencies) must match exactly.
+///
+/// Bayes factors (columns named BF..., such as BF10 and BFInclusion) of `BF_CAP` (1e10) or more are all the same
+/// overwhelming evidence, and past a point R can't hold the odds: a posterior probability that rounds to 1 makes
+/// the rerun's inclusion Bayes factor infinite where the file saved 1.6e14 (JASP's Singers example). Two such
+/// values, both at the cap or above (infinite included), count as the same; one huge and one ordinary don't.
 const RELATIVE: f64 = 1e-4;
 const ABSOLUTE: f64 = 1e-6;
+const BF_CAP: f64 = 1e10;
 
 /// What a table column says about comparing its numbers: JASP's `type` and `format` for it (from the schema)
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -453,6 +466,8 @@ struct Column {
     pvalue: bool,
     /// the last decimal JASP shows (`dp:3` gives 0.001)
     unit: Option<f64>,
+    /// a Bayes factor column (BF10, BF01, BFInclusion, ...)
+    bayes_factor: bool,
 }
 
 impl Column {
@@ -460,7 +475,9 @@ impl Column {
         let Some(field) = field else { return Column::default() };
         let kind = field.get("type").and_then(|t| t.as_str()).unwrap_or("");
         let format = field.get("format").and_then(|f| f.as_str()).unwrap_or("");
-        Column::from_format(format, kind)
+        let name = field.get("name").and_then(|n| n.as_str()).unwrap_or("");
+        let bayes_factor = name.starts_with("BF") || name.to_lowercase().contains("bayesfactor");
+        Column { bayes_factor, ..Column::from_format(format, kind) }
     }
 
     fn from_format(format: &str, kind: &str) -> Column {
@@ -471,7 +488,7 @@ impl Column {
             .filter(|n| (0..=15).contains(n))
             .map(|n| 10f64.powi(-n));
         let pvalue = kind == "pvalue" || format.split(';').any(|part| part.trim().starts_with("p:"));
-        Column { integer: kind == "integer", pvalue, unit }
+        Column { integer: kind == "integer", pvalue, unit, bayes_factor: false }
     }
 
     fn same(&self, x: f64, y: f64) -> bool {
@@ -479,6 +496,9 @@ impl Column {
             return x.is_nan() && y.is_nan();
         }
         if x == y {
+            return true;
+        }
+        if self.bayes_factor && x >= BF_CAP && y >= BF_CAP {
             return true;
         }
         if x.is_infinite() || y.is_infinite() {
@@ -509,7 +529,7 @@ fn same_value(a: &serde_json::Value, b: &serde_json::Value, column: Column) -> b
             (serde_json::Value::Object(x), serde_json::Value::Object(y)) => {
                 let own = match (x.get("format").and_then(|f| f.as_str()), x.get("type").and_then(|t| t.as_str())) {
                     (None, None) => column,
-                    (format, kind) => Column::from_format(format.unwrap_or(""), kind.unwrap_or("")),
+                    (format, kind) => Column { bayes_factor: column.bayes_factor, ..Column::from_format(format.unwrap_or(""), kind.unwrap_or("")) },
                 };
                 x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).is_some_and(|w| same_value(v, w, own)))
             }
@@ -795,7 +815,7 @@ mod tests {
         let stat = Column::from_format("sf:4;dp:3", "number");
         let count = Column::from_format("", "integer");
         let plain = Column::default();
-        assert_eq!(p, Column { integer: false, pvalue: true, unit: Some(0.001) });
+        assert_eq!(p, Column { integer: false, pvalue: true, unit: Some(0.001), bayes_factor: false });
         // Larks and Owls (MixedModelsGLMM): the saved p and the rerun's, 5.9e-6 apart relative to their size
         assert!(p.same(0.0017687594858039433, 0.00176876985131035), "Larks and Owls p value");
         assert!(plain.same(0.0017687594858039433, 0.00176876985131035), "the same without a format");
@@ -833,6 +853,22 @@ mod tests {
         let cell = |v: f64| json!({ "c": { "schema": { "fields": [] }, "data": [{ "m": { "format": "dp:3", "value": v } }] } });
         assert!(super::same_tables(&cell(0.0), &cell(5e-6)).is_ok());
         assert!(super::same_tables(&cell(0.0), &cell(2e-4)).is_err());
+    }
+
+    #[test]
+    fn huge_bayes_factors_count_as_the_same() {
+        // #95, JASP's Singers example: BFInclusion 1.6e14 saved, "∞" in the rerun
+        let schema = json!({ "fields": [{ "name": "BFInclusion", "type": "number", "format": "sf:4;dp:3" }, { "name": "stat", "type": "number" }] });
+        let t = |bf: serde_json::Value, stat: serde_json::Value| json!({ "c": { "schema": schema, "data": [{ "BFInclusion": bf, "stat": stat }] } });
+        let saved = t(json!(162291878463800.94), json!(1.0));
+        assert!(super::same_tables(&saved, &t(json!("∞"), json!(1.0))).is_ok(), "1.6e14 and ∞");
+        assert!(super::same_tables(&saved, &t(json!(3.2e12), json!(1.0))).is_ok(), "two Bayes factors past the cap");
+        assert!(super::same_tables(&saved, &t(json!(5.0e9), json!(1.0))).is_err(), "one under the cap");
+        assert!(super::same_tables(&t(json!(12.5), json!(1.0)), &t(json!(12.6), json!(1.0))).is_err(), "ordinary Bayes factors still compared closely");
+        let huge = super::same_tables(&t(json!(1e1), json!(2e14)), &t(json!(1e1), json!("∞")));
+        assert!(huge.is_err(), "other columns aren't Bayes factors");
+        assert_eq!(super::number(&json!("∞")), Some(f64::INFINITY));
+        assert_eq!(super::number(&json!("−∞")), Some(f64::NEG_INFINITY));
     }
 
     #[test]
@@ -1056,6 +1092,9 @@ printf '[{"t":{"schema":{"fields":[{"name":"v","type":"integer"}]},"data":[{"v":
         assert!(super::random_parts(&efa, "modelContainer_screePlot").is_some(), "parallel analysis is simulated");
         assert!(super::random_parts(&efa, "pathPlot").is_none());
         assert!(super::random_parts(&json!({ "name": "ClassicMetaAnalysis", "options": {} }), "forestPlot").is_some());
+        // #94: the log odds ratio plot is drawn from posterior samples
+        assert!(super::random_parts(&json!({ "name": "ContingencyTablesBayesian", "options": {} }), "oddsRatioPlots_container_Method_Outcome_plot").is_some());
+        assert!(super::random_parts(&json!({ "name": "ContingencyTables", "options": {} }), "mosaicPlot").is_none());
         assert!(super::random_parts(&json!({ "name": "attributesCharts", "options": {}, "dynamicModule": { "moduleName": "jaspQualityControl" } }), "pChart").is_some());
     }
 
