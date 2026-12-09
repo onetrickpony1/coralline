@@ -1157,6 +1157,25 @@ sleep 120"#;
         std::fs::remove_dir_all(dir).unwrap();
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_run_leaves_alone_a_program_that_got_an_old_sessions_id() {
+        // a session that ended long ago, whose id the system has since given to another program (here one in a
+        // session of its own, as a session would be, but not started by the run's R): sessions.pid still lists it
+        let mut other = std::process::Command::new("perl").args(["-e", "use POSIX; POSIX::setsid(); sleep 60"]).spawn().unwrap();
+        let script = format!("echo {} >> \"$3/sessions.pid\"\nsleep 120", other.id());
+        let (result, dir) = fake_run_with("stale", &script, 1, crate::runner::Sandbox::None, "work", std::time::Duration::from_secs(1));
+        assert!(result.unwrap_err().to_string().contains("took longer"));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let alive = other.try_wait().unwrap().is_none();
+        let _ = other.kill();
+        let _ = other.wait();
+        std::fs::remove_dir_all(dir).unwrap();
+        assert!(alive, "another program with an old session's id was killed");
+        assert_eq!(crate::runner::parent_of(std::process::id()), Some(std::os::unix::process::parent_id()));
+        assert_eq!(crate::runner::parent_of(u32::MAX - 1), None, "a process that isn't there");
+    }
+
     /// figures.json and rerun.json as figures.R writes them, with the rerun's table holding `v`
     #[cfg(unix)]
     const WRITE_RESULTS: &str = r#"mkdir -p "$out"; printf 'png' > "$out/a1.png"

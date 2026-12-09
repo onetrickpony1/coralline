@@ -188,26 +188,27 @@ impl Runner {
     }
 
     /// Stops a run and everything it started. Flatpak: killing its process ends the sandbox (`--die-with-parent`).
-    /// Otherwise R's process group on Unix, and the groups of the R sessions figures.R started side by side, whose
-    /// process ids it writes to `sessions` (sessions.R: processx gives each a session of its own, outside R's group);
-    /// on Windows the Job Object, or the whole process tree with taskkill when R couldn't be put in one.
+    /// Unix: first the groups of the R sessions figures.R started side by side, whose process ids it writes to
+    /// `sessions` (sessions.R: processx gives each a session of its own, outside R's group), but only those whose
+    /// parent is still this run's R, so an id the system has given since to another program is left alone; then R's
+    /// own group. Windows: the Job Object, which holds the sessions too; without one, taskkill on R's process tree,
+    /// which reaches the sessions while R runs (the ids in `sessions` aren't used there: Windows reuses them soon).
     pub(crate) fn stop(&self, child: &mut std::process::Child, guard: &Guard, sessions: &Path) {
         if self.sandbox == Sandbox::None {
-            let started: Vec<u32> = std::fs::read_to_string(sessions).unwrap_or_default().lines().filter_map(|l| l.trim().parse().ok()).collect();
             #[cfg(unix)]
-            for pid in std::iter::once(child.id()).chain(started.iter().copied()) {
-                if let Ok(group) = libc::pid_t::try_from(pid) {
-                    // SAFETY: kill() with a negative pid signals that process group: R's own, or a session's, which
-                    // processx made its leader; then the process itself, in case it left its group
-                    unsafe {
-                        libc::kill(-group, libc::SIGKILL);
-                        libc::kill(group, libc::SIGKILL);
+            {
+                let started: Vec<u32> = std::fs::read_to_string(sessions).unwrap_or_default().lines().filter_map(|l| l.trim().parse().ok()).collect();
+                let ours: Vec<u32> = started.into_iter().filter(|&pid| parent_of(pid) == Some(child.id())).collect();
+                for pid in ours.into_iter().chain(std::iter::once(child.id())) {
+                    if let Ok(group) = libc::pid_t::try_from(pid) {
+                        // SAFETY: kill() with a negative pid signals that process group: a session's, which processx
+                        // made its leader, or R's own; then the process itself, in case it left its group
+                        unsafe {
+                            libc::kill(-group, libc::SIGKILL);
+                            libc::kill(group, libc::SIGKILL);
+                        }
                     }
                 }
-            }
-            #[cfg(windows)]
-            for pid in &started {
-                let _ = taskkill(*pid);
             }
             #[cfg(windows)]
             match &guard.0 {
@@ -216,13 +217,26 @@ impl Runner {
                     let _ = taskkill(child.id());
                 }
             }
-            #[cfg(not(any(unix, windows)))]
-            let _ = started;
+            let _ = sessions;
         }
         let _ = guard;
         let _ = child.kill();
         let _ = child.wait();
     }
+}
+
+/// Unix: a process's parent (from /proc on Linux, else from ps), or None when it is gone
+#[cfg(unix)]
+pub(crate) fn parent_of(pid: u32) -> Option<u32> {
+    if let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) {
+        // "pid (name) state ppid ...": the name may hold spaces and brackets, so after the last ")"
+        return stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse().ok();
+    }
+    if std::path::Path::new("/proc/self/stat").exists() {
+        return None; // a Linux /proc without this process: it is gone
+    }
+    let out = Command::new("ps").args(["-o", "ppid=", "-p", &pid.to_string()]).output().ok()?;
+    String::from_utf8_lossy(&out.stdout).trim().parse().ok()
 }
 
 /// Windows: ends a process and every process it started
@@ -873,6 +887,8 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
+    #[cfg(windows)]
+    use std::process::Command;
 
     fn installers() -> PathBuf {
         std::env::var_os("CORALLINE_TEST_INSTALLERS").map(PathBuf::from).unwrap_or_else(|| {
@@ -990,6 +1006,31 @@ mod tests {
         let old = super::mac_runner(&app).unwrap_err();
         assert!(old.contains("0.98.1.0") && old.contains("0.99.0 or later"), "{old}");
         std::fs::remove_dir_all(app.parent().unwrap()).unwrap();
+    }
+
+    /// Windows: the private folder R may get is closed to everyone but this user and the system from the start
+    /// (a protected DACL, no inherited entries), and gets a new name each time
+    #[cfg(windows)]
+    #[test]
+    fn rs_private_temporary_folder_on_windows_is_for_this_user_only() {
+        let parent = std::env::temp_dir().join(format!("coralline-private-{}", std::process::id()));
+        let a = super::windows::private_dir(&parent, "1").unwrap();
+        let b = super::windows::private_dir(&parent, "1").unwrap();
+        assert_ne!(a, b, "a new name each time");
+        let script = format!(
+            "$a = Get-Acl -LiteralPath '{}'; \"$($a.AreAccessRulesProtected) $($a.Access.Count)\"; $a.Access | ForEach-Object {{ \"$($_.IdentityReference) $($_.FileSystemRights) $($_.IsInherited)\" }}",
+            a.display()
+        );
+        let out = Command::new("powershell").args(["-NoProfile", "-Command", &script]).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+        assert_eq!(lines.next(), Some("True 2"), "protected, two entries: {text}");
+        let entries: Vec<&str> = lines.collect();
+        let user = std::env::var("USERNAME").unwrap().to_lowercase();
+        assert!(entries.iter().any(|e| e.to_lowercase().contains(&format!("\\{user} fullcontrol false"))), "{text}");
+        assert!(entries.iter().any(|e| e.starts_with("NT AUTHORITY\\SYSTEM FullControl False")), "{text}");
+        assert!(super::windows::safe_parent(&parent), "a folder this user made");
+        std::fs::remove_dir_all(&parent).unwrap();
     }
 
     #[test]
