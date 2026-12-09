@@ -1133,6 +1133,11 @@ function test_apaFigureSweep() {
 	var range = buildAPAFigure({ title: "Range Chart by Operator", containerTitles: ["range chart by operator"], plotName: "rangeChart", analysisName: "msaGaugeRR", options: {}, variables: ["Operator"], image: image }, 1);
 	t(range.title, "Range Chart by Operator", "figure titles: the repeat is found whatever its case (#81)");
 
+	// #100: JASP's word before a level that starts with the same word is said once
+	var opA = buildAPAFigure({ title: "Operator Operator A", containerTitles: ["Measurements by part x operator"], plotName: "NRpartOperatorGraph_Operator A", analysisName: "msaGaugeRR", options: {}, variables: [], image: image }, 1);
+	t(opA.title, "Measurements by Part X Operator: Operator A", "figure titles: a doubled first word is said once (#100)");
+	var opB = buildAPAFigure({ title: "Operators Operator A", containerTitles: ["Measurements"], plotName: "p", analysisName: "msaGaugeRR", options: {}, variables: [], image: image }, 1);
+	t(opB.title, "Measurements: Operators Operator A", "figure titles: only a word repeated in full is dropped (#100)");
 	// #82: a lone capital letter is a label, not the article
 	t(apaTitleCase("Operator A"), "Operator A", "apa: a capital letter label keeps its case (#82)");
 	t(apaTitleCase("Odds OR Risk"), "Odds OR Risk", "apa: a minor word written in capitals keeps them (#82)");

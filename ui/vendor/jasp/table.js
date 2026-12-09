@@ -3874,7 +3874,9 @@ function buildAPAFigure(info, figureNumber) {
 
 	// Title: JASP's plot title, with the container's when the plot has none or only names a level ("Gender: Male").
 	// Markup from ggtext titles ("*M*<sub>diff</sub>") is dropped: the title is plain italic text.
-	let parts = (info.containerTitles || []).concat(info.title ? [info.title] : []).map(_apaStripMarkup).map(_apaPlain).filter(function (t) { return t.trim() !== ""; });
+	// (JASP's "Operator Operator A", its word before a level that already starts with it, says the word once)
+	let undouble = function (t) { return t.replace(/^(\s*)(\p{L}{3,}) (?=\2(?![\p{L}\p{N}]))/iu, "$1"); };
+	let parts = (info.containerTitles || []).concat(info.title ? [info.title] : []).map(_apaStripMarkup).map(_apaPlain).map(undouble).filter(function (t) { return t.trim() !== ""; });
 	// a heading that only repeats the title under it ("Path Diagram" over "Path Diagram") is said once
 	let same = function (a, b) { return a.trim().toLowerCase() === b.trim().toLowerCase(); };
 	parts = parts.filter(function (t, k) { return k === parts.length - 1 || !same(t, parts[k + 1]); });
@@ -3915,7 +3917,7 @@ function buildAPAFigure(info, figureNumber) {
 	let splitBy = splitOption && isVariable(splitOption) ? splitOption : null;
 	let plotName = info.plotName || "";
 	let ownParts = (info.containerTitles || []).map(function (t) { return { text: _apaPlain(_apaStripMarkup(t)).trim(), container: true }; })
-		.concat([{ text: _apaPlain(_apaStripMarkup(info.title || "")).trim(), container: false }]);
+		.concat([{ text: undouble(_apaPlain(_apaStripMarkup(info.title || ""))).trim(), container: false }]);
 	ownParts = ownParts.filter(function (p, k) { return k === ownParts.length - 1 || ownParts[k + 1].text === "" || !same(p.text, ownParts[k + 1].text); });
 	if (parts.length > 0 && parts[parts.length - 1] === lastName && ownParts.every(function (p) { return p.text !== lastName; }))
 		ownParts.push({ text: lastName, container: false });

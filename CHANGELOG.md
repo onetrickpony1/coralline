@@ -135,6 +135,7 @@
 - **Short variable names of one analysis are written alike in figure titles.** When one short name stays as written because only you can write it out (hsm), the analysis's other short lower-case names stay as written too, so a title no longer mixes them: Correlations Among gpa, hsm, hss, hse, satm, and satv instead of Gpa, hsm, hss, Hse, Satm, and Satv.
 - **Meta-analysis figures give the number of studies** in their note, as the tables do: Number of studies = 13, with the number of effects and the total N when they are known.
 - **Circular distribution plots explain their marks:** the note says that the dots are the observed directions, that the dashed bars are a rose diagram of how often the directions fall in each sector, and that the arrow shows the mean direction and the mean resultant length, each only when the plot draws it.
+- **A figure title no longer doubles the word before a level.** JASP titles a plot of a level that already starts with its variable's name "Operator Operator A"; the figure title now says Operator A.
 
 ## 0.3.0 - 2026-11-23
 
