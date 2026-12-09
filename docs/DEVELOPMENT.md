@@ -31,6 +31,20 @@ tests/corpus/run.sh      # summary in the terminal, details in tests/corpus/repo
 
 What a pass looks like: `tests/apa/run.sh` ends with `passed N failed 0`, `tests/ui/run.sh` with `errors: 0 failed checks: 0` and a contrast line with 0 boxes below the limit, and `tests/corpus/run.sh` with 0 tables with problems and 0 with numbers missing from the copy. The counts grow with the tests and depend on your fixtures; on 2026-12-08 they were 570 APA tests, 31 interface tables, 9,208 contrast boxes and 472 corpus tables, and `cargo test --no-default-features` ran 66 + 2 + 2 tests.
 
+## Performance
+
+Coralline has to stay smooth on a basic laptop. `tests/perf/bench.py` measures it; it isn't run in CI, as the numbers depend on the computer, so compare two versions on the same computer in one run.
+
+```sh
+(cd src-tauri && cargo build --release --no-default-features)
+python3 -I tests/perf/bench.py cli --bin old=/path/to/old/coralline --bin new=src-tauri/target/release/coralline
+python3 -I tests/perf/bench.py ui --ui old=/path/to/old/ui --ui new=ui --figures FOLDER --profile 25
+```
+
+- `cli` times `coralline --json` and its peak memory on every file of the installed JASP's Data Library, and on three it makes bigger (200 analyses, 197,000 rows, a data set of 178,000 rows by 29 columns). `BENCH_ALL=1` lists every file.
+- `ui` opens one big file (every table of `tests/corpus/fixtures`, about 470, and 60 or more figures) in headless Chrome with the processor slowed down four times, through a stand-in for the app's commands, and times the first render, the figures arriving, a reload (Ctrl+R), a new first table number, typing a search, J and K, C, Shift+C and scrolling. `--figures FOLDER` takes real figures: `coralline --figures FILE.jasp > FOLDER/NAME.json` for Data Library files (NAME as the file is called there, such as `Album Sales`); without it the figures are made up. `--profile N` lists the functions that take the most time (`--profile-step reload` for one step), `--reduced` turns on Reduce effects, `--throttle 1` runs at full speed.
+- `--snapshot FILE` writes every card and every copy as HTML (`FILE-NAME.json` per `--ui`): two versions that should give the same output must give the same snapshot, byte for byte.
+
 ## The window test
 
 The tests above run the page in Chrome. `tools/window-smoke.sh` runs the real app window (WebKitGTK, with the app's Content Security Policy, navigation guard and commands) on Linux, in a private KDE compositor that draws to memory, so nothing appears on the screen. Run it before a release and after changes to `app.rs`, `tauri.conf.json`, the capabilities or how the page talks to the app.
