@@ -275,22 +275,6 @@ textBoxes <- function(x, y = NULL, labels = seq_along(x), adj = NULL, pos = NULL
   ax <- if (length(adj)) adj[1] else 0.5; ay <- if (length(adj) > 1) adj[2] else 0.5
   data.frame(label = labels, x0 = xy$x - ax * w, x1 = xy$x + (1 - ax) * w, y0 = xy$y - ay * h, y1 = xy$y + (1 - ay) * h)[nzchar(trimws(labels)) & is.finite(xy$x) & is.finite(xy$y), ]
 }
-# Labels drawn in a network or path diagram that run into each other (#93: SEM loadings where arrows cross, residual
-# variances side by side): qgraph places them itself and has no way to move them apart, so the figure gets a to-do.
-# The boxes are R's measure of the ink (strwidth, strheight: no room above or below); labels closer than a quarter of
-# their height (less than a word space) read as one ("0.98" over "0.26" above Txt in Mental Ability).
-labelOverlapTodo <- function(b) {
-  if (!is.data.frame(b) || nrow(b) < 2) return(NULL)
-  pairs <- character()
-  for (a in seq_len(nrow(b) - 1)) for (z in (a + 1):nrow(b)) {
-    m <- 0.25 * min(b$y1[a] - b$y0[a], b$y1[z] - b$y0[z])
-    if (b$x0[a] < b$x1[z] + m && b$x0[z] < b$x1[a] + m && b$y0[a] < b$y1[z] + m && b$y0[z] < b$y1[a] + m)
-      pairs <- c(pairs, sprintf("\u201c%s\u201d and \u201c%s\u201d", b$label[a], b$label[z]))
-  }
-  if (!length(pairs)) return(NULL)
-  sprintf("labels in the diagram run into each other (%s%s): move them apart in the picture, or give the values in the text or a table",
-    paste(head(unique(pairs), 2), collapse = ", "), if (length(unique(pairs)) > 2) sprintf(" and %d more", length(unique(pairs)) - 2) else "")
-}
 # Row labels of a table drawn as a plot (survival risk tables: "At Risk", "Events" beside the counts) moved left by
 # `pad` points. floorFonts raises the counts to 8 pt in a drawing whose columns are already laid out, and the first
 # count, centred on the panel's left edge, grows towards its row label until they nearly touch (#87). Only the

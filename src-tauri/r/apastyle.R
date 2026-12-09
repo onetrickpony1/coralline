@@ -403,7 +403,18 @@ apaTidyName <- function(v) {
 # the plot is drawn), so it is decoded first; the data's variable names in it are tidied (apaTidyName), then all in
 # title case, with the pieces apaTidyName keeps as written held out of it. Text in, text out with its attributes
 # (JASP's labels are named vectors); expressions go to apaTitleCaseAny.
+# A hyphen as a plotmath subscript in a title (the sequential plot's BF[0]["-"]) as a true minus (#92)
+subscriptMinus <- function(v) {
+  if (is.expression(v)) return(as.expression(lapply(v, subscriptMinus)))
+  if (is.call(v)) {
+    if (identical(v[[1]], as.name("[")) && length(v) >= 3)
+      for (k in 3:length(v)) if (identical(v[[k]], "-")) v[[k]] <- "\u2212"
+    for (k in seq_along(v)[-1]) if (is.language(v[[k]])) v[[k]] <- subscriptMinus(v[[k]])
+  }
+  v
+}
 apaAxisTitle <- function(v) {
+  if (is.language(v) || is.expression(v)) v <- subscriptMinus(v)
   if (!is.character(v) || length(v) != 1 || is.na(v)) return(apaTitleCaseAny(v))
   decode <- get0(".decodeColNamesLax", envir = globalenv(), ifnotfound = identity)
   s <- unname(as.character(decode(v)))
@@ -1518,50 +1529,65 @@ panelSizeIn <- function(p) {
   }
   c(side(g$widths, g$layout$l[k], g$layout$r[k], W), side(g$heights, g$layout$t[k], g$layout$b[k], H))
 }
-# Labels written beside points (the meta-analysis funnel plot's study names) that run into each other: the layer is
-# drawn with ggrepel instead, which moves the labels apart and joins each to its point with a line; the points and
-# the text stay as they are. A white edge keeps the letters readable on dark shading (#93). Only labels that touch
-# at the printed size change anything.
-repelLabels <- function(p, changes) {
-  if (!inherits(p, "ggplot") || !inherits(p$facet, "FacetNull") || !requireNamespace("ggrepel", quietly = TRUE)) return(p)
+# Labels written beside points in a ggplot (the meta-analysis funnel plot's study names) that run into each other: a
+# to-do for the figure (#93). Only text layers whose every label is within a quarter inch of a point count (a forest
+# plot's text columns share the points' rows, far from them), measured at the printed size.
+pointLabelsTodo <- function(p) {
+  if (!inherits(p, "ggplot") || !inherits(p$facet, "FacetNull")) return(p)
   geoms <- vapply(p$layers, function(l) class(l$geom)[1], "")
-  if (!any(geoms %in% c("GeomPoint", "GeomJaspPoint"))) return(p)
   idx <- which(geoms == "GeomText")
-  if (!length(idx)) return(p)
+  if (!any(geoms %in% c("GeomPoint", "GeomJaspPoint")) || !length(idx)) return(p)
   b <- tryCatch(suppressMessages(suppressWarnings(ggplot2::ggplot_build(p))), error = function(e) NULL)
   size <- panelSizeIn(p)
   if (is.null(b) || is.null(size)) return(p)
   pp <- b$layout$panel_params[[1]]
   xr <- tryCatch(pp$x$continuous_range, error = function(e) NULL); yr <- tryCatch(pp$y$continuous_range, error = function(e) NULL)
   if (!is.numeric(xr) || !is.numeric(yr) || diff(xr) == 0 || diff(yr) == 0) return(p)
+  pts <- do.call(rbind, lapply(which(geoms %in% c("GeomPoint", "GeomJaspPoint")), function(j) b$data[[j]][, c("x", "y")]))
+  px <- (pts$x - xr[1]) / diff(xr) * size[1]; py <- (pts$y - yr[1]) / diff(yr) * size[2]
   for (i in idx) {
     l <- p$layers[[i]]; d <- b$data[[i]]
     if (isTRUE(l$geom_params$parse) || !is.data.frame(d) || nrow(d) < 2 || !all(c("x", "y", "label") %in% names(d))) next
     lab <- as.character(d$label)
     pt <- (if (is.numeric(d$size)) d$size else 3.88) * ggplot2::.pt * apaScaleK
-    w <- textWidthIn(lab, pt[1]); h <- pt / 72
-    hj <- if (is.numeric(d$hjust)) d$hjust else 0.5
+    # (the ink of a line of text: about 0.72 of the font size, as strheight measures it)
+    w <- textWidthIn(lab, pt[1]); h <- 0.72 * pt / 72
+    # (justification as a number, or as a word: the funnel plot writes hjust = "right" for labels left of their point)
+    just <- function(v) {
+      if (is.numeric(v)) return(rep_len(v, nrow(d)))
+      if (!is.character(v)) return(rep(0.5, nrow(d)))
+      out <- c(left = 0, bottom = 0, center = 0.5, centre = 0.5, middle = 0.5, right = 1, top = 1)[v]
+      out[is.na(out)] <- suppressWarnings(as.numeric(v[is.na(out)]))
+      out[is.na(out)] <- 0.5
+      rep_len(unname(out), nrow(d))
+    }
+    hj <- just(d$hjust); vj <- just(d$vjust)
     cx <- (d$x - xr[1]) / diff(xr) * size[1]; cy <- (d$y - yr[1]) / diff(yr) * size[2]
-    x0 <- cx - hj * w; x1 <- x0 + w; y0 <- cy - h / 2; y1 <- cy + h / 2
-    touch <- FALSE
-    for (a in seq_len(nrow(d) - 1)) for (z in (a + 1):nrow(d))
-      if (x0[a] < x1[z] && x0[z] < x1[a] && y0[a] < y1[z] && y0[z] < y1[a]) touch <- TRUE
-    if (!touch) next
-    # only labels of points: each one within a quarter inch of a point drawn in the plot (a forest plot's text
-    # columns share the points' rows, far from them, and stay as they are)
-    pts <- do.call(rbind, lapply(which(geoms %in% c("GeomPoint", "GeomJaspPoint")), function(j) b$data[[j]][, c("x", "y")]))
-    px <- (pts$x - xr[1]) / diff(xr) * size[1]; py <- (pts$y - yr[1]) / diff(yr) * size[2]
     onPoint <- vapply(seq_len(nrow(d)), function(a) any(sqrt((px - cx[a])^2 + (py - cy[a])^2) <= 0.25), FALSE)
     if (!all(onPoint)) next
-    data <- if (is.data.frame(l$data)) l$data else p$data
-    family <- l$aes_params$family %||% apaFamily
-    p$layers[[i]] <- ggrepel::geom_text_repel(data = data, mapping = l$mapping, inherit.aes = l$inherit.aes,
-      size = d$size[1], family = family, colour = if (is.character(d$colour)) d$colour[1] else "black",
-      bg.colour = "white", bg.r = 0.12, min.segment.length = 0, segment.size = 0.3, max.overlaps = Inf, seed = 1,
-      box.padding = 0.15, point.padding = 0.1)
-    changes$add("labels that ran into each other moved apart, each joined to its point")
+    todo <- labelOverlapTodo(data.frame(label = lab, x0 = cx - hj * w, x1 = cx + (1 - hj) * w, y0 = cy - vj * h, y1 = cy + (1 - vj) * h), "plot")
+    if (!is.null(todo)) attr(p, "apaTodos") <- unique(c(attr(p, "apaTodos"), todo))
   }
   p
+}
+# Labels that run into each other (#93): a to-do naming them, NULL when none do. Used for path and network diagrams
+# (plotQgraph, engine.R: SEM loadings where arrows cross, residual variances side by side), which qgraph places
+# itself, and for labels written beside points in a ggplot (pointLabelsTodo: the funnel plot's study names). Moving
+# them was tried with ggrepel and made the funnel plot worse (labels by the wrong point, points hidden), so the
+# picture stays as JASP lays it out. `b` holds the labels' ink boxes (strwidth, strheight: no room above or below);
+# labels closer than a quarter of their height (less than a word space) read as one ("0.98" over "0.26" above Txt in
+# Mental Ability).
+labelOverlapTodo <- function(b, where = "diagram") {
+  if (!is.data.frame(b) || nrow(b) < 2) return(NULL)
+  pairs <- character()
+  for (a in seq_len(nrow(b) - 1)) for (z in (a + 1):nrow(b)) {
+    m <- 0.25 * min(b$y1[a] - b$y0[a], b$y1[z] - b$y0[z])
+    if (b$x0[a] < b$x1[z] + m && b$x0[z] < b$x1[a] + m && b$y0[a] < b$y1[z] + m && b$y0[z] < b$y1[a] + m)
+      pairs <- c(pairs, sprintf("\u201c%s\u201d and \u201c%s\u201d", b$label[a], b$label[z]))
+  }
+  if (!length(pairs)) return(NULL)
+  sprintf("labels in the %s run into each other (%s%s): move them apart in the picture, or give the values in the text or a table", where,
+    paste(head(unique(pairs), 2), collapse = ", "), if (length(unique(pairs)) > 2) sprintf(" and %d more", length(unique(pairs)) - 2) else "")
 }
 # A legend below or above the plot, in one row wider than the picture (MetaAnalysis' risk-of-bias summary cut off its
 # last key): two rows
@@ -1907,7 +1933,7 @@ apaPlot <- function(p) {
     p <- safeStep(p, "zeros on bounded values", changes, function(p) areaProbabilityText(fillBreaks(boundedText(p, bounded))))
     p <- safeStep(p, "fewer ticks where their labels would touch", changes, function(p) if (inherits(p$facet, "FacetNull")) crowdedXTicks(p, apaPanelIn, changes) else p)
     p <- safeStep(p, "text kept inside the panel", changes, function(p) fitTextX(p, changes))
-    p <- safeStep(p, "labels moved apart", changes, function(p) repelLabels(p, changes))
+    p <- safeStep(p, "labels that run into each other", changes, pointLabelsTodo)
     p <- safeStep(p, "panel letters", changes, function(p) facetLetters(p, changes))
   }
   else if (inherits(p, "jaspGraphsPlot")) {
@@ -2000,6 +2026,7 @@ plotFacts <- function(p) {
       if (!grepl("Text|Label", class(g$layers[[j]]$geom)[1]) || j > length(built)) return(NULL)
       v <- built[[j]]$label
       if (is.factor(v)) v <- as.character(v)   # labels from a factor column: their text, not R code ("structure(1L, ...)")
+      if (is.character(v)) v <- plainHypotheses(v)   # the pie's labels as JASP wrote them ("data | H0"): the note looks for them
       if (is.null(v)) NULL else vapply(v, function(x) paste(deparse(x), collapse = ""), "")
     }))
     # the facts keep the hyphen of BF[0]['-'] (#92 draws a true minus): buildAPAFigure reads that form for the note
@@ -2008,7 +2035,8 @@ plotFacts <- function(p) {
       sc <- tryCatch(g$scales$get_scales(x), error = function(e) NULL)
       v <- if (!is.null(guideTitle(sc))) guideTitle(sc) else if (!is.null(sc) && !inherits(sc$name, "waiver") && !is.null(sc$name)) sc$name else g$labels[[x]]
       if (is.expression(v) && length(v) == 1) v <- v[[1]]   # ggplot2 4 keeps some titles as expression(...)
-      if (is.character(v)) v[1] else if (is.null(v)) NA_character_ else paste(deparse(v), collapse = "")
+      # (with the hyphen of BF[0]["-"], as the note builder reads it)
+      if (is.character(v)) v[1] else if (is.null(v)) NA_character_ else gsub("\\[(\\s*)(['\"])\u2212(['\"])(\\s*)\\]", "[\\1\\2-\\3\\4]", paste(deparse(v), collapse = ""), perl = TRUE)
     }
     # points in a box plot: outliers (every point beyond its box's whiskers, as JASP's Descriptives draws them in a
     # layer of their own) or individual scores (jittered)
@@ -2312,6 +2340,14 @@ quotedMinus <- function(v) quotedMap(v, trueMinus)
 hypothesisMinus <- function(v) if (is.character(v)) gsub("\\[(\\s*)(['\"])-(['\"])(\\s*)\\]", "[\\1\\2\u2212\\3\\4]", v, perl = TRUE) else v
 # (plain labels become plotmath, H[0] and H['−'], drawn in the plot's own font: Liberation Sans has no subscript
 # characters, and a label in another font stood out). NULL when no label is such a hypothesis.
+# The labels hypothesisPlotmath writes, back as JASP wrote them: "data | "*H[0] -> "data | H0", H['−'] -> "H-". The
+# facts give the note builder this form (it finds the pie by "data | H").
+plainHypotheses <- function(v) {
+  if (!is.character(v)) return(v)
+  sub <- c("0" = "0", "1" = "1", "'+'" = "+", "'\u2212'" = "-", "'-'" = "-")
+  m <- regmatches(v, regexec("^(?:\"([^\"]*)\"\\*)?H\\[(0|1|'\\+'|'\u2212'|'-')\\]$", v, perl = TRUE))
+  vapply(seq_along(v), function(i) if (length(m[[i]]) == 3) paste0(m[[i]][2], "H", sub[[m[[i]][3]]]) else v[i], "")
+}
 hypothesisPlotmath <- function(v) {
   if (!is.character(v)) return(NULL)
   m <- regmatches(v, regexec("^(data \\| )?H([01+-])$", v))

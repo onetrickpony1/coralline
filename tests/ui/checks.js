@@ -530,6 +530,19 @@
 		expect(!/N = /.test(notes[0]) && !/N = /.test(notes[1]), "#85: a plot of the theoretical distribution gets no N (" + notes.slice(0, 2).join(" | ").replace(/\n/g, " ") + ")");
 		expect(/N = 1,000\./.test(notes[2]), "#85: a plot of the data keeps its N");
 		app.showFigures(null);
+		// #92: the pie's labels drawn as H₀ and H₋ are recorded as JASP wrote them, so the note still explains the pie
+		var bayes = JSON.parse(JSON.stringify(window.FIXTURES["Beer Goggles"]));
+		bayes.analyses[0].name = "TTestBayesianIndependentSamples";
+		app.show(bayes, "Beer bayes.jasp");
+		var piePlots = function (labels) { return { panels: 3, plots: [{ geoms: ["GeomText"], text: ['"BF[0][\'-\'] == 7.000"', '"BF[\'-\'][0] == 0.143"'] },
+			{ geoms: ["GeomBar", "GeomText"], text: labels }, { geoms: ["GeomLine", "GeomJaspPoint"], x: "Effect size \u03b4", y: "Density" }] }; };
+		app.showFigures({ figures: [
+			{ analysis: 1, name: "ttestContainer_inferentialPlots_drp_priorAndPosteriorPlot", title: "Prior and Posterior", trusted: true, src: px, original: px, widthIn: 4, heightIn: 3,
+				facts: piePlots(['"data | H0"', '"data | H-"']) }], options: [{}] });
+		notes = app.state.figureItems.map(function (f) { return f.apa ? f.apa.text : ""; });
+		expect(/The pie chart shows the posterior probability of each hypothesis/.test(notes[0]), "#92: the note explains the pie (" + notes[0].replace(/\n/g, " ") + ")");
+		expect(/BF\u2080\u208b = /.test(notes[0]), "#92: the note writes BF\u2080\u208b");
+		app.showFigures(null);
 	}
 
 	// Opening another file drops the last file's figures, and opening a file counts as using its settings

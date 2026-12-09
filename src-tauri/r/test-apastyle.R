@@ -434,19 +434,28 @@ pq <- ggplot_build(apaText(ggplot(data.frame(x = 1, y = 1, l = pm), aes(x, y, la
 check(grepl("CI'\\s*:", pq) || grepl("CI:", pq), FALSE, "plotmath interval: no colon")
 check(is.expression(parse(text = pq)), TRUE, "plotmath interval: still parses")
 check(quotedMinus("'a'~'-1'"), "'a'~'−1'", "plotmath in single quotes: true minus")
-# #93: labels beside points that run into each other are moved apart (ggrepel); labels apart stay as drawn
+# #93: labels beside points that run into each other give a to-do; the plot is left as JASP drew it
 oldFig <- apaFigureIn; apaFigureIn <- c(5, 4)
 near <- ggplot(data.frame(x = c(1, 1.05, 3), y = c(1, 1.02, 3), s = c("Frimodt-Moller et al (1973)", "Coetzee & Berjak (1968)", "Aronson (1948)")), aes(x, y, label = s)) +
   geom_point() + geom_text(hjust = 0, nudge_x = 0.05) + xlim(0, 4) + ylim(0, 4)
-log <- character(); nq <- repelLabels(near, list(add = function(x) log <<- c(log, x)))
-check(list(class(nq$layers[[2]]$geom)[1], length(log)), list("GeomTextRepel", 1L), "#93: touching labels repelled")
-check(identical(nq$layers[[1]], near$layers[[1]]) && identical(nq$data, near$data), TRUE, "#93: the points and the data stay")
+nq <- pointLabelsTodo(near)
+check(grepl("labels in the plot run into each other (\u201cFrimodt-Moller et al (1973)\u201d and \u201cCoetzee & Berjak (1968)\u201d)", attr(nq, "apaTodos"), fixed = TRUE), TRUE, "#93: touching point labels: a to-do naming them")
+check(identical(nq$layers, near$layers) && identical(nq$data, near$data), TRUE, "#93: the layers and the data stay as JASP drew them")
 far <- ggplot(data.frame(x = c(1, 3), y = c(1, 3), s = c("Aronson (1948)", "Hart (1977)")), aes(x, y, label = s)) + geom_point() + geom_text(hjust = 0) + xlim(0, 4) + ylim(0, 4)
-check(class(repelLabels(far, noChanges)$layers[[2]]$geom)[1], "GeomText", "#93: labels apart stay")
+check(is.null(attr(pointLabelsTodo(far), "apaTodos")), TRUE, "#93: labels apart: no to-do")
+# labels justified by words, either side of their points (the funnel plot: hjust "right" left of a point, "left" right
+# of it), touch only when they reach each other
+sides <- ggplot(data.frame(x = c(1.5, 2), y = c(1, 1.05), s = c("Stein & Aronson (1953)", "TPT Madras (1980)"), h = c("right", "left")),
+  aes(x, y, label = s, hjust = h)) + geom_point() + geom_text(nudge_x = c(-0.05, 0.05)) + xlim(0, 4) + ylim(0, 4)
+check(is.null(attr(pointLabelsTodo(sides), "apaTodos")), TRUE, "#93: labels on either side of their points: no to-do")
+sides2 <- ggplot(data.frame(x = c(1.5, 2), y = c(1, 1.05), s = c("Stein & Aronson (1953)", "TPT Madras (1980)"), h = c("left", "right")),
+  aes(x, y, label = s, hjust = h)) + geom_point() + geom_text() + xlim(0, 4) + ylim(0, 4)
+check(is.character(attr(pointLabelsTodo(sides2), "apaTodos")), TRUE, "#93: labels written towards each other: a to-do")
 cols <- ggplot(data.frame(x = c(3, 3.2), y = c(1, 1.05), s = c("Frimodt-Moller et al", "Comstock et al")), aes(x, y)) + geom_point() +
   geom_text(aes(x = 0, label = s), hjust = 0) + geom_text(aes(x = 0.3, label = "1973"), hjust = 0) + xlim(0, 4) + ylim(0, 4)
-check(unname(vapply(repelLabels(cols, noChanges)$layers[2:3], function(l) class(l$geom)[1], "")), c("GeomText", "GeomText"), "#93: text columns away from the points stay (forest plot)")
-check(inherits(tryCatch(ggplotGrob(nq), error = function(e) e), "gtable"), TRUE, "#93: the repelled labels draw")
+check(is.null(attr(pointLabelsTodo(cols), "apaTodos")), TRUE, "#93: text columns away from the points: no to-do (forest plot)")
+nf <- plotFacts(apaPlot(near))
+check(any(grepl("labels in the plot run into each other", nf$todos)), TRUE, "#93: the to-do reaches the figure's facts")
 apaFigureIn <- oldFig
 # #92: one-sided hypotheses in Bayesian plots: a true minus in plotmath subscripts, subscripts in the pie's labels
 check(hypothesisMinus(c("BF[0]['-'] == 7", "Evidence~'for'~H[\"-\"]", "BF['+'][0] == 1", "a - b")),
@@ -462,6 +471,13 @@ pie <- ggplot(data.frame(x = 1:2, y = 1:2, lab = c("data | H0", "data | H-")), a
 pq <- apaText(pie)
 check(list(pq$layers[[1]]$data$.apaLabel, isTRUE(pq$layers[[1]]$geom_params$parse)), list(c('"data | "*H[0]', '"data | "*H[\'\u2212\']'), TRUE), "#92: mapped pie labels")
 check(inherits(tryCatch(ggplotGrob(pq), error = function(e) e), "gtable"), TRUE, "#92: the pie labels draw")
+check(plotFacts(pq)$plots[[1]]$text, c('"data | H0"', '"data | H-"'), "#92: the facts keep the pie labels as JASP wrote them (the note looks for \"data | H\")")
+check(plotFacts(bq)$plots[[1]]$text[2], '"data | H-"', "#92: also a label set on the layer")
+check(plainHypotheses(c('"data | "*H[0]', "H['\u2212']", "H['+']", "Hello")), c("data | H0", "H-", "H+", "Hello"), "#92: plotmath hypotheses back to JASP's text")
+seqp <- ggplot(data.frame(n = 1:3, bf = 1:3), aes(n, bf)) + geom_line() + ylab(expression(BF[0]["-"]))
+sq <- apaGgplot(seqp, noChanges)
+check(identical(sq$labels$y, expression(BF[0]["\u2212"])) || identical(sq$labels$y, quote(BF[0]["\u2212"])), TRUE, "#92: the sequential plot's y axis title gets a true minus")
+check(plotFacts(sq)$plots[[1]]$y, 'BF[0]["-"]', "#92: the facts keep the axis title's hyphen")
 check(is.expression(parse(text = bq$layers[[1]]$aes_params$label)), TRUE, "#92: still parses")
 check(any(grepl("BF[0]['-']", plotFacts(bq)$plots[[1]]$text, fixed = TRUE)), TRUE, "#92: the facts keep the form the note reads")
 # panel letters on a faceted plot; JASP's "a) " before the headings goes
@@ -798,7 +814,7 @@ check(identical(rl$widths, risk$widths), TRUE, "#87: the columns keep their widt
 km <- ggplotGrob(ggplot(data.frame(x = 1:3, y = 3:1), aes(x, y)) + geom_step())
 check(identical(roomForRowLabels(km, 3)$grobs[[which(km$layout$name == "axis-l")]]$name, km$grobs[[which(km$layout$name == "axis-l")]]$name), TRUE, "#87: a plot with no text in its panel keeps its axis")
 # #93: labels of a diagram that overlap give the figure a to-do; labels apart give none
-for (e in parse("engine.R")) if (is.call(e) && identical(e[[1]], as.name("<-")) && as.character(e[[2]]) %in% c("textBoxes", "labelOverlapTodo")) eval(e)
+for (e in parse("engine.R")) if (is.call(e) && identical(e[[1]], as.name("<-")) && identical(e[[2]], as.name("textBoxes"))) eval(e)
 ov <- data.frame(label = c("1.00", "2.00", "x1"), x0 = c(0, 0.05, 2), x1 = c(0.3, 0.35, 2.2), y0 = c(0, 0.02, 2), y1 = c(0.1, 0.12, 2.1))
 check(grepl("\u201c1.00\u201d and \u201c2.00\u201d", labelOverlapTodo(ov)), TRUE, "#93: overlapping diagram labels: a to-do naming them")
 check(is.null(labelOverlapTodo(ov[c(1, 3), ])), TRUE, "#93: labels apart: no to-do")
