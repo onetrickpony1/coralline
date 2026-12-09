@@ -750,6 +750,15 @@ check(c(eff(fl, fl$children[[1]]), eff(fl, fl$children[[2]])), c(8, 8), "#47: 8 
 tg2 <- grid::gTree(children = grid::gList(grid::textGrob("11")), gp = grid::gpar(fontsize = 8, cex = 0.8))
 fl2 <- floorFonts(tg2, 8)
 check(isTRUE(eff(fl2, fl2$children[[1]]) >= 8 - 1e-9), TRUE, "#47: cex on the parent")
+# #87: a risk table's row labels move left, clear of the first count; a plot without text in its panel stays
+for (e in parse("engine.R")) if (is.call(e) && identical(e[[1]], as.name("<-")) && identical(e[[2]], as.name("roomForRowLabels"))) eval(e)
+risk <- ggplotGrob(ggplot(data.frame(x = c(0, 50), y = c("At Risk", "Events"), n = c("11", "0")), aes(x, y, label = n)) + geom_text())
+rl <- roomForRowLabels(risk, 3)
+ax <- rl$grobs[[which(rl$layout$name == "axis-l")]]
+check(identical(ax$name, "apaRowLabels") && isTRUE(abs(grid::convertX(ax$vp$x, "pt", valueOnly = TRUE) - grid::convertX(grid::unit(0.5, "npc") - grid::unit(3, "pt"), "pt", valueOnly = TRUE)) < 1e-6), TRUE, "#87: row labels moved 3 pt left")
+check(identical(rl$widths, risk$widths), TRUE, "#87: the columns keep their widths, so the panel stays lined up")
+km <- ggplotGrob(ggplot(data.frame(x = 1:3, y = 3:1), aes(x, y)) + geom_step())
+check(identical(roomForRowLabels(km, 3)$grobs[[which(km$layout$name == "axis-l")]]$name, km$grobs[[which(km$layout$name == "axis-l")]]$name), TRUE, "#87: a plot with no text in its panel keeps its axis")
 # #48: qgraph labels at the floor or more (plotQgraph, engine.R)
 for (e in parse("engine.R")) if (is.call(e) && identical(e[[1]], as.name("<-")) && identical(e[[2]], as.name("plotQgraph"))) eval(e)
 if (requireNamespace("qgraph", quietly = TRUE)) {

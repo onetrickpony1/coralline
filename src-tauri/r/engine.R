@@ -258,10 +258,30 @@ plotQgraph <- function(q, smallest) {
   environment(pq) <- env
   pq(q)
 }
+# Row labels of a table drawn as a plot (survival risk tables: "At Risk", "Events" beside the counts) moved left by
+# `pad` points. floorFonts raises the counts to 8 pt in a drawing whose columns are already laid out, and the first
+# count, centred on the panel's left edge, grows towards its row label until they nearly touch (#87). Only the
+# axis labels move: the panel keeps its place, lined up with the plot above it.
+roomForRowLabels <- function(g, pad) {
+  hasText <- function(x) inherits(x, "text") || (inherits(x, "gTree") && any(vapply(x$children, hasText, FALSE))) ||
+    (inherits(x, "gtable") && any(vapply(x$grobs, hasText, FALSE)))
+  if (inherits(g, "gtable") && length(g$grobs)) {
+    names <- g$layout$name
+    panel <- which(names == "panel")
+    axis <- which(names == "axis-l")
+    if (length(panel) == 1 && length(axis) == 1 && hasText(g$grobs[[panel]]) && hasText(g$grobs[[axis]]))
+      g$grobs[[axis]] <- grid::gTree(children = grid::gList(g$grobs[[axis]]), name = "apaRowLabels",
+        vp = grid::viewport(x = grid::unit(0.5, "npc") - grid::unit(pad, "pt")))
+    else g$grobs <- lapply(g$grobs, roomForRowLabels, pad = pad)
+  }
+  if (inherits(g, "gTree") && !inherits(g, "gtable") && length(g$children))
+    g <- grid::setChildren(g, do.call(grid::gList, unname(lapply(g$children, roomForRowLabels, pad = pad))))
+  g
+}
 drawJasp <- function(p) {
   d <- jaspBase:::decodeplot(keepHiddenGuides(p))
   if (inherits(d, "patchwork")) {
-    g <- tryCatch(floorFonts(patchwork::patchworkGrob(d), 8 / apaScaleK), error = function(e) NULL)
+    g <- tryCatch(roomForRowLabels(floorFonts(patchwork::patchworkGrob(d), 8 / apaScaleK), 3 / apaScaleK), error = function(e) NULL)
     if (!is.null(g)) { grid::grid.newpage(); grid::grid.draw(g); return(invisible()) }
   }
   if (inherits(d, "grob")) grid::grid.draw(d)
