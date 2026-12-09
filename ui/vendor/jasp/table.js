@@ -1169,9 +1169,17 @@ function _apaNotes(footnotes) {
 			general.push(text);
 		else if (_.isString(sym) && /^[*\u2217\u2020\u2021]+$/.test(_apaPlain(sym))) {
 			// JASP's flag note reads "* p < .05, ** p < .01, *** p < .001": APA writes "*p < .05. **p < .01. ***p < .001."
-			let levels = (_apaPlain(sym) + " " + _apaPlain(footnote.text)).match(/(\*+)\s*p\s*<\s*(\.\d+)/g);
-			if (levels && levels.length > 0 && _apaPlain(footnote.text).replace(/[\s*p<.,\d]/g, "") === "")
-				probability.push({ symbol: "", text: levels.map(function (l) { let m = l.match(/(\*+)\s*p\s*<\s*(\.\d+)/); return m[1] + "<i>p</i> &lt; " + m[2] + "."; }).join(" ") });
+			// (one-sided tests end it with ", one-tailed": "***p < .001, one-tailed.")
+			let flagText = _apaPlain(footnote.text);
+			let tail = /,\s*(one-tailed)\.?\s*$/.exec(flagText);
+			if (tail)
+				flagText = flagText.slice(0, tail.index);
+			let levels = (_apaPlain(sym) + " " + flagText).match(/(\*+)\s*p\s*<\s*(\.\d+)/g);
+			if (levels && levels.length > 0 && flagText.replace(/[\s*p<.,\d]/g, "") === "")
+				probability.push({ symbol: "", text: levels.map(function (l, k) {
+					let m = l.match(/(\*+)\s*p\s*<\s*(\.\d+)/);
+					return m[1] + "<i>p</i> &lt; " + m[2] + (tail && k === levels.length - 1 ? ", " + tail[1] : "") + ".";
+				}).join(" ") });
 			else if (text !== "")
 				probability.push({ symbol: sym, text: text });
 		}
@@ -1322,6 +1330,7 @@ function apaCorrelationPairsModel(model) {
 		pairs[a + "," + b] = row;
 	}
 
+	// Fields are named by position (v0_pearson_estimate, c0), so no variable name can clash with another field
 	let attrs = Object.assign({}, model.attributes);
 	let rows = [];
 	let newFields;
@@ -1333,7 +1342,7 @@ function apaCorrelationPairsModel(model) {
 		variables.forEach(function (v, i) {
 			for (let f of stats) {
 				let title = f.name === test + "_estimate" ? estimateTitles[test] : f.title === "p" ? "p-value" : f.title;
-				newFields.push(Object.assign({}, f, { name: v + "_" + f.name, title: title, overTitle: (i + 1) + ". " + v }));
+				newFields.push(Object.assign({}, f, { name: "v" + i + "_" + f.name, title: title, overTitle: (i + 1) + ". " + v }));
 			}
 		});
 		variables.forEach(function (v, r) {
@@ -1342,9 +1351,9 @@ function apaCorrelationPairsModel(model) {
 			variables.forEach(function (w, c) {
 				let pair = r < c ? pairs[r + "," + c] : null;
 				for (let f of stats) {
-					row[w + "_" + f.name] = r === c ? "\u2014" : pair ? (pair[f.name] === undefined || pair[f.name] === null ? "" : pair[f.name]) : "";
+					row["v" + c + "_" + f.name] = r === c ? "\u2014" : pair ? (pair[f.name] === undefined || pair[f.name] === null ? "" : pair[f.name]) : "";
 					if (pair && pair[".footnotes"] && pair[".footnotes"][f.name])
-						notes[w + "_" + f.name] = pair[".footnotes"][f.name];
+						notes["v" + c + "_" + f.name] = pair[".footnotes"][f.name];
 				}
 			});
 			if (Object.keys(notes).length > 0)
@@ -1361,16 +1370,16 @@ function apaCorrelationPairsModel(model) {
 		let items = ["n", test + "stat", test + "bf", test + "upperCi", test + "lowerCi"].map(field).filter(Boolean);
 		let format = field(test + "stat").format;
 		newFields = [{ name: "variable", title: "Variable", type: "string", combine: true }, { name: "itemColumn", title: "", type: "string" }]
-			.concat(variables.map(function (v) { return { name: v, title: v, type: "number", format: format }; }));
+			.concat(variables.map(function (v, c) { return { name: "c" + c, title: v, type: "number", format: format }; }));
 		variables.forEach(function (v, i) {
 			items.forEach(function (f, n) {
 				let row = { variable: n === 0 ? (i + 1) + ". " + v : "", itemColumn: f.name === test + "stat" ? statTitles[test] : f.title, ".isNewGroup": n === 0 };
 				let notes = {};
 				variables.forEach(function (w, c) {
 					let pair = c < i ? pairs[c + "," + i] : null;
-					row[w] = c === i ? "\u2014" : pair ? (pair[f.name] === undefined ? null : pair[f.name]) : null;
+					row["c" + c] = c === i ? "\u2014" : pair ? (pair[f.name] === undefined ? null : pair[f.name]) : null;
 					if (pair && pair[".footnotes"] && pair[".footnotes"][f.name])
-						notes[w] = pair[".footnotes"][f.name];
+						notes["c" + c] = pair[".footnotes"][f.name];
 				});
 				if (Object.keys(notes).length > 0)
 					row[".footnotes"] = notes;
@@ -1382,6 +1391,36 @@ function apaCorrelationPairsModel(model) {
 	attrs.schema = Object.assign({}, schema, { fields: newFields });
 	attrs.data = rows;
 	return { model: new JASPWidgets.table(attrs), variables: variables, pairs: data.length };
+}
+
+function _apaPowerOfTen(cell) {
+	// A whole value of a million or more ("850,372,254,087,761,000.00") written as a power of ten with two decimals,
+	// "8.50×10<sup>17</sup>"; footnote marks after it stay
+	let walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+	while (walker.nextNode()) {
+		let node = walker.currentNode;
+		if (_apaInSubOrSup(node, cell))
+			continue;
+		let m = /^(\s*)(\d{1,3}(?:,\d{3})+|\d{7,})(\.\d+)?(\s*)$/.exec(node.nodeValue.replace(/\u00a0/g, " "));
+		if (!m)
+			return;
+		let value = parseFloat((m[2] + (m[3] || "")).replace(/,/g, ""));
+		if (!(value >= 1e6) || !isFinite(value))
+			return;
+		let exponent = Math.floor(Math.log10(value));
+		let mantissa = (value / Math.pow(10, exponent)).toFixed(2);
+		if (mantissa === "10.00") {
+			mantissa = "1.00";
+			exponent++;
+		}
+		let sup = document.createElement("sup");
+		sup.textContent = String(exponent);
+		let parent = node.parentNode;
+		parent.insertBefore(document.createTextNode(m[1] + mantissa + "×10"), node);
+		parent.insertBefore(sup, node);
+		node.nodeValue = m[4];
+		return;
+	}
 }
 
 function apaRenderTable(model) {
@@ -1434,10 +1473,24 @@ function apaRenderTable(model) {
 		return pColumn || pRow || /(^|\s)p-value(\s|$)/.test(item.cell.className);
 	};
 
-	// Columns where 2 decimals would flatten small values (p values don't count: they always get 3)
+	// Columns where 2 decimals would flatten small values (p values don't count: they always get 3). In a correlation
+	// matrix a column holds several statistics, so it goes by statistic instead (the row's label): each statistic
+	// has one decimal count across the matrix, and correlations and their limits always have two (APA 7, 6.36).
+	let numbered = 0;
+	for (let r = headLast + 1; r < gridTwo.grid.length; r++)
+		if (gridTwo.grid[r][0] && /^\d+\.\s/.test(_apaPlain(gridTwo.grid[r][0].innerHTML)) && (gridTwo.grid[r - 1] || [])[0] !== gridTwo.grid[r][0])
+			numbered++;
+	let matrix = numbered >= 2 && /Correlation/i.test(_apaPlain(model.get("title") || ""));
+	let rowStatistic = function (row) { let cell = gridTwo.grid[row][1]; return cell ? _apaLabel(cell) : ""; };
+	let keyOf = function (item) { return matrix ? "row:" + rowStatistic(item.row) : item.col; };
+	let isCorrelation = /^(Pearson's r|Spearman's rho|Kendall's [Tt]au.*|r|rho|tau.*|(Lower|Upper) \d+% CI)$/;
+	let correlationTable = /Correlation/i.test(_apaPlain(model.get("title") || ""));
 	let needsThree = {};
 	for (let item of gridTwo.placed) {
-		if (item.row <= headLast || isPCell(item))
+		if (item.row <= headLast || isPCell(item) || (matrix && (item.col < 2 || isCorrelation.test(rowStatistic(item.row)))))
+			continue;
+		// (a correlation table's coefficient and limit columns too: "r", "rho", "Lower 95% CI")
+		if (correlationTable && headLast >= 0 && gridTwo.grid[headLast][item.col] && isCorrelation.test(_apaLabel(gridTwo.grid[headLast][item.col])))
 			continue;
 		let text = _apaPlain(item.cell.innerHTML);
 		let other = gridThree.grid[item.row] && gridThree.grid[item.row][item.col];
@@ -1445,13 +1498,13 @@ function apaRenderTable(model) {
 		let flattened = /^[-\u2212]?0[.,]0\d$/.test(text) && /^[-\u2212]?0[.,]00[1-9]$/.test(otherText);  // 0.007, not 0.07
 		let exponentOnlyAtTwo = /×10/.test(text) && !/×10/.test(otherText);  // JASP writes values under 0.01 as 7.00×10⁻³
 		if (other && (flattened || exponentOnlyAtTwo))
-			needsThree[item.col] = true;
+			needsThree[keyOf(item)] = true;
 	}
 	for (let item of gridTwo.placed) {
 		let other = gridThree.grid[item.row] && gridThree.grid[item.row][item.col];
 		if (!other || item.row <= headLast || other === (gridThree.grid[item.row - 1] || [])[item.col])
 			continue;
-		if (isPCell(item) || (needsThree[item.col] && item.cell.tagName === other.tagName))
+		if (isPCell(item) || (needsThree[keyOf(item)] && item.cell.tagName === other.tagName && !(matrix && item.col < 2)))
 			item.cell.innerHTML = other.innerHTML;
 	}
 	// Bayes factor columns (BF₁₀, BF₀₁, log(BF), Error %) and rows keep JASP's scientific notation for extreme values
@@ -1466,6 +1519,17 @@ function apaRenderTable(model) {
 		let lostAtThree = !atThree || /^[-\u2212]?0[.,]000$/.test(_apaPlain(atThree.innerHTML));  // 3 decimals would show 0.000
 		if (bayesColumn && other && /×10/.test(_apaPlain(other.innerHTML)) && (lostAtThree || Math.abs(parseFloat(_apaPlain(other.innerHTML))) >= 1 && /×10<sup>\+|×10\+|×10⁺/.test(other.innerHTML)))
 			item.cell.innerHTML = other.innerHTML;
+	}
+	// Huge Bayes factors and VS-MPRs (in their column, or on their row of a matrix) as powers of ten: 8.50×10⁴¹,
+	// not 42 digits, as JASP's tiny ones are written
+	let isHuge = function (cell) { return !!cell && /^(BF|VS-MPR)/.test(_apaLabel(cell)); };
+	for (let item of gridTwo.placed) {
+		if (item.row <= headLast)
+			continue;
+		let inColumn = headLast >= 0 && isHuge(gridTwo.grid[headLast][item.col]);
+		let onRow = gridTwo.grid[item.row].some(function (cell) { return cell !== item.cell && isHuge(cell); });
+		if (inColumn || onRow)
+			_apaPowerOfTen(item.cell);
 	}
 	// A value that rounds to zero isn't negative: "-0.00" -> "0.00"
 	for (let item of gridTwo.placed)
@@ -2102,7 +2166,7 @@ function _apaMergePairColumns(table) {
 
 function _apaCorrelationPairHeadings(table) {
 	// A correlation table left as a list of pairs (several statistics at once, or a single pair) gets APA headings at
-	// least: "Variable pair", the coefficient as its symbol (r, \u03C1, \u03C4) and the confidence limits in one column,
+	// least: "Variable pair", the coefficient as its symbol (r, r with subscript s for Spearman, \u03C4) and the confidence limits in one column,
 	// "95% CI" over "[LL, UL]". Returns the number of variables the pairs name, or 0 when it isn't such a table.
 	let $table = $(table);
 	let headRows = $table.children("thead").children("tr").toArray();
@@ -2124,7 +2188,7 @@ function _apaCorrelationPairHeadings(table) {
 		parts.forEach(function (name) { if (names.indexOf(name) === -1) names.push(name); });
 	}
 	first.textContent = "Variable pair";
-	let symbols = [[/^(Pearson's r|r)$/, "r"], [/^(Spearman's rho|rho)$/i, "\u03C1"], [/^(Kendall's [Tt]au[ -]?[Bb]?|tau[ -]?B?)$/i, "\u03C4"]];
+	let symbols = [[/^(Pearson's r|r)$/, "r"], [/^(Spearman's rho|rho)$/i, "r<sub>s</sub>"], [/^(Kendall's [Tt]au[ -]?[Bb]?|tau[ -]?B?)$/i, "\u03C4"]];
 	let width = layout.grid[headLast].length;
 	for (let c = 1; c < width; c++) {
 		let head = layout.grid[headLast][c];
@@ -2132,7 +2196,7 @@ function _apaCorrelationPairHeadings(table) {
 			continue;
 		let symbol = symbols.find(function (s) { return s[0].test(_apaLabel(head)); });
 		if (symbol)
-			head.textContent = symbol[1];
+			head.innerHTML = symbol[1];
 	}
 	// Lower and upper limits side by side become one column (right to left, so the columns found stay in place)
 	let limit = function (cell) { return _apaPlain(cell.innerHTML).trim().replace(/^([-\u2212]?)0(?=[.,]\d)/, "$1"); };
@@ -2213,8 +2277,14 @@ function _apaCorrelationSampleRows(table) {
 				if (!isNaN(value))
 					values.push(value);
 			}
-	if (values.length === 0 || !values.every(function (v) { return v === values[0]; }))
+	if (values.length === 0 || !values.every(function (v) { return v === values[0]; })) {
+		// The rows stay: counts are whole numbers ("10", not JASP's "10.00" in a Bayesian matrix)
+		for (let r of nRows)
+			for (let item of layout.placed)
+				if (item.row === r && item.colSpan === 1)
+					_apaReplaceText(item.cell, function (text) { return text.replace(/^(\s*\d[\d,]*)[.,]0+(\s*)$/, "$1$2"); });
 		return null;
+	}
 
 	for (let r of nRows.slice().reverse()) {
 		let next = rows[r + 1] && rows[r + 1].parentNode === rows[r].parentNode ? r + 1 : -1;
@@ -2289,6 +2359,7 @@ function _apaCorrelationIntervals(table) {
 		if (layout.placed.some(function (i) { return i.col > g.col && i.row >= g.r && i.row <= Math.max(g.lower, g.upper) && i.rowSpan > 1; }))
 			return null;
 	let isEmpty = function (cell) { return !cell || /^[\s\u2014\u2013-]*$/.test(_apaPlain(cell.innerHTML)); };
+	let merged = 0;
 	for (let g of groups) {
 		let width = layout.grid[g.r].length;
 		for (let c = g.col + 1; c < width; c++) {
@@ -2300,6 +2371,7 @@ function _apaCorrelationIntervals(table) {
 			est.appendChild(document.createTextNode(" "));
 			est.appendChild(document.createElement("br"));
 			est.appendChild(document.createTextNode("[" + limit(lo) + ", " + limit(hi) + "]"));
+			merged++;
 		}
 	}
 	// Remove the limit rows, the lowest first; labels spanning into them get shorter
@@ -2312,7 +2384,8 @@ function _apaCorrelationIntervals(table) {
 				item.cell.rowSpan = Math.max(1, item.cell.rowSpan - 1);
 		rows[r].remove();
 	}
-	return groups[0].level;
+	// Limit rows with nothing in them (JASP gives none for partial correlations) go, but nothing is in brackets
+	return merged > 0 ? groups[0].level : null;
 }
 
 function _apaCorrelationLabelColumn(table) {
@@ -2326,7 +2399,7 @@ function _apaCorrelationLabelColumn(table) {
 	for (let c = 1; c < columns; c++) {
 		let body = layout.placed.filter(function (item) { return item.row >= headCount && item.col === c; });
 		let labels = body.map(function (item) { return _apaLabel(item.cell); }).filter(function (label) { return label !== ""; });
-		if (labels.length === 0 || !labels.every(function (label) { return /^(Pearson's r|Spearman's rho|Kendall's [Tt]au[ -]?[Bb]?|r|rho|tau|p(-value)?|N|n|(Lower|Upper) \d+% (CI|Credible Interval)|Effect size.*|Fisher's z|SE effect size|BF.*|log\s*\(BF.*)$/.test(label); }))
+		if (labels.length === 0 || !labels.every(function (label) { return /^(Pearson's r|Spearman's rho|Kendall's [Tt]au[ -]?[Bb]?|r|rho|tau|p(-value)?|N|n|(Lower|Upper) \d+% (CI|Credible Interval)|Effect size.*|Fisher's z|SE effect size|BF.*|log\s*\(BF.*|VS-MPR|Covariance)[\u2020\u2021*]*$/i.test(label); }))
 			continue;
 		let column = layout.placed.filter(function (item) { return item.col <= c && c < item.col + item.colSpan; });
 		if (column.some(function (item) { return item.colSpan > 1 || item.col !== c; }))
@@ -3120,7 +3193,7 @@ function buildAPATable(tableElement, info, tableNumber) {
 	// A correlation table JASP listed pair by pair that couldn't become a matrix (several statistics at once, a single
 	// pair): APA headings at least, and for three or more variables a reminder that a matrix is the APA layout
 	let pairVariables = mergedPairs && !fromPairs && /Correlation/i.test(titleText)
-		? log.step(i18n("Correlation pairs"), i18n("The pairs are headed Variable pair, the coefficient by its symbol (r, \u03C1 or \u03C4), and the lower and upper confidence limits share one column, 95% CI, as [LL, UL]."), function () { return _apaCorrelationPairHeadings(table); })
+		? log.step(i18n("Correlation pairs"), i18n("The pairs are headed Variable pair, the coefficient by its symbol (r, r\u209B for Spearman or \u03C4), and the lower and upper confidence limits share one column, 95% CI, as [LL, UL]."), function () { return _apaCorrelationPairHeadings(table); })
 		: 0;
 	let pairsTodo = pairVariables >= 3;
 	log.step(i18n("Empty columns"), i18n("Columns with nothing in them are removed."), function () { _apaDropEmptyColumns(table); });
@@ -3208,7 +3281,7 @@ function buildAPATable(tableElement, info, tableNumber) {
 		for (let r = headRows.length; r < allRows.length; r++) {
 			// In a correlation matrix every row holds correlations, except rows of other statistics (n, Bayes factors,
 			// covariances, VS-MPR, Fisher's z), which can exceed 1
-			let otherStatistic = layout.grid[r].some(function (cell) { return cell && /^(n|N|BF.*|log\s*\(BF.*|Covariance|VS-MPR|Effect size.*|SE [Ee]ffect size)$/.test(_apaLabel(cell)); });
+			let otherStatistic = layout.grid[r].some(function (cell) { return cell && /^(n|N|BF.*|log\s*\(BF.*|Covariance|VS-MPR|Effect size.*|SE effect size)[\u2020\u2021*]*$/i.test(_apaLabel(cell)); });
 			let rowHasLabel = (matrixOfCorrelations && !otherStatistic) || layout.grid[r].some(function (cell) { return cell && isZeroLeadLabel(cell); });
 			for (let c = 0; c < columnCount; c++) {
 				let cell = layout.grid[r][c];
@@ -3227,8 +3300,14 @@ function buildAPATable(tableElement, info, tableNumber) {
 			if (item.row >= headRows.length && !isTextCell(item))
 				continue;
 			let unclear = [];
+			// A matrix's numbered variable keeps a name with digits or a spaced dash as written ("1. y1", not "1. Y1";
+			// "Neuro \u2013 ticism" is one name, not a pair)
+			let keep = null;
+			let numberedName = isCorrelationMatrix && item.col === 0 ? /^\s*\d+\.\s+(.+?)\s*$/.exec(_apaPlain(item.cell.innerHTML)) : null;
+			if (numberedName && (/\d/.test(numberedName[1]) || / [-\u2013\u2212] /.test(numberedName[1])))
+				keep = [numberedName[1]];
 			_apaReplaceText(item.cell, function (text, first) {
-				let tidy = apaTidyLabel(text, first);
+				let tidy = apaTidyLabel(text, first, keep);
 				unclear = unclear.concat(tidy.unclear);
 				return tidy.text;
 			});
@@ -3428,7 +3507,9 @@ function buildAPATable(tableElement, info, tableNumber) {
 	if (footnoteTexts.length > 0)
 		log.add(i18n("Note"), i18n("JASP's footnotes become one note under the table: general notes after Note. in italics, specific notes with their symbol, each as a full sentence (APA 7, 7.14)."),
 			[{ from: footnoteTexts.join(" "), to: notes.general.concat(notes.specific.map(function (n) { return (n.symbol ? n.symbol + " " : "") + n.text; })).join(" ") }]);
-	if (starsNote && starsNote.text) {
+	// (JASP's own flag note, already in APA form, explains the stars: no second one)
+	let flagNote = notes.specific.some(function (n) { return n.symbol === "" && /^\*+<i>p<\/i> &lt; /.test(n.text); });
+	if (starsNote && starsNote.text && !flagNote) {
 		notes.specific.push(starsNote);
 		log.add(i18n("Probability note"), i18n("The note says what the stars mean."), [{ from: "", to: starsNote.text }]);
 	}
@@ -3536,7 +3617,10 @@ function buildAPATable(tableElement, info, tableNumber) {
 		for (let c = 0; c < columnCount; c++) {
 			let cell = layout.grid[r][c];
 			let first = cell && (c === 0 || layout.grid[r][c - 1] !== cell) && (r === 0 || layout.grid[r - 1][c] !== cell);
-			fields.push(first ? _apaPlain(cell.innerHTML) : "");
+			// powers of ten keep their exponent raised in plain text too: 8.50×10⁴¹, 1.14×10⁻⁴⁰
+			fields.push(first ? _apaPlain(cell.innerHTML.replace(/×10<sup>([-+\u2212]?\d+)<\/sup>/g, function (all, exponent) {
+				return "×10" + exponent.replace(/[-+\u2212\d]/g, function (c) { return "⁻⁺⁻⁰¹²³⁴⁵⁶⁷⁸⁹".charAt("-+\u22120123456789".indexOf(c)); });
+			})) : "");
 		}
 		lines.push(fields.join("\t").replace(/−/g, "-"));
 	}

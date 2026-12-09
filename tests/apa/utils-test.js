@@ -2125,8 +2125,9 @@ function test_apaCorrelationPairs() {
 	};
 	var twoApa = build(two);
 	var twoLines = twoApa.text.split("\n");
-	t(twoLines[3] + " | " + twoLines[4], "Variable pair\tr\t95% CI\t\u03C1 | Revise \u2013 Exam\t.40\t[.22, .55]\t.20", "correlation pairs: left as pairs, the headings are APA's and the limits share a column");
+	t(twoLines[3] + " | " + twoLines[4], "Variable pair\tr\t95% CI\trs | Revise \u2013 Exam\t.40\t[.22, .55]\t.20", "correlation pairs: left as pairs, the headings are APA's and the limits share a column");
 	t(twoLines[2], "\tPearson\t\tSpearman", "correlation pairs: the spanning heading loses the merged column");
+	t(/<i>r<\/i><sub>s<\/sub>/.test(twoApa.html), true, "correlation pairs: Spearman's coefficient is r with subscript s (APA), not rho");
 	t(twoApa.todo.indexOf("show the correlations as a matrix: untick Display pairwise table in JASP") !== -1 && /Listed pair by pair/.test(twoApa.html), true, "correlation pairs: a reminder suggests the matrix");
 	// One pair: nothing to turn, no reminder
 	var single = JSON.parse(JSON.stringify(pairwise));
@@ -2138,6 +2139,50 @@ function test_apaCorrelationPairs() {
 	gap.data = gap.data.slice(0, 2);
 	var gapApa = build(gap);
 	t(/^Variable pair/.test(gapApa.text.split("\n")[2]) && gapApa.todo.some(function (x) { return /matrix/.test(x); }), true, "correlation pairs: with a pair missing the list stays, with the reminder");
+	// Critic round: log Bayes factors keep their zero and the statistic column its heading
+	var logBf = JSON.parse(JSON.stringify(bayesPairs));
+	logBf.schema.fields[4].title = "Log(BF\u2081\u2080)";
+	logBf.data[1].pearsonbf = -0.597;
+	var logApa = build(logBf, { analysisName: "CorrelationBayesian" });
+	t(/\tLog\(BF\u2081\u2080\)\t-0\.60\t/.test(logApa.text) && logApa.todo.indexOf("add the missing column headings") === -1 && /\tStatistic\t/.test(logApa.text), true, "correlation pairs: Log(BF) rows keep the leading zero, and the label column is headed Statistic");
+	// No intervals (a partial correlation's limits are empty): no bracket note
+	var noLimits = JSON.parse(JSON.stringify(pairwise));
+	noLimits.data.forEach(function (row) { row["pearson_lower.ci"] = ""; row["pearson_upper.ci"] = ""; });
+	var noLimitsApa = build(noLimits);
+	t(/square brackets/.test(noLimitsApa.text) || /\[/.test(noLimitsApa.text.split("\n").slice(2, 6).join("")), false, "correlation pairs: empty limits give no brackets and no bracket note");
+	// Sample sizes that differ stay as whole numbers in a Bayesian matrix
+	var bayesN = JSON.parse(JSON.stringify(bayesPairs));
+	bayesN.schema.fields.splice(3, 0, { name: "n", title: "n", type: "integer" });
+	bayesN.data.forEach(function (row, k) { row.n = 10 + k; });
+	var bayesNApa = build(bayesN, { analysisName: "CorrelationBayesian" });
+	t(bayesNApa.text.split("\n").filter(function (l) { return /\tn\t/.test(l); }).slice(1).join(" | "), "2. Exam\tn\t10\t\u2014 | 3. Anxiety\tn\t11\t12", "correlation pairs: n in a Bayesian matrix is a whole number");
+	// Variables named like the matrix's own fields
+	var clash = JSON.parse(JSON.stringify(bayesPairs));
+	clash.data.forEach(function (row) { ["variable1", "variable2"].forEach(function (k) { row[k] = { Revise: "variable", Exam: "itemColumn", Anxiety: "var1" }[row[k]]; }); });
+	var clashLines = build(clash, { analysisName: "CorrelationBayesian" }).text.split("\n");
+	t(clashLines[5] + " | " + clashLines[7], "2. Item column\tPearson's r\t.82 [.32, .94]\t\u2014 | 3. var1\tPearson's r\t-.31 [-.71, .31]\t-.16 [-.62, .43]", "correlation pairs: variables named variable, itemColumn or var1 don't garble the matrix");
+	var clashClassical = JSON.parse(JSON.stringify(pairwise));
+	clashClassical.data.forEach(function (row) { ["variable1", "variable2"].forEach(function (k) { row[k] = { Revise: "var1", Exam: "v0_pearson_estimate", Anxiety: "Anxiety" }[row[k]]; }); });
+	t(build(clashClassical).text.split("\n")[5], "3. Anxiety\t-.71*** [-.79, -.60]\t-.44** [-.58, -.27]", "correlation pairs: a classical matrix with clashing names keeps its values");
+	// Huge Bayes factors as powers of ten
+	var huge = JSON.parse(JSON.stringify(bayesPairs));
+	huge.data[0].pearsonbf = 8.503722540877e41;
+	var hugeApa = build(huge, { analysisName: "CorrelationBayesian" });
+	t(/8\.50×10<sup>41<\/sup>/.test(hugeApa.html) && hugeApa.text.indexOf("8.50×10⁴¹") !== -1, true, "correlation pairs: a huge Bayes factor is written 8.50×10⁴¹, also in plain text");
+	// One decimal count for every r in the matrix
+	var small = JSON.parse(JSON.stringify(pairwise));
+	small.data[2]["pearson_estimate"] = -0.0071;
+	var smallLines = build(small).text.split("\n");
+	t(smallLines[4].split("\t")[1] + " " + smallLines[5].split("\t")[2], ".40*** [.22, .55] -.01** [-.58, -.27]", "correlation pairs: every r in the matrix has two decimals");
+	// Names with digits or a spaced dash keep their own case
+	var named = JSON.parse(JSON.stringify(pairwise));
+	named.data.forEach(function (row) { ["variable1", "variable2"].forEach(function (k) { row[k] = { Revise: "y1", Exam: "Neuro \u2013 ticism", Anxiety: "x1" }[row[k]]; }); });
+	var namedLines = build(named).text.split("\n");
+	t(namedLines.slice(3, 6).map(function (l) { return l.split("\t")[0]; }).join(" | "), "1. y1 | 2. Neuro \u2013 ticism | 3. x1", "correlation pairs: matrix names keep their own case");
+	// One-tailed flags: APA's form
+	var oneTailed = JSON.parse(JSON.stringify(pairwise));
+	oneTailed.footnotes = [{ symbol: "*", text: "p < .05, ** p < .01, *** p < .001, one-tailed" }];
+	t(build(oneTailed).text.split("\n").pop(), "*p < .05. **p < .01. ***p < .001, one-tailed.", "correlation pairs: the one-tailed flag note in APA's form");
 	// Other tables with pairs aren't touched
 	var paired = JSON.parse(JSON.stringify(pairwise));
 	paired.title = "Paired Samples T-Test";

@@ -8,7 +8,7 @@
 		var out = [];
 		// Scientific notation first ("1.45×10-7" in the plain text, the exponent was a superscript)
 		var sup = { "⁻": "-", "⁺": "+", "⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9" };
-		text = text.replace(/(-?\d+(?:\.(\d+))?)×10\s*([-+⁻⁺]?[\d⁰-⁹]+)/g, function (all, mant, frac, exp) {
+		text = text.replace(/(-?\d+(?:\.(\d+))?)×10\s*([-+⁻⁺]?[\d⁰-⁹¹²³]+)/g, function (all, mant, frac, exp) {
 			exp = exp.replace(/[⁻⁺⁰-⁹¹²³]/g, function (c) { return sup[c]; });
 			out.push({ value: parseFloat(mant) * Math.pow(10, parseInt(exp, 10)), dp: (frac || "").length - parseInt(exp, 10), rel: true });
 			return " ";
@@ -107,7 +107,9 @@
 							return;
 						var h = expHead.length ? expGrid.grid[expHead.length - 1][i.col] : null;
 						var heading = h ? _apaLabel(h) : "";
-						if (!/^(BF|log|Error|P\()/.test(heading))
+						// (a matrix names the statistic on the row: BF₁₀, VS-MPR)
+						var rowLabel = expGrid.grid[i.row].some(function (cell) { return cell && cell !== i.cell && /^(BF|log|VS-MPR)/i.test(_apaLabel(cell)); });
+						if (!/^(BF|log|Error|P\(|VS-MPR)/.test(heading) && !rowLabel)
 							entry.problems.push("exponent notation outside a Bayes column (" + heading + ")");
 					});
 				}
