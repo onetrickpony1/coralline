@@ -155,6 +155,12 @@
 		var figs = app.state.figureItems;
 		var figLinks = document.querySelectorAll("#figureList a[data-id]");
 		expect(beerGroups.length > 0 && figs.length === 2 && figLinks.length === 2, "#7: figure links have a data-id");
+		// A screen reader hears what the list's counts count, not "ANOVA 2" (as if it were a second ANOVA)
+		var spoken = function (node) { return Array.from(node.childNodes).filter(function (n) { return !(n.getAttribute && n.getAttribute("aria-hidden") === "true"); }).map(function (n) { return n.textContent; }).join(""); };
+		var summaries = Array.from(document.querySelectorAll("#side summary")).map(spoken);
+		expect(summaries.length === 2 && summaries[0] === "ANOVA, 2 in your report" && summaries[1] === "Figures, 2 figures", "the list's headings say what their count counts (" + summaries.join(" | ") + ")");
+		var leftLink = Array.from(document.querySelectorAll("#side a[data-id]")).find(function (a) { return /Levene/.test(a.textContent); });
+		expect(!!leftLink && !/–/.test(spoken(leftLink)), "a left-out table's dash isn't read out");
 		expect(figs.length === 2 && figs[0].key === "f0-descriptivesPlot", "#7: a figure's key is its analysis's id and its plot's name (" + (figs[0] && figs[0].key) + ")");
 		if (figs.length === 2) {
 			figLinks[1].click();

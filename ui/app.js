@@ -727,7 +727,8 @@
 			// The count is the tables in the report; the tooltip gives all of them
 			const inReport = group.items.filter(function (i) { return i.apa && !i.left; }).length;
 			const list = el("details", { open: "" }, [el("summary", { title: group.title + ": " + plural(group.items.length, "table", "tables") + ", " + inReport + " in your report" }, [
-				el("span", { class: "g", text: group.title }), el("span", { class: "count", text: String(inReport) })])]);
+				// (the count alone would be read as part of the name, "ANOVA 2", like a second ANOVA)
+				el("span", { class: "g", text: group.title }), el("span", { class: "count", "aria-hidden": "true", text: String(inReport) }), el("span", { class: "sr", text: ", " + inReport + " in your report" })])]);
 			side.appendChild(list);
 			// One table named like its analysis: the card says it all, so no heading above it
 			const sameName = group.items.length === 1 && group.title.toLowerCase().replace(/\W/g, "") === group.items[0].title.toLowerCase().replace(/\W/g, "");
@@ -738,7 +739,7 @@
 				const id = "table-" + item.key;
 				item.id = id;
 				const link = el("a", { href: "#" + id, "data-id": id, title: item.title }, [
-					el("span", { class: "n", text: item.number ? String(item.number) : "–" }),
+					item.number ? el("span", { class: "n", text: String(item.number) }) : el("span", { class: "n", "aria-hidden": "true", text: "–" }),
 					el("span", { class: "t", text: shortTitles.get(item) }),
 					el("span", { class: "mark" })
 				]);
@@ -1381,7 +1382,7 @@
 				change.examples.forEach(function (example, i) {
 					const row = el("li", {}, [
 						fragment(example.from, "(nothing)"),
-						el("span", { class: "arrow", "aria-label": "becomes", text: "→" }),
+						el("span", { class: "arrow", role: "img", "aria-label": "becomes", text: "→" }),
 						fragment(example.to, "(removed)")
 					]);
 					// Only a highlight was added: say why, since the words look the same
@@ -1960,7 +1961,7 @@
 			if (items.length === 0)
 				section.appendChild(el("p", { class: "figure-status", text: "This file has no plots." }));
 			const list = el("details", { open: "", id: "figureList" }, [el("summary", { title: plural(items.length, "figure", "figures") }, [
-				el("span", { class: "g", text: "Figures" }), el("span", { class: "count", text: String(items.length) })])]);
+				el("span", { class: "g", text: "Figures" }), el("span", { class: "count", "aria-hidden": "true", text: String(items.length) }), el("span", { class: "sr", text: ", " + plural(items.length, "figure", "figures") })])]);
 			for (const item of items) {
 				const card = figureCard(item);
 				section.appendChild(card);
