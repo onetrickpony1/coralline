@@ -374,6 +374,14 @@ check(vapply(lp$subplots, function(s) s$labels$tag, ""), c("A", "B"), "each pane
 check(plotFacts(lp)$panelLetters, c("A", "B"), "the facts record the letters")
 hd <- ggplot(data.frame(x = 0, y = 0, l = "BF = 3"), aes(x, y, label = l)) + geom_text()
 check(is.null(attr(apaPlot(jaspGraphs::ggMatrixPlot(list(hd, pa), layout = matrix(1:2, 1))), "apaPanelLetters")), TRUE, "a header and one plot: no letters")
+# #90: a scatter plot by group with densities above and to the right: the legend goes below, not in the clipped corner
+set.seed(1)
+sp <- jaspGraphs::JASPScatterPlot(rnorm(40), rnorm(40), group = factor(rep(c("Not significant", "Significant"), 20)), xName = "Original Effect", yName = "Replication Effect", legendTitle = "Rep Sig")
+check(isTRUE(sp$plotArgs$showLegend), TRUE, "#90: JASP puts the legend in the corner")
+spq <- apaPlot(sp)
+check(list(isTRUE(spq$plotArgs$showLegend), ggplot2:::plot_theme(spq$subplots$mainPlot)$legend.position), list(FALSE, "bottom"), "#90: the legend below the plot")
+sg <- jaspGraphs:::reDrawAlignedPlot(spq$subplots, spq$plotArgs, grob = TRUE, decodeplotFun = NULL)
+check(list(inherits(sg, "gtable"), "legendMargPlot" %in% sg$layout$name), list(TRUE, FALSE), "#90: drawn without the corner legend")
 # facts as JSON: named subplots (jaspGraphsPlot's mainPlot) and lists of one must stay arrays
 facts <- list(panels = 1L, plots = list(mainPlot = list(geoms = "GeomPoint", x = "a", text = "r = .5")))
 check(as.character(jsonlite::toJSON(factsArrays(facts), auto_unbox = TRUE, null = "null")),

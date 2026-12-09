@@ -1399,6 +1399,20 @@ fitCellText <- function(q, widthIn, family) {
   if (inherits(old, "CoordCartesian") && !inherits(old, c("CoordFlip", "CoordFixed"))) q$coordinates <- ggplot2::ggproto(NULL, old, clip = "off")
   q
 }
+# A scatter plot with density plots above and to the right of it (Descriptives' scatter plots by a group) puts its
+# legend in the small corner cell between the two margins, clipped to it: the legend's title and labels were cut at
+# the picture's edge (#90). The legend goes below the plot instead, inside the picture (C1, C6).
+legendBelowMargins <- function(p, changes) {
+  args <- p$plotArgs
+  if (!inherits(p, "jaspMatrixPlot") || !isTRUE(args$showLegend) || !all(c("mainPlot", "topPlot", "rightPlot") %in% names(p$subplots))) return(p)
+  main <- p$subplots[["mainPlot"]]
+  if (!inherits(main, "ggplot")) return(p)
+  p$subplots[["mainPlot"]] <- main + ggplot2::theme(legend.position = "bottom", legend.direction = "horizontal", legend.title.position = "top")
+  args$showLegend <- FALSE
+  p$plotArgs <- args
+  changes$add("the legend moved below the plot, where it fits")
+  p
+}
 # Panel letters (owner decision 3): a figure of several plots gets a capital letter at the top left of each. Text
 # headers, a pie beside its main plot (JASP's prior and posterior plots) and the small density plots on the margins of a
 # scatter plot are parts of one panel; matrix layouts are labelled by their variables' names.
@@ -1886,6 +1900,7 @@ apaPlot <- function(p) {
       p$subplots[[i]] <- q
     }
     apaPanelIn <<- gridIn
+    p <- safeStep(p, "the legend below a scatter plot with margins", changes, function(p) legendBelowMargins(p, changes))
     p <- safeStep(p, "panel letters", changes, panelLetters)
     if (length(attr(p, "apaPanelLetters"))) changes$add(sprintf("panel letters %s added", paste(attr(p, "apaPanelLetters"), collapse = ", ")))
     else {
