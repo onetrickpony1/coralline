@@ -84,12 +84,14 @@ jobs:
           left=$(find "$home" -path '*coralline*' \( -type f -o -type l \))
           if [ -n "$left" ]; then echo "Left behind: $left"; exit 1; fi
 
-  # Figures with the real JASP on Windows and macOS: installs JASP 0.99.0 as a user would (the MSI on Windows, the
-  # app in /Applications on a Mac), so Coralline finds it the way it does on a user's computer, then reruns a few files
-  # of JASP's own Data Library (two with analyses from two modules) and checks the figures. Slow (JASP is 1.3 to 1.6
-  # GB, kept in the Actions cache), so only on pushes to main and by hand.
+  # Figures with the real JASP on Windows and macOS: installs JASP 0.99.0 as a user would (the MSI, or the zip unpacked
+  # into a JASP folder of Program Files, on Windows; the app in /Applications on a Mac), so Coralline finds it the way it
+  # does on a user's computer, then reruns a few files of JASP's own Data Library (two with analyses from two modules)
+  # and checks the figures, and that a run stopped for taking too long leaves no R behind. On Windows the cache folder
+  # has a space and a letter outside ASCII in its path, as under a user name like "Ħarsa Borg". Slow (JASP is 1.3 to
+  # 1.6 GB, kept in the Actions cache), so only on pushes to main and by hand.
   figures:
-    name: Figures with JASP on ${{ matrix.os }}
+    name: Figures with JASP (${{ matrix.name }})
     if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -97,9 +99,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: windows-latest
+          - name: Windows, MSI
+            os: windows-latest
             asset: JASP-0.99.0-Community.msi
-          - os: macos-latest   # arm64
+          - name: Windows, zip
+            os: windows-latest
+            asset: JASP-0.99.0.0-Windows.zip
+          - name: macOS arm64
+            os: macos-latest
             asset: JASP-0.99.0.0-MacOS-arm64.dmg
     env:
       JASP_TAG: v0.99.0
@@ -125,13 +132,21 @@ jobs:
           [ -f "$RUNNER_TEMP/jasp-dl/${{ matrix.asset }}" ] ||
             gh release download "$JASP_TAG" -R jasp-stats/jasp-desktop -p '${{ matrix.asset }}' -D "$RUNNER_TEMP/jasp-dl"
       - name: Install JASP (Windows, the MSI, for all users)
-        if: runner.os == 'Windows'
+        if: endsWith(matrix.asset, '.msi')
         shell: pwsh
         run: |
           $msi = Join-Path $env:RUNNER_TEMP 'jasp-dl\${{ matrix.asset }}'
           $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "msiexec ended with $($p.ExitCode)" }
           "JASP_DATA=$env:ProgramFiles\JASP\resources\Data Sets\Data Library" >> $env:GITHUB_ENV
+      - name: Install JASP (Windows, the zip, unpacked into Program Files\JASP 0.99)
+        if: endsWith(matrix.asset, '.zip')
+        shell: pwsh
+        run: |
+          $dest = Join-Path $env:ProgramFiles 'JASP 0.99'
+          7z x -y "-o$dest" (Join-Path $env:RUNNER_TEMP 'jasp-dl\${{ matrix.asset }}') | Out-Null
+          if (-not (Test-Path (Join-Path $dest 'R\bin\x64\Rscript.exe'))) { throw "no JASP in $dest" }
+          "JASP_DATA=$dest\resources\Data Sets\Data Library" >> $env:GITHUB_ENV
       - name: Install JASP (macOS, in /Applications)
         if: runner.os == 'macOS'
         run: |
@@ -140,6 +155,10 @@ jobs:
           sudo ditto "$mnt/JASP.app" /Applications/JASP.app
           hdiutil detach "$mnt"
           echo "JASP_DATA=/Applications/JASP.app/Contents/Resources/Data Sets/Data Library" >> "$GITHUB_ENV"
+      - name: A cache folder with a space in its path (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "XDG_CACHE_HOME=$RUNNER_TEMP\\cache Ħarsa" >> "$GITHUB_ENV"
       - name: Redraw the figures of four Data Library files
         shell: bash
         run: |
@@ -156,10 +175,24 @@ jobs:
           py=python3; [ "$RUNNER_OS" = Windows ] && py=python
           "$py" tools/check-figures.py figures-out/*.json || status=1
           exit $status
+      - name: A run stopped for taking too long leaves no R behind (a file with two modules, so R sessions side by side)
+        shell: bash
+        run: |
+          list() { if [ "$RUNNER_OS" = Windows ]; then tasklist //FO CSV //NH | grep -iE '"(Rscript|R|Rterm)\.exe"' || true; else pgrep -lx 'R|Rscript' || true; fi; }
+          if [ -n "$(list)" ]; then echo "R was running before the check:"; list; exit 1; fi
+          start=$(date +%s)
+          if CORALLINE_RUN_LIMIT=15 src-tauri/target/release/coralline --figures "$JASP_DATA/6. Factor/G Factor.jasp" > /dev/null 2> figures-out/limit.err; then
+            echo "the run wasn't stopped"; exit 1
+          fi
+          echo "stopped after $(( $(date +%s) - start )) s:"; cat figures-out/limit.err
+          grep -q "took longer than 15 seconds" figures-out/limit.err
+          sleep 5
+          left=$(list)
+          if [ -n "$left" ]; then echo "R left running:"; echo "$left"; exit 1; fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: figures-${{ matrix.os }}
+          name: figures-${{ matrix.name }}
           path: figures-out
           if-no-files-found: ignore
 

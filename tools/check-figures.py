@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Checks the output of `coralline --figures` (CI's figures job): every analysis was rerun without an error, every
-plot came back with a picture, none has an error, and most figures are trusted (redrawn, their tables matching
-JASP's). Prints a line per file and exits 1 when a check fails.
+plot came back with a picture, none has an error, and in every file most figures are trusted (redrawn, their tables
+matching JASP's). Prints a line per file and exits 1 when a check fails.
 
     tools/check-figures.py OUT.json [...] [--min-trusted 0.75]
 """
@@ -43,9 +43,9 @@ def main(argv):
         figures += len(listed)
         trusted += n_trusted
         print(f"{path}: {len(listed)} figures, {n_trusted} trusted")
+        if listed and n_trusted / len(listed) < least:
+            problems.append(f"{path}: only {n_trusted} of {len(listed)} figures trusted (at least {least:.0%} expected)")
     print(f"all: {figures} figures, {trusted} trusted")
-    if figures and trusted / figures < least:
-        problems.append(f"only {trusted} of {figures} figures trusted (at least {least:.0%} expected)")
     for p in problems:
         print("FAILED:", p)
     return 1 if problems else 0
