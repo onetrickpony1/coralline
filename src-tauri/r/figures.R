@@ -1,20 +1,22 @@
 # Coralline figures: reruns every analysis in a .jasp file with JASP's own R and draws its plots as APA 7 figures.
-#   Rscript figures.R <file.jasp> <out folder> <work folder> [modules folder]
-# The modules folder is JASP's Modules/module_libs (paths.R finds it when it isn't given). Environment: JASP_MODULES
-# (Modules/binary_pkgs, engine.R) and CORALLINE_FONTS (the fonts Coralline ships, apastyle.R).
+#   Rscript figures.R <file.jasp> <out folder> <work folder> [modules folder [module]]
+# The modules folder is JASP's Modules/module_libs (paths.R finds it when it isn't given or is empty); with a module,
+# only that module's analyses are rerun (figures.R starts itself so for each module of a file). Environment:
+# JASP_MODULES (Modules/binary_pkgs, engine.R) and CORALLINE_FONTS (the fonts Coralline ships, apastyle.R).
 # Writes <out>/figures.json (analyses, plots with their picture, size and facts) and <out>/rerun.json (the rerun's
 # results, so the caller can check them against the file's saved ones), plus one PNG per plot.
 args <- commandArgs(trailingOnly = TRUE)
-if (length(args) < 3) stop("usage: figures.R <file.jasp> <out folder> <work folder> [modules folder]")
+if (length(args) < 3) stop("usage: figures.R <file.jasp> <out folder> <work folder> [modules folder [module]]")
 jaspFile <- args[1]; outDir <- args[2]; workDir <- args[3]
 # Rscript passes this script's path as --file=, with each space written as "~+~"
 here <- dirname(normalizePath(gsub("~+~", " ", sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]), fixed = TRUE)))
 source(file.path(here, "paths.R"))
-modulesRoot <- if (length(args) >= 4) args[4] else jaspModuleLibs()
+modulesRoot <- if (length(args) >= 4 && nzchar(args[4])) args[4] else jaspModuleLibs()
+onlyModule <- if (length(args) >= 5) args[5] else ""
 dir.create(outDir, showWarnings = FALSE, recursive = TRUE); dir.create(workDir, showWarnings = FALSE, recursive = TRUE)
 
 # jaspTools writes its set-up into its own folder, which is read-only inside JASP: use a copy in the work folder
-libs <- list.dirs(modulesRoot, recursive = FALSE)
+libs <- jaspLibPaths(modulesRoot)
 rlib <- file.path(workDir, "rlib")
 src <- Filter(dir.exists, file.path(libs, "jaspTools"))[1]
 if (is.na(src)) stop("jaspTools not found in JASP's modules")
@@ -30,7 +32,7 @@ if (!same(file.path(src, "DESCRIPTION"), file.path(rlib, "jaspTools", "DESCRIPTI
 # Each analysis runs with its own module's folder first, as in JASP, which starts an engine per module: modules bundle
 # copies of other modules in other versions (jaspAnova and jaspClassicalTests carry a newer jaspTTests and
 # jaspFrequencies than those modules' own folders), and one R session can only load one version of a package. A file
-# with analyses from several modules gets one R session per module (CORALLINE_MODULE), merged at the end.
+# with analyses from several modules gets one R session per module (the fifth argument), merged at the end.
 analysisModules <- tryCatch({
   .libPaths(c(libs, .libPaths()))
   con <- unz(jaspFile, "analyses.json"); text <- paste(readLines(con, warn = FALSE), collapse = "\n"); close(con)
@@ -40,17 +42,13 @@ analysisModules <- tryCatch({
 }, error = function(e) character())
 if (!exists("analysisVersions") || length(analysisVersions) != length(analysisModules)) analysisVersions <- rep("", length(analysisModules))
 moduleList <- unique(analysisModules[nzchar(analysisModules)])
-onlyModule <- Sys.getenv("CORALLINE_MODULE")
 if (!nzchar(onlyModule) && length(moduleList) > 1) {
   windows <- .Platform$OS.type == "windows"
   rscript <- file.path(R.home("bin"), if (windows) "Rscript.exe" else "Rscript")
-  childArgs <- c(file.path(here, "figures.R"), jaspFile, outDir, workDir, modulesRoot)
-  # one session at a time: the module through the environment, which the session inherits (system2's env argument
-  # doesn't work on Windows), the arguments quoted for the system's own command line
-  runNow <- function(m) {
-    Sys.setenv(CORALLINE_MODULE = m); on.exit(Sys.unsetenv("CORALLINE_MODULE"))
-    system2(rscript, shQuote(childArgs, type = if (windows) "cmd" else "sh"))
-  }
+  childArgs <- function(m) c(file.path(here, "figures.R"), jaspFile, outDir, workDir, modulesRoot, m)
+  # one session at a time, the arguments quoted for the system's own command line (the module is an argument:
+  # system2's env argument only works on Unix, Windows puts it on the command line)
+  runNow <- function(m) system2(rscript, shQuote(childArgs(m), type = if (windows) "cmd" else "sh"))
   # side by side, so a file with two modules takes about as long as its slower module, not both added up, with
   # processx, which JASP bundles with its modules on every system (parallel's forks don't exist on Windows); the
   # very first run on this computer sets jaspTools up, which one session must finish before the others start
@@ -58,7 +56,7 @@ if (!nzchar(onlyModule) && length(moduleList) > 1) {
   if (!file.exists(file.path(rlib, "jaspTools", "setup_complete.txt"))) { runNow(rest[1]); rest <- rest[-1] }
   if (length(rest) > 1 && requireNamespace("processx", quietly = TRUE)) {
     # (a session that can't be started runs after the others; cleanup_tree needs the ps package)
-    sessions <- lapply(rest, function(m) tryCatch(processx::process$new(rscript, childArgs, env = c("current", CORALLINE_MODULE = m),
+    sessions <- lapply(rest, function(m) tryCatch(processx::process$new(rscript, childArgs(m),
       stdout = "", stderr = "", cleanup_tree = requireNamespace("ps", quietly = TRUE), windows_hide_window = TRUE), error = function(e) m))
     for (p in sessions) if (is.character(p)) runNow(p) else p$wait()
   } else for (m in rest) runNow(m)
@@ -78,14 +76,13 @@ if (!nzchar(onlyModule) && length(moduleList) > 1) {
   quit(save = "no")
 }
 ownModule <- if (nzchar(onlyModule)) onlyModule else if (length(moduleList) == 1) moduleList else ""
-if (nzchar(ownModule) && dir.exists(file.path(modulesRoot, ownModule)))
-  libs <- c(file.path(modulesRoot, ownModule), setdiff(libs, file.path(modulesRoot, ownModule)))
+libs <- jaspLibPaths(modulesRoot, ownModule)
 mine <- function(i) !nzchar(onlyModule) || i > length(analysisModules) || analysisModules[i] == onlyModule ||
   (!nzchar(analysisModules[i]) && onlyModule == moduleList[1])   # analyses without a module go with the first
 .libPaths(c(rlib, libs, .libPaths()))
 suppressPackageStartupMessages({ library(jaspTools); library(jaspBase); library(jaspGraphs) })
 if (!jaspTools:::.isSetupComplete()) suppressMessages(setupJaspTools(installJaspModules = FALSE, installJaspCorePkgs = FALSE, quiet = TRUE))
-suppressMessages({ setPkgOption("module.dirs", file.path(libs, basename(libs))); setPkgOption("reinstall.modules", FALSE) })
+suppressMessages({ setPkgOption("module.dirs", jaspModuleDirs(libs, modulesRoot)); setPkgOption("reinstall.modules", FALSE) })
 oldwd <- setwd(here); source("readjasp.R"); source("apastyle.R"); setwd(oldwd)
 source(file.path(here, "engine.R"))   # what JASP's engine provides: globals, name encoding, decoding, drawing
 
