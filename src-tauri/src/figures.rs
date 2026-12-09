@@ -5,11 +5,12 @@
 use std::path::{Path, PathBuf};
 use crate::runner::Runner;
 
-const SCRIPTS: [(&str, &str); 5] = [
+const SCRIPTS: [(&str, &str); 6] = [
     ("figures.R", include_str!("../r/figures.R")),
     ("paths.R", include_str!("../r/paths.R")),
     ("engine.R", include_str!("../r/engine.R")),
     ("readjasp.R", include_str!("../r/readjasp.R")),
+    ("sessions.R", include_str!("../r/sessions.R")),
     ("apastyle.R", include_str!("../r/apastyle.R")),
 ];
 
@@ -56,7 +57,7 @@ const FONTS: [(&str, &[u8]); 3] = [
 pub fn render(jasp: &Path) -> Result<serde_json::Value, Error> {
     crate::jasp::read_path(jasp)?; // the same check as opening a file: a .jasp with results, else a clear message
     let runner = Runner::find().map_err(Error::NoJasp)?;
-    render_with(jasp, &runner, &work_dir(), RUN_LIMIT)
+    render_with(jasp, &runner, &work_dir(), run_limit())
 }
 
 /// `render` with a given way to start JASP's R, work folder and time limit (the tests pass stand-ins)
@@ -121,6 +122,11 @@ fn clear_leftovers(work: &Path) {
     }
 }
 
+/// `RUN_LIMIT`, or `CORALLINE_RUN_LIMIT` seconds (CI checks with a few seconds that a stopped run leaves no R behind)
+fn run_limit() -> std::time::Duration {
+    std::env::var("CORALLINE_RUN_LIMIT").ok().and_then(|s| s.trim().parse().ok()).map_or(RUN_LIMIT, std::time::Duration::from_secs)
+}
+
 /// Longest a whole file may take. figures.R stops each analysis after 3 minutes, but R can't stop code that is
 /// busy inside a compiled library, so the app stops the whole run here instead of waiting for ever.
 const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
@@ -129,7 +135,7 @@ const RUN_LIMIT: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 fn run_r(runner: &Runner, limit: std::time::Duration, work: &Path, scripts: &Path, fonts: &Path, input: &Path, log: &Path, temp: &Path, run: &str, out: &Path) -> Result<(), Error> {
     let script = scripts.join("figures.R");
     // R refuses a temporary folder whose path has a space (runner::r_temp)
-    let (temp, own_temp) = crate::runner::r_temp(temp, run);
+    let (temp, own_temp) = crate::runner::r_temp(temp, run).map_err(Error::R)?;
     let result = run_r_in(runner, limit, work, &script, fonts, input, log, temp.as_deref(), out);
     if let Some(own) = own_temp {
         let _ = std::fs::remove_dir_all(own);
@@ -151,8 +157,9 @@ fn run_r_in(runner: &Runner, limit: std::time::Duration, work: &Path, script: &P
             break status;
         }
         if began.elapsed() > limit {
-            runner.stop(&mut child, &guard);
-            return Err(Error::R(format!("it took longer than {} minutes, so Coralline stopped it", limit.as_secs() / 60)));
+            runner.stop(&mut child, &guard, &out.join("sessions.pid"));
+            let took = if limit.as_secs() >= 60 { format!("{} minutes", limit.as_secs() / 60) } else { format!("{} seconds", limit.as_secs()) };
+            return Err(Error::R(format!("it took longer than {took}, so Coralline stopped it")));
         }
         std::thread::sleep(std::time::Duration::from_millis(200));
     };
@@ -1115,7 +1122,7 @@ case "$TMPDIR" in "$4"/tmp-*) ;; *) exit 12;; esac
         assert!(result.is_ok(), "{:?}", result.err().map(|e| e.to_string()));
         // the Flatpak gets them as options (and no TMPDIR in a folder with a space)
         let check = r#"for a in "$@"; do case "$a" in --env=TMPDIR=*) exit 17;; esac; done
-case "$*" in *--env=CORALLINE_TEST=ħ*--env=CORALLINE_FONTS=*--filesystem=*org.jaspstats.JASP*) ;; *) exit 18;; esac
+case "$*" in *--env=CORALLINE_TEST=ħ*--env=CORALLINE_FONTS=*--env=R_PROFILE=*--env=R_LIBS=\ *--env=R_LIBS_SITE=\ *--filesystem=*org.jaspstats.JASP*) ;; *) exit 18;; esac
 while [ "${1#--}" != "$1" ]; do shift; done; shift; input="$2"; out="$3""#;
         let flatpak = crate::runner::Sandbox::Flatpak { app: "org.jaspstats.JASP" };
         let (result, dir) = fake_run_with("flatpak-env", &format!("{check}\n{WRITE_RESULTS}"), 1, flatpak, "my cache", super::RUN_LIMIT);
@@ -1126,22 +1133,28 @@ while [ "${1#--}" != "$1" ]; do shift; done; shift; input="$2"; out="$3""#;
     #[cfg(unix)]
     #[test]
     fn a_run_that_takes_too_long_is_stopped_with_everything_it_started() {
-        // R per module: figures.R starts more R sessions, which must stop with it
-        let script = r#"sleep 120 & echo $! > "$4/child.pid"; sleep 120"#;
-        let (result, dir) = fake_run_with("limit", script, 1, crate::runner::Sandbox::None, "work", std::time::Duration::from_secs(1));
+        // R per module: figures.R starts more R sessions, which must stop with it. A child in R's process group, and
+        // one in a session of its own (as processx starts them, setsid) whose id is in the out folder's sessions.pid,
+        // as sessions.R writes it
+        let script = r#"sleep 120 & echo $! > "$4/child.pid"
+perl -e 'use POSIX; POSIX::setsid(); exec @ARGV' sleep 120 & echo $! >> "$3/sessions.pid"; echo $! > "$4/session.pid"
+sleep 120"#;
+        let (result, dir) = fake_run_with("limit", script, 1, crate::runner::Sandbox::None, "work", std::time::Duration::from_secs(2));
         let error = result.unwrap_err().to_string();
-        assert!(error.contains("took longer"), "{error}");
-        let pid: libc::pid_t = std::fs::read_to_string(dir.join("work/child.pid")).unwrap().trim().parse().unwrap();
-        let gone = (0..50).any(|_| {
-            // SAFETY: signal 0 only checks whether the process exists
-            let alive = unsafe { libc::kill(pid, 0) } == 0 && !std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.contains(") Z "));
-            if alive {
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            !alive
-        });
+        assert!(error.contains("took longer than 2 seconds"), "{error}");
+        for file in ["child.pid", "session.pid"] {
+            let pid: libc::pid_t = std::fs::read_to_string(dir.join("work").join(file)).unwrap().trim().parse().unwrap();
+            let gone = (0..50).any(|_| {
+                // SAFETY: signal 0 only checks whether the process exists
+                let alive = unsafe { libc::kill(pid, 0) } == 0 && !std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| s.contains(") Z "));
+                if alive {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                !alive
+            });
+            assert!(gone, "{file}: what the run started was left running");
+        }
         std::fs::remove_dir_all(dir).unwrap();
-        assert!(gone, "the session it started was left running");
     }
 
     /// figures.json and rerun.json as figures.R writes them, with the rerun's table holding `v`

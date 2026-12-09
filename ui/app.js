@@ -1838,7 +1838,7 @@
 	// The app reruns the analyses in JASP's own R (src-tauri/src/figures.rs) and gets back each plot redrawn in
 	// APA style, or JASP's own picture when the rerun can't be trusted. Figures are numbered apart from tables.
 
-	const figures = { token: 0, key: null, status: "idle", data: null, error: null, available: null, why: "" };
+	const figures = { token: 0, key: null, status: "idle", data: null, error: null, available: null, why: "", asked: null };
 
 	function resetFigures() {
 		figures.token++;
@@ -1877,10 +1877,16 @@
 				renderFigures();
 			});
 		};
-		if (figures.available === null)
+		// asked again for each file or saved version while figures can't be made, so a JASP installed (or, on a Mac,
+		// opened once) since counts
+		if (figures.available !== true) {
+			if (figures.asked === key)
+				return;
+			figures.asked = key;
 			tauri.core.invoke("figures_available").then(function (ok) { figures.available = ok === true; if (figures.available) go(); else renderFigures(); },
 				function (why) { figures.available = false; figures.why = typeof why === "string" ? why : ""; renderFigures(); });
-		else if (figures.available)
+		}
+		else
 			go();
 	}
 

@@ -20,6 +20,10 @@ use std::process::Command;
 /// (`Modules\binary_pkgs\<hash>\<package>`, listed in `Modules\manifests`), which is what paths.R reads
 pub const MIN_WINDOWS: &str = "0.98.8";
 
+/// The oldest JASP that figures work with on a Mac: the version they were tested with (older ones may work, but
+/// their layout wasn't checked)
+pub const MIN_MAC: &str = "0.99.0";
+
 /// What figures need, per system, for messages
 pub const WHERE: &str = "Figures need JASP: on Linux from Flathub, on Windows 0.98.8 or later, on a Mac 0.99.0 or later.";
 
@@ -81,7 +85,7 @@ impl Runner {
                 Err(e) => why.push(e),
             }
         }
-        Err(unavailable("JASP isn't installed in a place Coralline knows (Program Files, or the .jasp file type's program).", why))
+        Err(unavailable("JASP isn't installed (Coralline looks in Program Files, at the program that opens .jasp files, and at JASP from the Microsoft Store).", why))
     }
 
     /// JASP on macOS: /Applications, then ~/Applications, then wherever Spotlight finds JASP's bundle id; in each
@@ -134,9 +138,9 @@ impl Runner {
 
     /// The command for one run: `script_args` after the runner's own arguments, `temp` as R's temporary folder
     /// (None: R's default), `fonts` as the folder of the fonts Coralline ships. On top of the runner's environment,
-    /// R gets `R_LIBS_USER`, `R_PROFILE_USER` and `R_ENVIRON_USER` set to a file that doesn't exist (plus empty
-    /// `R_LIBS` and `R_LIBS_SITE` outside the Flatpak), so the user's own R set-up (a CRAN R's library, ~/.Rprofile,
-    /// ~/.Renviron) stays out.
+    /// R gets `R_LIBS_USER`, `R_PROFILE_USER`, `R_ENVIRON_USER`, `R_PROFILE` and `R_ENVIRON` set to a file that doesn't
+    /// exist and empty `R_LIBS` and `R_LIBS_SITE`, so no other R set-up (a CRAN R's library, ~/.Rprofile, ~/.Renviron,
+    /// R_LIBS from the user's shell, which reach even the Flatpak) gets into JASP's R.
     pub(crate) fn command(&self, work: &Path, temp: Option<&Path>, fonts: &Path, script_args: &[&OsStr]) -> Command {
         let mut command = Command::new(&self.program);
         command.args(&self.args);
@@ -146,13 +150,11 @@ impl Runner {
         }
         env.push(("CORALLINE_FONTS".into(), fonts.into()));
         let none = work.join("no-user-r");
-        for name in ["R_LIBS_USER", "R_PROFILE_USER", "R_ENVIRON_USER"] {
+        for name in ["R_LIBS_USER", "R_PROFILE_USER", "R_ENVIRON_USER", "R_PROFILE", "R_ENVIRON"] {
             env.push((name.into(), none.clone().into()));
         }
-        if self.sandbox == Sandbox::None {
-            for name in ["R_LIBS", "R_LIBS_SITE"] {
-                env.push((name.into(), "".into()));
-            }
+        for name in ["R_LIBS", "R_LIBS_SITE"] {
+            env.push((name.into(), "".into()));
         }
         match &self.sandbox {
             Sandbox::Flatpak { app } => {
@@ -186,33 +188,53 @@ impl Runner {
     }
 
     /// Stops a run and everything it started. Flatpak: killing its process ends the sandbox (`--die-with-parent`).
-    /// Otherwise R's process group on Unix (figures.R starts an R per module), and on Windows the Job Object, or the
-    /// whole process tree with taskkill when R couldn't be put in one.
-    pub(crate) fn stop(&self, child: &mut std::process::Child, guard: &Guard) {
+    /// Otherwise R's process group on Unix, and the groups of the R sessions figures.R started side by side, whose
+    /// process ids it writes to `sessions` (sessions.R: processx gives each a session of its own, outside R's group);
+    /// on Windows the Job Object, or the whole process tree with taskkill when R couldn't be put in one.
+    pub(crate) fn stop(&self, child: &mut std::process::Child, guard: &Guard, sessions: &Path) {
         if self.sandbox == Sandbox::None {
+            let started: Vec<u32> = std::fs::read_to_string(sessions).unwrap_or_default().lines().filter_map(|l| l.trim().parse().ok()).collect();
             #[cfg(unix)]
-            if let Ok(group) = libc::pid_t::try_from(child.id()) {
-                // SAFETY: kill() with a negative pid signals that process group, the one R was put in at its start
-                unsafe { libc::kill(-group, libc::SIGKILL) };
+            for pid in std::iter::once(child.id()).chain(started.iter().copied()) {
+                if let Ok(group) = libc::pid_t::try_from(pid) {
+                    // SAFETY: kill() with a negative pid signals that process group: R's own, or a session's, which
+                    // processx made its leader; then the process itself, in case it left its group
+                    unsafe {
+                        libc::kill(-group, libc::SIGKILL);
+                        libc::kill(group, libc::SIGKILL);
+                    }
+                }
+            }
+            #[cfg(windows)]
+            for pid in &started {
+                let _ = taskkill(*pid);
             }
             #[cfg(windows)]
             match &guard.0 {
                 Some(job) => job.kill(),
                 None => {
-                    use std::os::windows::process::CommandExt;
-                    let _ = Command::new("taskkill")
-                        .args(["/T", "/F", "/PID", &child.id().to_string()])
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .status();
+                    let _ = taskkill(child.id());
                 }
             }
+            #[cfg(not(any(unix, windows)))]
+            let _ = started;
         }
         let _ = guard;
         let _ = child.kill();
         let _ = child.wait();
     }
+}
+
+/// Windows: ends a process and every process it started
+#[cfg(windows)]
+fn taskkill(pid: u32) -> std::io::Result<std::process::ExitStatus> {
+    use std::os::windows::process::CommandExt;
+    Command::new("taskkill")
+        .args(["/T", "/F", "/PID", &pid.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
 }
 
 /// What keeps a run's processes tied to Coralline (`Runner::guard`): a Job Object on Windows, nothing elsewhere
@@ -225,6 +247,42 @@ fn unavailable(nothing: &str, why: Vec<String>) -> String {
     } else {
         format!("{} {WHERE}", why.join(" "))
     }
+}
+
+/// Longest JASP's R may take to start and answer (`probe`)
+const PROBE_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Runs a command to its end and returns its output, or None when it takes longer than `limit` (then it is killed,
+/// with its process group on Unix, where it gets one of its own)
+fn run_for(mut command: Command, limit: std::time::Duration) -> std::io::Result<Option<std::process::Output>> {
+    use std::io::Read;
+    let mut child = command.spawn()?;
+    let began = std::time::Instant::now();
+    let status = loop {
+        if let Some(status) = child.try_wait()? {
+            break status;
+        }
+        if began.elapsed() > limit {
+            #[cfg(unix)]
+            if let Ok(group) = libc::pid_t::try_from(child.id()) {
+                // SAFETY: the group the command was started in (process_group(0))
+                unsafe { libc::kill(-group, libc::SIGKILL) };
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(None);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    // (the few bytes R writes fit in the pipes, so reading after the end can't block it)
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    if let Some(mut o) = child.stdout.take() {
+        let _ = o.read_to_end(&mut stdout);
+    }
+    if let Some(mut e) = child.stderr.take() {
+        let _ = e.read_to_end(&mut stderr);
+    }
+    Ok(Some(std::process::Output { status, stdout, stderr }))
 }
 
 /// Runs JASP's R once (`-e`) before the first run, so a JASP whose R the system won't start says so here, and not as
@@ -240,9 +298,12 @@ fn probe(runner: Runner, msix: bool) -> Result<Runner, String> {
     command.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).stdout(std::process::Stdio::piped());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let shown = Path::new(&runner.program).display().to_string();
-    let output = match command.output() {
-        Ok(o) => o,
+    let output = match run_for(command, PROBE_LIMIT) {
+        Ok(Some(o)) => o,
+        Ok(None) => return Err(format!("JASP's R ({shown}) didn't answer within {} seconds, so Coralline stopped it.", PROBE_LIMIT.as_secs())),
         Err(e) if msix && e.kind() == std::io::ErrorKind::PermissionDenied => {
             return Err(format!("JASP from the Microsoft Store or its MSIX package is installed, but Windows doesn't let other programs run its R ({shown}: access denied). Install JASP with the MSI or the zip from jasp-stats.org for figures."));
         }
@@ -260,7 +321,7 @@ fn probe(runner: Runner, msix: bool) -> Result<Runner, String> {
     let signal: Option<i32> = None;
     let detail = crate::figures::failure(output.status.code(), signal, &String::from_utf8_lossy(&output.stderr));
     if cfg!(target_os = "macos") && signal == Some(9) {
-        return Err(format!("macOS didn't let JASP's R ({shown}) run. Open JASP once, so macOS checks it, then try again."));
+        return Err(format!("macOS didn't let JASP's R ({shown}) run. Open JASP once, so macOS checks it, then open your file again in Coralline."));
     }
     Err(format!("JASP's R ({shown}) didn't start: {detail}"))
 }
@@ -328,6 +389,9 @@ pub(crate) fn mac_runner(app: &Path) -> Result<Runner, String> {
     let (id, version) = mac_bundle(app).ok_or_else(|| format!("{shown} isn't an app (no Info.plist)."))?;
     if id != MAC_BUNDLE_ID {
         return Err(format!("{shown} isn't JASP ({id})."));
+    }
+    if version_parts(&version) < version_parts(MIN_MAC) {
+        return Err(format!("JASP {version} in {shown} is older than the JASP figures were tested with: they need JASP {MIN_MAC} or later on a Mac."));
     }
     let arch = if cfg!(target_arch = "x86_64") { "x86_64" } else { "arm64" };
     let versions = contents.join("Frameworks").join("R.framework").join("Versions");
@@ -398,37 +462,56 @@ fn with_separator(path: &Path) -> OsString {
     s
 }
 
-/// The temporary folder R gets for a run: `wanted` (in the work folder) unless its path has a space, which R refuses
-/// ("'R_TempDir' contains space"). Then, on Windows, its short 8.3 name, else `%ProgramData%\coralline-tmp\<run>`
-/// (a user name with a space is in every folder of the user's own); elsewhere none, so R keeps its default (inside
-/// the sandbox for the Flatpak). The second value is a folder to remove after the run.
-pub(crate) fn r_temp(wanted: &Path, run: &str) -> (Option<PathBuf>, Option<PathBuf>) {
+/// The temporary folder R gets for a run, and a folder to remove after it. R refuses one whose path has a space
+/// ("'R_TempDir' contains space"), so: `wanted` (in the work folder) when its path has none. Elsewhere than Windows,
+/// none then, and R keeps its default (inside the sandbox for the Flatpak, $TMPDIR on a Mac). On Windows, where a
+/// user name with a space puts one in every folder of the user's own: `wanted`'s short 8.3 name; else a folder of the
+/// run's in the user's own %TEMP%, by its path or its short name; else a folder in `%ProgramData%\coralline-tmp`
+/// that only this user (and the system) can open, set so when it is made. Never a folder other users can read: when
+/// none of these works, the run stops with a message.
+pub(crate) fn r_temp(wanted: &Path, run: &str) -> Result<(Option<PathBuf>, Option<PathBuf>), String> {
     if !has_space(wanted) {
-        return (Some(wanted.to_path_buf()), None);
+        return Ok((Some(wanted.to_path_buf()), None));
     }
     #[cfg(windows)]
     {
         if let Some(short) = windows::short_path(wanted).filter(|s| !has_space(s)) {
-            return (Some(short), None);
+            return Ok((Some(short), None));
         }
-        if let Some(data) = std::env::var_os("ProgramData") {
-            let shared = PathBuf::from(data).join("coralline-tmp");
-            // what runs stopped halfway left (the app closed, the computer slept): older than a day can't be running;
-            // other users' folders can't be removed and stay
-            let day = std::time::Duration::from_secs(24 * 60 * 60);
-            for entry in std::fs::read_dir(&shared).into_iter().flatten().flatten() {
-                if entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day) {
-                    let _ = std::fs::remove_dir_all(entry.path());
+        if let Some(temp) = std::env::var_os("TEMP").map(PathBuf::from).filter(|t| t.is_absolute()) {
+            if let Ok(own) = windows::private_dir(&temp, run) {
+                let usable = if has_space(&own) { windows::short_path(&own).filter(|s| !has_space(s)) } else { Some(own.clone()) };
+                match usable {
+                    Some(path) => return Ok((Some(path), Some(own))),
+                    None => {
+                        let _ = std::fs::remove_dir(&own);
+                    }
                 }
             }
-            let own = shared.join(run);
-            if !has_space(&own) && std::fs::create_dir_all(&own).is_ok() {
-                return (Some(own.clone()), Some(own));
+        }
+        if let Some(data) = std::env::var_os("ProgramData").map(PathBuf::from).filter(|d| !has_space(d)) {
+            let shared = data.join("coralline-tmp");
+            if windows::safe_parent(&shared) {
+                // what runs stopped halfway left (the app closed, the computer slept): older than a day can't be
+                // running; other users' folders are closed to this user and stay
+                let day = std::time::Duration::from_secs(24 * 60 * 60);
+                for entry in std::fs::read_dir(&shared).into_iter().flatten().flatten() {
+                    if entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > day) {
+                        let _ = std::fs::remove_dir_all(entry.path());
+                    }
+                }
+                if let Ok(own) = windows::private_dir(&shared, run) {
+                    return Ok((Some(own.clone()), Some(own)));
+                }
             }
         }
+        return Err("JASP's R needs a temporary folder whose path has no space, and there is none here: your user folder's name has a space and the drive has no short names. Set the TEMP variable to a folder of yours without a space (for example C:\\Temp\\you), then start Coralline again.".to_string());
     }
-    let _ = run;
-    (None, None)
+    #[allow(unreachable_code)]
+    {
+        let _ = run;
+        Ok((None, None))
+    }
 }
 
 /// Whether a path has a space in it (R takes no temporary folder with one), whatever its encoding
@@ -556,25 +639,51 @@ mod windows {
         names
     }
 
-    /// Where JASP may be, in this order: the `.jasp` file type's open command (all users, then this user), Program
-    /// Files, then the MSIX packages (the version comes from the package's name)
+    /// The version of JASP installed with its MSI (the Uninstall entry's DisplayVersion; the MSI keeps no install
+    /// folder there), the newest when there are several
+    fn msi_version() -> Option<String> {
+        let uninstall = r"Software\Microsoft\Windows\CurrentVersion\Uninstall";
+        let mut found: Vec<String> = reg_subkeys(HKEY_LOCAL_MACHINE, uninstall)
+            .into_iter()
+            .filter(|key| reg_text(HKEY_LOCAL_MACHINE, &format!(r"{uninstall}\{key}"), Some("DisplayName")).is_some_and(|n| n.starts_with("JASP")))
+            .filter_map(|key| reg_text(HKEY_LOCAL_MACHINE, &format!(r"{uninstall}\{key}"), Some("DisplayVersion")))
+            .collect();
+        found.sort_by_key(|v| std::cmp::Reverse(super::version_parts(v)));
+        found.into_iter().next()
+    }
+
+    /// Where JASP may be, in this order, leaving out folders that don't exist: the `.jasp` file type's open command
+    /// (all users, then this user), Program Files' `JASP` folder and other folders starting with JASP (a zip
+    /// unpacked there), then the MSIX packages (the version comes from the package's name). The MSI's version goes
+    /// with the open command's folder and Program Files\JASP, where the MSI installs.
     pub(super) fn places() -> Vec<Place> {
         let mut places: Vec<Place> = Vec::new();
         let mut add = |root: PathBuf, version: Option<String>, msix: bool| {
-            if !places.iter().any(|p| p.root == root) {
+            if root.is_dir() && !places.iter().any(|p| p.root == root) {
                 places.push(Place { root, version, msix });
             }
         };
+        let msi = msi_version();
         for root in [HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER] {
             if let Some(program) = reg_text(root, r"Software\Classes\JASP.Document\shell\open\command", None).and_then(|c| super::command_program(&c)) {
                 if let Some(folder) = program.parent() {
-                    add(folder.to_path_buf(), None, false);
+                    add(folder.to_path_buf(), msi.clone(), false);
                 }
             }
         }
         for var in ["ProgramW6432", "ProgramFiles"] {
-            if let Some(pf) = std::env::var_os(var) {
-                add(PathBuf::from(pf).join("JASP"), None, false);
+            let Some(pf) = std::env::var_os(var).map(PathBuf::from) else { continue };
+            add(pf.join("JASP"), msi.clone(), false);
+            let mut others: Vec<PathBuf> = std::fs::read_dir(&pf)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_uppercase().starts_with("JASP")))
+                .collect();
+            others.sort_by(|a, b| b.cmp(a));
+            for other in others {
+                add(other, None, false);
             }
         }
         let packages = r"Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages";
@@ -603,6 +712,112 @@ mod windows {
         // SAFETY: valid NUL-terminated input; buf holds its length
         let n = unsafe { GetShortPathNameW(long.as_ptr(), buf.as_mut_ptr(), buf.len() as u32) } as usize;
         (n > 0 && n < buf.len()).then(|| PathBuf::from(std::ffi::OsString::from_wide(&buf[..n])))
+    }
+
+    /// A new folder in `parent` that only the current user and the system can open (a protected DACL, set as it
+    /// is made), with a random name; a name that exists already is never reused
+    pub(super) fn private_dir(parent: &Path, run: &str) -> std::io::Result<PathBuf> {
+        use std::hash::{BuildHasher, Hasher};
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::{GetLastError, LocalFree, ERROR_ALREADY_EXISTS};
+        use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1};
+        use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+        use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+        std::fs::create_dir_all(parent)?;
+        let user = user_sid().ok_or_else(std::io::Error::last_os_error)?;
+        let sddl = wide(&format!("D:P(A;OICI;FA;;;{user})(A;OICI;FA;;;SY)"));
+        let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: a valid NUL-terminated SDDL string; the descriptor is freed below
+        if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut sd, std::ptr::null_mut()) } == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        let attributes = SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd, bInheritHandle: 0 };
+        let mut result = Err(std::io::Error::from(std::io::ErrorKind::AlreadyExists));
+        for _ in 0..16 {
+            let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+            h.write(run.as_bytes());
+            h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+            let dir = parent.join(format!("coralline-{:016x}", h.finish()));
+            let path: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+            // SAFETY: valid path and attributes; the descriptor lives until LocalFree below
+            if unsafe { CreateDirectoryW(path.as_ptr(), &attributes) } != 0 {
+                result = Ok(dir);
+                break;
+            }
+            // SAFETY: plain call
+            let error = unsafe { GetLastError() };
+            if error != ERROR_ALREADY_EXISTS {
+                result = Err(std::io::Error::from_raw_os_error(error as i32));
+                break;
+            }
+        }
+        // SAFETY: allocated by ConvertStringSecurityDescriptorToSecurityDescriptorW
+        unsafe { LocalFree(sd) };
+        result
+    }
+
+    /// The current user's SID as text (S-1-5-21-...)
+    fn user_sid() -> Option<String> {
+        use windows_sys::Win32::Foundation::{LocalFree, HANDLE};
+        use windows_sys::Win32::Security::Authorization::ConvertSidToStringSidW;
+        use windows_sys::Win32::Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER};
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        // SAFETY: the token is closed and the string freed below; the buffer is sized by the first call
+        unsafe {
+            let mut token: HANDLE = std::ptr::null_mut();
+            if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+                return None;
+            }
+            let mut size = 0u32;
+            GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut size);
+            let mut buf = vec![0u64; (size as usize).div_ceil(8).max(1)];
+            let ok = GetTokenInformation(token, TokenUser, buf.as_mut_ptr().cast(), size, &mut size) != 0;
+            CloseHandle(token);
+            if !ok {
+                return None;
+            }
+            let user = &*(buf.as_ptr() as *const TOKEN_USER);
+            let mut text: *mut u16 = std::ptr::null_mut();
+            if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
+                return None;
+            }
+            let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+            let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+            LocalFree(text.cast());
+            Some(sid)
+        }
+    }
+
+    /// Whether a folder shared by every user (`%ProgramData%\coralline-tmp`) is one others can't have set up to
+    /// read what goes in it: it is made now (then this user owns it), or the system, the administrators or this user
+    /// own it
+    pub(super) fn safe_parent(dir: &Path) -> bool {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::LocalFree;
+        use windows_sys::Win32::Security::Authorization::{ConvertSidToStringSidW, GetNamedSecurityInfoW, SE_FILE_OBJECT};
+        use windows_sys::Win32::Security::{IsWellKnownSid, WinBuiltinAdministratorsSid, WinLocalSystemSid, OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID};
+        if std::fs::create_dir_all(dir).is_err() {
+            return false;
+        }
+        let Some(user) = user_sid() else { return false };
+        let path: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
+        // SAFETY: the descriptor that holds the owner is freed below
+        unsafe {
+            let mut owner: PSID = std::ptr::null_mut();
+            let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            if GetNamedSecurityInfoW(path.as_ptr(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &mut owner, std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), &mut sd) != ERROR_SUCCESS {
+                return false;
+            }
+            let mut safe = IsWellKnownSid(owner, WinLocalSystemSid) != 0 || IsWellKnownSid(owner, WinBuiltinAdministratorsSid) != 0;
+            let mut text: *mut u16 = std::ptr::null_mut();
+            if !safe && ConvertSidToStringSidW(owner, &mut text) != 0 {
+                let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+                safe = String::from_utf16_lossy(std::slice::from_raw_parts(text, len)) == user;
+                LocalFree(text.cast());
+            }
+            LocalFree(sd);
+            safe
+        }
     }
 
     /// A Job Object that kills every process in it when it is closed: R, the R sessions figures.R starts, and
@@ -771,15 +986,18 @@ mod tests {
         let e = super::mac_runner(&app).unwrap_err();
         assert!(e.contains("isn't JASP"), "{e}");
         assert!(super::mac_runner(&app.with_file_name("Missing.app")).unwrap_err().contains("no Info.plist"));
+        std::fs::write(app.join("Contents/Info.plist"), "<plist><dict><key>CFBundleIdentifier</key><string>org.jaspstats.jasp</string><key>CFBundleVersion</key><string>0.98.1.0</string></dict></plist>").unwrap();
+        let old = super::mac_runner(&app).unwrap_err();
+        assert!(old.contains("0.98.1.0") && old.contains("0.99.0 or later"), "{old}");
         std::fs::remove_dir_all(app.parent().unwrap()).unwrap();
     }
 
     #[test]
     fn r_gets_no_temporary_folder_with_a_space() {
         let plain = Path::new("/c/work/tmp-1");
-        assert_eq!(super::r_temp(plain, "1"), (Some(plain.to_path_buf()), None));
-        // on Unix R keeps its own (Windows tries the short name and %ProgramData% first)
+        assert_eq!(super::r_temp(plain, "1"), Ok((Some(plain.to_path_buf()), None)));
+        // on Unix R keeps its own (Windows tries short names and private folders first)
         #[cfg(unix)]
-        assert_eq!(super::r_temp(Path::new("/home/a b/work/tmp-1"), "1"), (None, None));
+        assert_eq!(super::r_temp(Path::new("/home/a b/work/tmp-1"), "1"), Ok((None, None)));
     }
 }

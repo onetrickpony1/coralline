@@ -55,10 +55,9 @@ if (!nzchar(onlyModule) && length(moduleList) > 1) {
   rest <- moduleList
   if (!file.exists(file.path(rlib, "jaspTools", "setup_complete.txt"))) { runNow(rest[1]); rest <- rest[-1] }
   if (length(rest) > 1 && requireNamespace("processx", quietly = TRUE)) {
-    # (a session that can't be started runs after the others; cleanup_tree needs the ps package)
-    sessions <- lapply(rest, function(m) tryCatch(processx::process$new(rscript, childArgs(m),
-      stdout = "", stderr = "", cleanup_tree = requireNamespace("ps", quietly = TRUE), windows_hide_window = TRUE), error = function(e) m))
-    for (p in sessions) if (is.character(p)) runNow(p) else p$wait()
+    source(file.path(here, "sessions.R"))
+    sessions <- startSessions(rscript, lapply(rest, childArgs), file.path(outDir, "sessions.pid"))
+    for (p in sessions) if (is.character(p)) runNow(p[length(p)]) else p$wait()   # (a session that couldn't start: alone, after)
   } else for (m in rest) runNow(m)
   analyses <- list(); figures <- list(); rerun <- vector("list", length(analysisModules))
   for (m in moduleList) {
