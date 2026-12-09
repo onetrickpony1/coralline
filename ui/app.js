@@ -2313,7 +2313,9 @@
 				return false;
 			if (quiet)
 				throw e;  // reloads decide what to say, and must not report success
-			if (state.recent.indexOf(path) !== -1 && !state.file) {
+			// Only a file that is gone leaves the recent files: one JASP is still saving, or a folder that didn't answer,
+			// opens again in a moment ("os error 2" and 3: no such file or folder, on Linux, macOS and Windows alike)
+			if (state.recent.indexOf(path) !== -1 && !state.file && /\(os error [23]\)/.test(String(e && e.message || e))) {
 				forget(path);
 				toast("Couldn't open " + baseName(path) + ": " + (e && e.message || e) + ". It's off your recent files.", true);
 			}

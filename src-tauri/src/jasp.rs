@@ -12,8 +12,13 @@ use std::path::Path;
 pub enum Error {
     #[error("can't open the file: {0}")]
     Io(#[from] std::io::Error),
-    #[error("this isn't a JASP file (not a zip archive): {0}")]
+    /// The file isn't a whole zip: damaged, not a JASP file, or still being written by JASP (a student opening it
+    /// while JASP saves), which is why the message says to wait and try again
+    #[error("this isn't a complete JASP file. It may be damaged, or JASP may still be saving it: then wait a moment and try again. ({0})")]
     Zip(#[from] zip::result::ZipError),
+    /// Writing the copy R gets (`rewrite`) failed: the file was read fine
+    #[error("couldn't write the copy of the file for JASP's R: {0}")]
+    Write(zip::result::ZipError),
     #[error("the file has no results in it (analyses.json is missing)")]
     NoResults,
     #[error("the results in the file can't be read: {0}")]
@@ -478,7 +483,7 @@ fn rewrite_within<R: Read + Seek, W: std::io::Write + Seek>(reader: R, limits: L
         .compression_method(zip::CompressionMethod::Deflated)
         .compression_level(Some(1))
         .large_file(true);
-    writer.start_file(".coralline", zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).map_err(Error::Zip)?;
+    writer.start_file(".coralline", zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored)).map_err(Error::Write)?;
     std::io::Write::write_all(&mut writer, &[b' '; 1024])?;
     let names: Vec<String> = archive.file_names().map(String::from).collect();
     let mut total = 0u64;
@@ -498,7 +503,7 @@ fn rewrite_within<R: Read + Seek, W: std::io::Write + Seek>(reader: R, limits: L
             // what Coralline reads of it (without the plots' interactive data, which R doesn't need either)
             let text = read_results(&mut entry, Limits { results: limits.results.min(left), ..limits }).map_err(too_large)?;
             total += text.len() as u64;
-            writer.start_file(name.as_str(), options).map_err(Error::Zip)?;
+            writer.start_file(name.as_str(), options).map_err(Error::Write)?;
             std::io::Write::write_all(&mut writer, &text)?;
             continue;
         }
@@ -507,14 +512,14 @@ fn rewrite_within<R: Read + Seek, W: std::io::Write + Seek>(reader: R, limits: L
             let mut temp = data_temp_file()?;
             total += copy_capped(&mut entry, limit.min(left), temp.as_file_mut()).map_err(too_large)?;
             crate::data::check_for_rerun(temp.path()).map_err(Error::UnsafeData)?;
-            writer.start_file(name.as_str(), options).map_err(Error::Zip)?;
+            writer.start_file(name.as_str(), options).map_err(Error::Write)?;
             std::io::copy(&mut std::fs::File::open(temp.path())?, &mut writer)?;
             continue;
         }
-        writer.start_file(name.as_str(), options).map_err(Error::Zip)?;
+        writer.start_file(name.as_str(), options).map_err(Error::Write)?;
         total += copy_capped(&mut entry, limit.min(left), &mut writer).map_err(too_large)?;
     }
-    writer.finish().map_err(Error::Zip)?;
+    writer.finish().map_err(Error::Write)?;
     Ok(())
 }
 
@@ -536,7 +541,7 @@ fn open_archive<R: Read + Seek>(mut reader: R) -> Result<zip::ZipArchive<R>, Err
         tail[p..p + 4] == *b"PK\x05\x06" && p + 22 + u16::from_le_bytes([tail[p + 20], tail[p + 21]]) as usize == tail.len()
     });
     if !ends_at_end {
-        return Err(Error::Zip(zip::result::ZipError::InvalidArchive("there is data after its end".into())));
+        return Err(Error::Zip(zip::result::ZipError::InvalidArchive("it is cut short, or has data after its end".into())));
     }
     reader.seek(std::io::SeekFrom::Start(0))?;
     let archive = zip::ZipArchive::new(reader)?;
@@ -1110,6 +1115,16 @@ mod tests {
     #[test]
     fn a_non_zip_is_refused() {
         assert!(matches!(read(Cursor::new(b"not a zip".to_vec())), Err(Error::Zip(_))));
+    }
+
+    #[test]
+    fn a_file_cut_short_says_it_may_still_be_saving() {
+        // half of a file, as read while JASP is still writing it
+        let zip = bomb("internal.sqlite", 1 << 16);
+        let half = zip[..zip.len() / 2].to_vec();
+        let message = read(Cursor::new(half)).err().expect("refused").to_string();
+        assert!(message.contains("JASP may still be saving it") && message.contains("cut short"), "{message}");
+        assert!(!message.contains("isn't a JASP file"), "{message}");
     }
 
     /// Runs on JASP's own example files when they are around (they aren't part of this repo).

@@ -116,6 +116,7 @@
 - **Screen readers hear what the table list's counts count**: "ANOVA, 2 in your report" instead of "ANOVA 2", which sounded like a second ANOVA, and "Figures, 2 figures". A left-out table's dash is no longer read out, and the arrow in **What changed** is read as "becomes". (#71)
 - **The keyboard focus shows on menu and list buttons too**: the card menu, the main menu, Open recent, the table list's footer and the rules in **What changed** now get the focus ring, not only a faint tint that looked the same as hovering. (#72)
 - **Nothing runs off a very narrow window** (320 px, as with very large display scaling): the search gets a row of its own in the title bar, a card's buttons wrap, and its menu opens inside the card instead of past the window's left edge. (#73)
+- **A file JASP is still saving gets a message that says so.** Opening a file that is cut short or damaged said "this isn't a JASP file (not a zip archive)"; it now says the file isn't complete and to wait a moment and try again if JASP is still saving it. Such a file also stays in your recent files: only a file that no longer exists is taken off. (#74)
 
 ## 0.3.0 - 2026-11-23
 
