@@ -94,14 +94,20 @@ apaTitleCase <- function(s, keepNames = apaVariables) {
 # Commas between groups of three digits in tick labels of 1,000 or more ("1,000 2,000"; APA 6.38, B15) (#53). Not
 # on axes the rule excepts (years, acoustic frequencies, degrees, degrees of freedom, page numbers): judged by the
 # axis title, or, without one, by labels that are all whole numbers from 1500 to 2100 (years)
-thousandsExcepted <- function(title) grepl("\\byears?\\b|\\bdate\\b|\\bhz\\b|hertz|frequency \\(|\\bdf\\b|degrees? of freedom|°|temperature|\\bpages?\\b|\\bid\\b|serial", title, ignore.case = TRUE, perl = TRUE)
-thousands <- function(l) {
+thousandsExcepted <- function(title) {
+  t <- trimws(title)
+  # APA 6.38's exceptions, named by the title: years and dates, page and serial numbers, degrees of freedom,
+  # temperatures and acoustic frequencies; a word anywhere else in the title ("Income per Year") is no exception
+  grepl("^(calendar )?(years?|dates?|pages?|page numbers?|serial( numbers?)?|ids?|df|degrees? of freedom|temperature)\\b", t, ignore.case = TRUE, perl = TRUE) ||
+    grepl("\\((hz|khz|hertz|\u00b0\\s*[cf]?|df)\\)\\s*$|\u00b0", t, ignore.case = TRUE, perl = TRUE)
+}
+thousands <- function(l, untitled = TRUE) {
   if (!is.character(l)) return(l)
   t <- sub("^(−|-)", "", trimws(l)); ok <- !is.na(l) & grepl("^[0-9]+(\\.[0-9]+)?$", t)
   if (!any(ok)) return(l)
   v <- as.numeric(t[ok])
   if (!any(v >= 1000)) return(l)
-  if (all(v == round(v)) && all(v >= 1500 & v <= 2100)) return(l)   # years
+  if (untitled && all(v == round(v)) && all(v >= 1500 & v <= 2100)) return(l)   # years, on an axis with no title to say so
   l[ok] <- vapply(which(ok), function(i) {
     x <- l[i]; m <- regmatches(x, regexec("^(\\s*(?:−|-)?)([0-9]+)(.*)$", x))[[1]]
     if (nchar(m[3]) < 4) return(x)
@@ -202,8 +208,11 @@ apaScales <- function(p) {
     bounded <- boundedScale(built, a, scaleTitle(p, s, a), ecdf = ecdf && a == "y")
     sc[[i]] <- local({   # local(): each label function keeps its own scale (loop closures share variables)
       orig <- s; s <- s$clone(); lab <- s$labels; tr <- s$get_transformation()
-      s$apaThousands <- !bounded && a %in% c("x", "y") && !thousandsExcepted(titleText(scaleTitle(p, s, a)))
-      fix <- if (bounded) function(l) dropZero(sameDecimals(trueMinus(l))) else if (s$apaThousands) function(l) thousands(trueMinus(l)) else trueMinus
+      tt <- titleText(scaleTitle(p, s, a))
+      s$apaThousands <- !bounded && a %in% c("x", "y") && !thousandsExcepted(tt)
+      s$apaUntitled <- !nzchar(trimws(tt))
+      untitled <- s$apaUntitled
+      fix <- if (bounded) function(l) dropZero(sameDecimals(trueMinus(l))) else if (s$apaThousands) function(l) thousands(trueMinus(l), untitled) else trueMinus
       s$apaBounded <- bounded   # read by fillBreaks and thinBreaks, which set labels of their own
       # a second axis (ESCI's difference axis) gets true minus signs too
       # (no leading zeros when it names a quantity that can't exceed 1 and its values stay within [-1, 1]: LearnBayes'
@@ -559,8 +568,11 @@ groupMarks <- function(p, built, a, bs, uses, n, changes) {
   # bars and other filled areas have no second cue that ggplot draws (#55): the figure's to-do says so
   areas <- Filter(function(l) grepl("Bar|Col|Rect|Tile|Area|Boxplot|Violin|Polygon|Ribbon|Density", class(l$geom)[1]) && !is.null(layerMapping(l)[[a]]), uses)
   if (length(areas)) {
-    todo <- sprintf("the %d %s are told apart by colour alone (their fills can't all be 3:1 apart): label them in the figure or add patterns", n,
-      if (is.character(title) && length(title) == 1 && nzchar(title)) paste0(tolower(title), " groups") else "groups")
+    # the legend's title as written ("the 5 Cluster groups", "the 3 Pclass groups"); a title that already names
+    # groups is not doubled ("the 4 groups", not "the 4 group groups")
+    tt <- if (is.character(title) && length(title) == 1) trimws(title) else ""
+    what <- if (!nzchar(tt) || grepl("^groups?$", tt, ignore.case = TRUE)) "groups" else if (grepl("\\bgroups?$", tt, ignore.case = TRUE)) sub("([Gg])roup$", "\\1roups", tt) else paste(tt, "groups")
+    todo <- sprintf("the %d %s are told apart by colour alone (their fills can't all be 3:1 apart): label them in the figure or add patterns", n, what)
     attr(p, "apaTodos") <- unique(c(attr(p, "apaTodos"), todo))
     changes$add(paste("to-do:", todo))
   }
@@ -2017,8 +2029,8 @@ noLeadingZero <- function(l) {
 tickFormat <- function(sc) {
   bounded <- isTRUE(sc$apaBounded)
   # (a bounded axis keeps its decimals together, so zero reads ".0" beside ".5", not "0")
-  commas <- isTRUE(sc$apaThousands)
-  function(x) { l <- trueMinus(format(x, trim = TRUE, drop0trailing = !bounded, scientific = FALSE)); if (bounded) dropZero(l) else if (commas) thousands(l) else l }
+  commas <- isTRUE(sc$apaThousands); untitled <- !isFALSE(sc$apaUntitled)
+  function(x) { l <- trueMinus(format(x, trim = TRUE, drop0trailing = !bounded, scientific = FALSE)); if (bounded) dropZero(l) else if (commas) thousands(l, untitled) else l }
 }
 # Tick labels of an x axis that would touch at the printed size (long numbers on a narrow panel, "1,000 1,500 2,000")
 # are thinned (thinBreaks), on any panel (#53), measured as drawn (xLabelsTouch).

@@ -750,6 +750,11 @@ check(is.null(attr(apaPlot(jaspGraphs::ggMatrixPlot(list(ts, mh), layout = matri
 check(thousands(c("0", "500", "1000", "2500", "−12000")), c("0", "500", "1,000", "2,500", "−12,000"), "#53: commas")
 check(thousands(c("1990", "2000", "2010")), c("1990", "2000", "2010"), "#53: years keep theirs")
 check(thousandsExcepted("Frequency (Hz)") && thousandsExcepted("Year") && !thousandsExcepted("Adverts"), TRUE, "#53: excepted titles")
+check(vapply(c("Income per Year", "Days Since the Date of Birth", "Sales (Units per Year)", "Temperature (\u00b0C)", "Pitch (Hz)", "Calendar Year", "Date", "Page"), thousandsExcepted, FALSE, USE.NAMES = FALSE),
+  c(FALSE, FALSE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE), "#53: only titles naming years, dates and APA's other exceptions")
+check(thousands(c("1500", "2000"), untitled = FALSE), c("1,500", "2,000"), "#53: on a titled axis, 1,500 to 2,100 are amounts too")
+ty <- ggplot(data.frame(x = c(0, 2000), y = 1:2), aes(x, y)) + geom_point() + scale_x_continuous(breaks = c(1500, 2000)) + labs(x = "Income per Year")
+check(labelsOf(apaScales(ty), "x"), c("1,500", "2,000"), "#53: Income per Year gets commas")
 big <- ggplot(data.frame(x = c(0, 2500), y = 1:2), aes(x, y)) + geom_point() + scale_x_continuous(breaks = seq(0, 2500, 500)) + labs(x = "Adverts")
 check(labelsOf(apaScales(big), "x"), c("0", "500", "1,000", "1,500", "2,000", "2,500"), "#53: axis labels get commas")
 apaPanelIn <- 1.6
@@ -773,7 +778,9 @@ check(length(crowdedXTicks(apaScales(big) + theme(axis.text.x = element_text(ang
 apaPanelIn <- Inf
 # #55: 5 bar fills can't all be 3:1 apart: a to-do says colour alone tells them apart
 bars5 <- ggplot(data.frame(x = letters[1:5], y = 1:5, g = factor(1:5)), aes(x, y, fill = g)) + geom_col() + labs(fill = "Cluster")
-check(any(grepl("5 cluster groups are told apart by colour alone", plotFacts(apaPlot(bars5))$todos)), TRUE, "#55: bars of 5 groups: a to-do")
+check(any(grepl("the 5 Cluster groups are told apart by colour alone", plotFacts(apaPlot(bars5))$todos)), TRUE, "#55: bars of 5 groups: a to-do, the title's case kept")
+check(any(grepl("the 5 groups are", plotFacts(apaPlot(bars5 + labs(fill = "group")))$todos)), TRUE, "#55: a title 'group' is not doubled")
+check(any(grepl("the 5 Treatment Groups are", plotFacts(apaPlot(bars5 + labs(fill = "Treatment Group")))$todos)), TRUE, "#55: a title ending in group")
 # #60: reference lines drawn as plain line layers in one dashed or dotted style are in the facts
 refl <- ggplot(data.frame(x = 1:3, y = 1:3), aes(x, y)) + geom_line() + geom_line(aes(y = 2), linetype = "dotted") + geom_vline(xintercept = 2, linetype = 2)
 check(plotFacts(refl)$plots[[1]]$dashedLines, c("GeomLine", "GeomVline"), "#60: dashed and dotted line layers")
