@@ -1122,7 +1122,7 @@ mod tests {
         // half of a file, as read while JASP is still writing it
         let zip = bomb("internal.sqlite", 1 << 16);
         let half = zip[..zip.len() / 2].to_vec();
-        let message = read(Cursor::new(half)).err().expect("refused").to_string();
+        let message = read(Cursor::new(half)).expect_err("refused").to_string();
         assert!(message.contains("JASP may still be saving it") && message.contains("cut short"), "{message}");
         assert!(!message.contains("isn't a JASP file"), "{message}");
     }
