@@ -3874,9 +3874,15 @@ function buildAPAFigure(info, figureNumber) {
 
 	// Title: JASP's plot title, with the container's when the plot has none or only names a level ("Gender: Male").
 	// Markup from ggtext titles ("*M*<sub>diff</sub>") is dropped: the title is plain italic text.
-	// (JASP's "Operator Operator A", its word before a level that already starts with it, says the word once)
-	let undouble = function (t) { return t.replace(/^(\s*)(\p{L}{3,}) (?=\2(?![\p{L}\p{N}]))/iu, "$1"); };
-	let parts = (info.containerTitles || []).concat(info.title ? [info.title] : []).map(_apaStripMarkup).map(_apaPlain).map(undouble).filter(function (t) { return t.trim() !== ""; });
+	// JASP's "<word> <level>" for a plot of one level, whose name ends in the level ("NRpartOperatorGraph_Operator A"):
+	// when the level already starts with the word ("Operator Operator A"), the plot's title is the level. Only that
+	// exact pattern, so a level such as "Bora Bora" keeps both words.
+	let plotLevel = (info.plotName || "").indexOf("_") !== -1 ? (info.plotName || "").split("_").pop().trim() : "";
+	let undouble = function (t) {
+		let m = plotLevel ? /^(\s*)(\S+) (.*)$/.exec(t) : null;
+		return m && m[3].trim() === plotLevel && plotLevel.toLowerCase().indexOf(m[2].toLowerCase() + " ") === 0 ? m[1] + m[3] : t;
+	};
+	let parts = (info.containerTitles || []).map(_apaStripMarkup).map(_apaPlain).concat(info.title ? [undouble(_apaPlain(_apaStripMarkup(info.title)))] : []).filter(function (t) { return t.trim() !== ""; });
 	// a heading that only repeats the title under it ("Path Diagram" over "Path Diagram") is said once
 	let same = function (a, b) { return a.trim().toLowerCase() === b.trim().toLowerCase(); };
 	parts = parts.filter(function (t, k) { return k === parts.length - 1 || !same(t, parts[k + 1]); });

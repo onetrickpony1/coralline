@@ -1136,8 +1136,12 @@ function test_apaFigureSweep() {
 	// #100: JASP's word before a level that starts with the same word is said once
 	var opA = buildAPAFigure({ title: "Operator Operator A", containerTitles: ["Measurements by part x operator"], plotName: "NRpartOperatorGraph_Operator A", analysisName: "msaGaugeRR", options: {}, variables: [], image: image }, 1);
 	t(opA.title, "Measurements by Part X Operator: Operator A", "figure titles: a doubled first word is said once (#100)");
-	var opB = buildAPAFigure({ title: "Operators Operator A", containerTitles: ["Measurements"], plotName: "p", analysisName: "msaGaugeRR", options: {}, variables: [], image: image }, 1);
-	t(opB.title, "Measurements: Operators Operator A", "figure titles: only a word repeated in full is dropped (#100)");
+	var bora = buildAPAFigure({ title: "Bora Bora Lagoon", containerTitles: ["Island"], plotName: "plots_Island_Bora Bora Lagoon", analysisName: "Descriptives", options: {}, variables: ["Island"], image: image }, 1);
+	t(bora.title.indexOf("Bora Bora Lagoon") !== -1, true, "figure titles: a level that repeats a word keeps it (#100)");
+	var boraLevel = buildAPAFigure({ title: "Island Bora Bora", containerTitles: ["Beaches"], plotName: "plots_Bora Bora", analysisName: "Descriptives", options: {}, variables: ["Island"], image: image }, 1);
+	t(boraLevel.title.indexOf("Island Bora Bora") !== -1, true, "figure titles: JASP's word before a level that doesn't start with it stays (#100)");
+	var noLevel = buildAPAFigure({ title: "Walla Walla", containerTitles: ["Towns"], plotName: "townPlot", analysisName: "Descriptives", options: {}, variables: [], image: image }, 1);
+	t(noLevel.title.indexOf("Walla Walla") !== -1, true, "figure titles: a repeated word in a title without a level stays (#100)");
 	// #82: a lone capital letter is a label, not the article
 	t(apaTitleCase("Operator A"), "Operator A", "apa: a capital letter label keeps its case (#82)");
 	t(apaTitleCase("Odds OR Risk"), "Odds OR Risk", "apa: a minor word written in capitals keeps them (#82)");
