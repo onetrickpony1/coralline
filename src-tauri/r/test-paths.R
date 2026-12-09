@@ -50,31 +50,52 @@ check(jaspNestedLayout(wl), TRUE, "Windows layout: found by the donor's manifest
 rel <- function(p) sub(paste0("^", normalizePath(wm, winslash = "/"), "/"), "", normalizePath(p, winslash = "/"))
 check(rel(jaspLibPaths(wl, "jaspDescriptives")), c("module_libs/jaspDescriptives", paste0("binary_pkgs/", h(1:2)), "module_libs/jaspClassicalTests",
   paste0("binary_pkgs/", h(3:5))), "a module: its folder, its packages, then the donor's (each once)")
-check(rel(jaspLibPaths(wl)), c("module_libs/jaspClassicalTests", paste0("binary_pkgs/", h(c(1, 3, 4, 5)))), "no module: the donor's")
+check(rel(jaspLibPaths(wl)), c("module_libs/jaspClassicalTests", paste0("binary_pkgs/", h(c(1, 3, 4, 5))), "module_libs/jaspDescriptives", paste0("binary_pkgs/", h(2))),
+  "no module: the donor's, then a module with what it lacks (ggplot2)")
 check(rel(jaspModuleDirs(jaspLibPaths(wl, "jaspDescriptives"), wl)), c("module_libs/jaspDescriptives/jaspDescriptives", "module_libs/jaspClassicalTests/jaspClassicalTests"),
   "module folders: only module_libs, not the package folders")
 check(basename(dirname(Filter(dir.exists, file.path(jaspLibPaths(wl), "jaspTools"))[1])), h(3), "jaspTools found the same way as on Linux")
+# a package neither the module nor the first donor has comes with the first module whose manifest lists it
+mk("win", "Modules", "binary_pkgs", h(8), "processx"); mk("win", "Modules", "module_libs", "jaspAudit", "jaspAudit")
+put(c("{", '"mapping":[', paste0('"', h(8), ' => processx_3.8.6"'), "]}"), "win", "Modules", "manifests", "jaspAudit_manifest.json")
+check(rel(jaspLibPaths(wl, "jaspDescriptives")), c("module_libs/jaspDescriptives", paste0("binary_pkgs/", h(1:2)), "module_libs/jaspClassicalTests",
+  paste0("binary_pkgs/", h(3:5)), "module_libs/jaspAudit", paste0("binary_pkgs/", h(8))), "a package no donor has: the first module that has it")
+check(rel(jaspLibPaths(wl, "jaspDescriptives", need = "jaspBase")), c("module_libs/jaspDescriptives", paste0("binary_pkgs/", h(1:2))), "nothing missing: no donor")
 
-## 4. The unpacked installers, when they are here
+## 4. The unpacked installers, when they are here: every module's rerun finds what it needs and what it imports
 pick <- function(var, default) { v <- Sys.getenv(var); if (nzchar(v)) v else path.expand(default) }
-win <- pick("CORALLINE_TEST_JASP_WINDOWS", "~/.cache/jasp-installers/x/Windows-0.99.0")
-if (dir.exists(file.path(win, "Modules", "manifests"))) {
+wins <- if (nzchar(Sys.getenv("CORALLINE_TEST_JASP_WINDOWS"))) Sys.getenv("CORALLINE_TEST_JASP_WINDOWS") else
+  path.expand(file.path("~/.cache/jasp-installers/x", c("Windows-0.99.0", "Windows-0.98.8", "msi-0.99.0/ProgramFiles64Folder/JASP")))
+for (win in wins) {
+  if (!dir.exists(file.path(win, "Modules", "manifests"))) { cat("SKIPPED JASP for Windows: no unpacked copy at", win, "\n"); next }
+  what <- paste("JASP for Windows", basename(win))
   wl <- file.path(win, "Modules", "module_libs")
-  check(jaspModulesDir(file.path(win, "R")), normalizePath(file.path(win, "Modules"), winslash = "/"), "JASP for Windows: Modules found from R")
-  check(jaspNestedLayout(wl), TRUE, "JASP for Windows: the nested layout")
-  for (m in c("", "jaspDescriptives", "jaspAnova", "jaspRegression")) {
+  check(jaspModulesDir(file.path(win, "R")), normalizePath(file.path(win, "Modules"), winslash = "/"), paste(what, "Modules found from R"))
+  check(jaspNestedLayout(wl), TRUE, paste(what, "the nested layout"))
+  rlibrary <- basename(list.dirs(file.path(win, "R", "library"), recursive = FALSE))
+  for (m in c("", basename(list.dirs(wl, recursive = FALSE)))) {
     libs <- jaspLibPaths(wl, m)
     pkgs <- unlist(lapply(libs, function(l) list.dirs(l, full.names = FALSE, recursive = FALSE)))
-    need <- c("jaspTools", "jaspBase", "jaspGraphs", "ggplot2", "systemfonts", "ragg", "png", "jsonlite", "RSQLite", "DBI", "ggrepel", "fontLiberation", "processx")
-    check(setdiff(need, pkgs), character(), paste("JASP for Windows: what a rerun needs, module", m))
-    if (nzchar(m)) check(basename(libs[1]), m, paste("JASP for Windows: the module's own folder first,", m))
-    if (nzchar(m)) check(m %in% basename(jaspModuleDirs(libs, wl)), TRUE, paste("JASP for Windows: its form folder,", m))
+    check(setdiff(jaspRerunPackages, pkgs), character(), paste(what, "what a rerun needs, module", m))
+    if (!nzchar(m)) next
+    check(basename(libs[1]), m, paste(what, "the module's own folder first,", m))
+    check(m %in% basename(jaspModuleDirs(libs, wl)), TRUE, paste(what, "its form folder,", m))
+    # what the module and the rerun's packages import, found in its libraries or R's own (first copy found)
+    found <- c(pkgs, rlibrary)
+    for (p in unique(c(m, jaspRerunPackages))) {
+      lib <- Filter(function(l) file.exists(file.path(l, p, "DESCRIPTION")), libs)[1]
+      if (is.na(lib)) next
+      d <- read.dcf(file.path(lib, p, "DESCRIPTION"), fields = c("Imports", "Depends", "LinkingTo"))[, c("Imports", "Depends")]
+      deps <- trimws(sub("\\(.*", "", unlist(strsplit(paste(d[!is.na(d)], collapse = ","), ","))))
+      deps <- setdiff(deps[nzchar(deps)], c("R", "base", "methods", "utils", "stats", "graphics", "grDevices", "grid", "tools", "parallel", "splines", "stats4", "tcltk", "compiler"))
+      check(setdiff(deps, found), character(), paste(what, m, ": what", p, "imports"))
+    }
   }
-  # the module's own version of a package before the donor's (jaspAnova bundles its own jaspTTests)
+  # the module's own version of a package before a donor's (jaspAnova bundles its own jaspTTests)
   libs <- jaspLibPaths(wl, "jaspAnova")
   first <- function(p) Filter(dir.exists, file.path(libs, p))[1]
-  check(basename(dirname(first("jaspTTests"))), "jaspAnova", "JASP for Windows: jaspAnova's jaspTTests first")
-} else cat("SKIPPED JASP for Windows: no unpacked copy at", win, "\n")
+  check(basename(dirname(first("jaspTTests"))), "jaspAnova", paste(what, "jaspAnova's jaspTTests first"))
+}
 mac <- pick("CORALLINE_TEST_JASP_MAC", "~/.cache/jasp-installers/x/mac-0.99.0/JASP-0.99.0.0-macOS-arm64/JASP.app")
 if (dir.exists(file.path(mac, "Contents", "Modules", "module_libs"))) {
   ml <- file.path(mac, "Contents", "Modules", "module_libs")
