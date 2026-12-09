@@ -1241,7 +1241,7 @@
 		// Each pattern is the start of the builder's own wording, so words inside a to-do (a variable named
 		// "subtitle" in "write out or explain these names: subtitle") can't change its kind
 		if (figure && pictures && pictures.indexOf(text) !== -1) return "picture:" + text.toLowerCase();
-		if (/^(make the title |check the suggested title)/.test(text)) return "title";
+		if (/^(make the title |check the suggested title|write the level in words)/.test(text)) return "title";
 		if (/^put the (table|figure) on a landscape page/.test(text)) return "landscape";
 		if (/^make the figure smaller/.test(text)) return "smaller";
 		if (figure) return /^describe what Panels? /.test(text) ? "panels" : "note:" + text;
