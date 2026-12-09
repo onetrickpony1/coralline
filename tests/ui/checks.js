@@ -229,8 +229,9 @@
 		// the redraw's to-dos about the picture (facts.todos) flash their reminder above it; dashed lines get a note to-do
 		var wideHeading = "shorten the panel heading “Posttreatment” or make the figure wider: at 8 pt it is wider than its panel";
 		var pictured = drawn("Means");
+		var noFont = "no installed font draws 选 中, so they show as boxes: install a font that has them (for Chinese, Japanese or Korean, Noto Sans CJK) and copy again";
 		var smallPowers = "the exponents of the powers of ten in the plot print at about 7 pt, under 8 pt: give the values in the text or the note";
-		pictured.facts = { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomVline"], dashedLines: ["GeomVline"], x: "Group", y: "Score" }], todos: [wideHeading, smallPowers] };
+		pictured.facts = { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomVline"], dashedLines: ["GeomVline"], x: "Group", y: "Score" }], todos: [wideHeading, smallPowers, noFont] };
 		app.showFigures({ figures: [pictured], options: [{}] });
 		var pic = app.state.figureItems[0];
 		if (pic) {
@@ -254,6 +255,13 @@
 			}
 			else
 				expect(false, "the small-exponents to-do has a chip");
+			var fontChip = chipsOf(pic).find(function (b) { return /no installed font/i.test(b.textContent); });
+			if (fontChip) {
+				fontChip.click();
+				expect(/no font on this computer has them/.test(hintOf(pic)) && /delete this reminder/.test(hintOf(pic)), "the missing-font to-do opens its own help (" + hintOf(pic) + ")");
+			}
+			else
+				expect(false, "the missing-font to-do has a chip");
 		}
 		else
 			expect(false, "a figure with picture to-dos shown");

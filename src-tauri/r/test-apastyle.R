@@ -555,7 +555,11 @@ check(handLegend(hl, noChanges)$data$l, c("User", "Wide", "Ultrawide"), "hand-dr
 # no installed font for some characters: a to-do in the change log
 cj <- local({ v <- character(); list(add = function(x) v <<- c(v, x), get = function() v) })
 cjk <- ggplot(data.frame(x = c("选中", "未选中"), y = 1:2), aes(x, y)) + geom_point()
-if (!isTRUE(plotGlyphs(cjk)$found)) { invisible(apaGgplot(cjk, cj)); check(any(grepl("^to-do: no installed font", cj$get())), TRUE, "CJK without a font: a to-do") }
+if (!isTRUE(plotGlyphs(cjk)$found)) {
+  cjDrawn <- apaGgplot(cjk, cj)
+  check(any(grepl("^to-do: no installed font", cj$get())), TRUE, "CJK without a font: a to-do")
+  check(any(grepl("^no installed font draws", plotFacts(cjDrawn)$todos)), TRUE, "CJK without a font: one of the figure's to-dos, with a chip")
+}
 check(plotGlyphs(cjk, function(str, family) data.frame(path = "/x/LiberationSans.ttf", index = 0), function() data.frame(path = "/x/LiberationSans.ttf", family = "Liberation Sans"))$found,
   FALSE, "fallback to Liberation Sans: no font found")
 # a short panel in a JASP layout: y ticks cut to 3 (or the two ends)
@@ -798,6 +802,7 @@ check(is.null(attr(apaText(ggplot(data.frame(x = 1, y = 1)) + annotate("text", x
 # #55: 5 bar fills can't all be 3:1 apart: a to-do says colour alone tells them apart
 bars5 <- ggplot(data.frame(x = letters[1:5], y = 1:5, g = factor(1:5)), aes(x, y, fill = g)) + geom_col() + labs(fill = "Cluster")
 check(any(grepl("the 5 Cluster groups are told apart by colour alone", plotFacts(apaPlot(bars5))$todos)), TRUE, "#55: bars of 5 groups: a to-do, the title's case kept")
+check(any(grepl("3:1", plotFacts(apaPlot(bars5))$todos)), FALSE, "#55: the to-do says why in plain words, not as a contrast ratio")
 check(any(grepl("the 5 groups are", plotFacts(apaPlot(bars5 + labs(fill = "group")))$todos)), TRUE, "#55: a title 'group' is not doubled")
 check(any(grepl("the 5 Treatment Groups are", plotFacts(apaPlot(bars5 + labs(fill = "Treatment Group")))$todos)), TRUE, "#55: a title ending in group")
 # figures.json: a figure's changes are an array, also with one change (as figures.R writes them, auto_unbox on)

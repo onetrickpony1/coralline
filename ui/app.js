@@ -1258,6 +1258,8 @@
 			p("These groups differ only in colour, and some of the colours are too close to tell apart in a greyscale print or for readers with colour-vision deficiency (APA 7, 7.26). Label each group in the figure, or give the groups patterns, before you hand the figure in.");
 		else if (/^picture:the exponents of the powers of ten/.test(kind))
 			p("The small raised numbers of the powers of ten in the plot (the 44 in 6.22 × 10⁴⁴) print under 8 pt, the smallest text APA allows in a figure. Give these values in your text or in the note instead, for example <i>BF</i><sub>10</sub> = 6.22 × 10<sup>44</sup>.");
+		else if (/^picture:no installed font/.test(kind))
+			p("Some letters in the plot (in a variable or level name) show as empty boxes, because no font on this computer has them. Install one that does, for example Noto Sans CJK for Chinese, Japanese or Korean, then open the file again in Coralline and copy the figure again. Or rename them in JASP and save.");
 		else if (/^picture:/.test(kind))
 			p("This is about the picture itself. Change the plot in JASP and save, and Coralline redraws it.");
 		else if (kind === "note:say what the dashed or dotted lines show")

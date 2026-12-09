@@ -118,6 +118,7 @@
 - **Nothing runs off a very narrow window** (320 px, as with very large display scaling): the search gets a row of its own in the title bar, a card's buttons wrap, and its menu opens inside the card instead of past the window's left edge. (#73)
 - **A file JASP is still saving gets a message that says so.** Opening a file that is cut short or damaged said "this isn't a JASP file (not a zip archive)"; it now says the file isn't complete and to wait a moment and try again if JASP is still saving it. Such a file also stays in your recent files: only a file that no longer exists is taken off. (#74)
 - **Figures have What changed too**, like tables (or W): the title, the note's sentences and, for a redrawn plot, what the redraw changed in the picture, such as removed gridlines, darker colours or thinned tick labels. Before, figures had no such list, although the app kept one. (#75)
+- **Figure to-dos in plain words.** Groups told apart by colour alone are now "too alike to tell apart in greyscale" instead of "can't all be 3:1 apart", and a developer's note no longer ends a change line. Letters no installed font can draw (Chinese, Japanese or Korean names) give the figure a to-do with its own help, instead of a line only in the redraw's own notes. (#76)
 
 ## 0.3.0 - 2026-11-23
 

@@ -567,7 +567,7 @@ groupMarks <- function(p, built, a, bs, uses, n, changes) {
     p <- p + ggplot2::scale_shape_manual(values = vals[seq_len(n)], name = if (is.null(title)) ggplot2::waiver() else title, labels = discreteLabels(bs$labels, caseLabels))
   if ("linetype" %in% added && is.null(p$scales$get_scales("linetype")))
     p <- p + ggplot2::scale_linetype_discrete(name = if (is.null(title)) ggplot2::waiver() else title, labels = discreteLabels(bs$labels, caseLabels))
-  if (length(added)) changes$add(sprintf("%d groups: %s added beside colour (owner decision 2)", n, paste(added, collapse = " and ")))
+  if (length(added)) changes$add(sprintf("%d groups: %s added beside colour, so they can be told apart without it", n, paste(added, collapse = " and ")))
   # bars and other filled areas have no second cue that ggplot draws (#55): the figure's to-do says so
   areas <- Filter(function(l) grepl("Bar|Col|Rect|Tile|Area|Boxplot|Violin|Polygon|Ribbon|Density", class(l$geom)[1]) && !is.null(layerMapping(l)[[a]]), uses)
   if (length(areas)) {
@@ -575,7 +575,7 @@ groupMarks <- function(p, built, a, bs, uses, n, changes) {
     # groups is not doubled ("the 4 groups", not "the 4 group groups")
     tt <- if (is.character(title) && length(title) == 1) trimws(title) else ""
     what <- if (!nzchar(tt) || grepl("^groups?$", tt, ignore.case = TRUE)) "groups" else if (grepl("\\bgroups?$", tt, ignore.case = TRUE)) sub("([Gg])roup$", "\\1roups", tt) else paste(tt, "groups")
-    todo <- sprintf("the %d %s are told apart by colour alone (their fills can't all be 3:1 apart): label them in the figure or add patterns", n, what)
+    todo <- sprintf("the %d %s are told apart by colour alone (some of their colours are too alike to tell apart in greyscale): label them in the figure or add patterns", n, what)
     attr(p, "apaTodos") <- unique(c(attr(p, "apaTodos"), todo))
     changes$add(paste("to-do:", todo))
   }
@@ -963,9 +963,13 @@ apaGgplot <- function(p, changes) {
   # Elements a plot hides (element_blank) stay hidden. A plot with characters Liberation Sans lacks keeps a font
   # that has them.
   glyphs <- plotGlyphs(p)
-  if (length(glyphs$missing) && !isTRUE(glyphs$found))
-    changes$add(sprintf("to-do: no installed font draws %s, so they show as boxes: install a font that has them (for Chinese, Japanese or Korean, Noto Sans CJK) and copy again",
-      paste(head(glyphs$missing, 5), collapse = " ")))
+  if (length(glyphs$missing) && !isTRUE(glyphs$found)) {
+    # also one of the figure's to-dos, with a chip and a reminder above the picture
+    todo <- sprintf("no installed font draws %s, so they show as boxes: install a font that has them (for Chinese, Japanese or Korean, Noto Sans CJK) and copy again",
+      paste(head(glyphs$missing, 5), collapse = " "))
+    attr(p, "apaTodos") <- unique(c(attr(p, "apaTodos"), todo))
+    changes$add(paste("to-do:", todo))
+  }
   family <- apaFamily
   # the strings each text element of the theme draws
   axisLabels <- function(a) tryCatch(unlist(lapply(built$layout$panel_params, function(pp) pp[[a]]$get_labels())), error = function(e) NULL)
