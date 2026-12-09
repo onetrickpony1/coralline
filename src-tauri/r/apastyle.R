@@ -325,7 +325,7 @@ plainTheme <- function(p, changes) {
     # the shaded panel stood in for the axes: draw them
     rangeFrame <- any(vapply(p$layers, function(l) grepl("RangeFrame", class(l$geom)[1]), FALSE))
     if (!rangeFrame && !shown("axis.line.x") && !shown("axis.line.y")) p <- setElement(p, "axis.line", ggplot2::element_line(colour = "black"))
-    changes$add(sprintf("panel background (%s) made white", pb$fill))
+    changes$add("grey panel background made white")
   }
   sb <- el("strip.background")
   if (inherits(sb, "element_rect") && !plainFill(sb$fill)) p <- setElement(p, "strip.background", ggplot2::element_blank())
@@ -684,7 +684,7 @@ darkenSingles <- function(p, changes) {
     if (is.na(x)) next
     l$aes_params$colour <- x; done <- c(done, oc)
   }
-  if (length(done)) changes$add(sprintf("light line colours (%s) darkened to at least 3:1 against the white page", paste(unique(done), collapse = ", ")))
+  if (length(done)) changes$add(sprintf("light line colours (%s) darkened so they stand out on the white page", paste(unique(done), collapse = ", ")))
   p
 }
 # Steps of the same hues from black up to 3:1 against white, spaced evenly in contrast (3 lines about 2.6:1 apart,
@@ -701,7 +701,7 @@ sharedColour <- function(p, built, cols, new, changes) {
   # (steps between black and 3:1 against white: 2 lines reach 3:1 apart too, 3 or more can't, the points tell them apart)
   colourNew <- if (lines) darkSteps(cols) else new
   p <- setPalette(p, "colour", colourNew)
-  if (lines) changes$add("lines in darker steps of the same colours, 3:1 against the white page")
+  if (lines) changes$add("lines drawn in darker shades of the same colours, so they stand out on the white page")
   outlineGroups(p, built, changes)
 }
 # Fills stepped so light they vanish on the white page (a bar at .92 luminance): shapes drawn without an outline get
@@ -843,7 +843,7 @@ apaContrast <- function(p, built, changes) {
       if (a == "colour" && is.character(cols) && !is.na(cols) && contrastRatio(wcagLum(cols), 1) < 3 &&
           any(vapply(aesLayers(built$plot$layers, a), function(l) lineGeom(l) || grepl("Path|Step|Line|Segment", class(l$geom)[1]), FALSE))) {
         x <- withLum(cols, 0.25)
-        if (!is.na(x)) { p <- setPalette(p, a, x); changes$add(sprintf("light line colour (%s) darkened to 3:1 against the white page", cols)) }
+        if (!is.na(x)) { p <- setPalette(p, a, x); changes$add(sprintf("light line colour (%s) darkened so it stands out on the white page", cols)) }
       }
       next
     }
@@ -868,7 +868,7 @@ apaContrast <- function(p, built, changes) {
       # 2.69:1) still darkens, its hue kept
       if (a == "colour" && any(vapply(uses, function(l) lineGeom(l) || grepl("Path|Step|Line", class(l$geom)[1]), FALSE))) {
         dark <- vapply(cols, function(c) if (contrastRatio(wcagLum(c), 1) < 3) { x <- withLum(c, 0.25); if (is.na(x)) c else x } else c, "", USE.NAMES = FALSE)
-        if (!identical(dark, cols)) { p <- setPalette(p, a, dark); changes$add("light group line colours darkened to 3:1 against the white page") }
+        if (!identical(dark, cols)) { p <- setPalette(p, a, dark); changes$add("light group line colours darkened so they stand out on the white page") }
       }
       next
     }
@@ -882,7 +882,7 @@ apaContrast <- function(p, built, changes) {
       p <- setPalette(p, a, new)
       if (together) p <- sharedColour(p, built, cols, new, changes)
       p <- outlineFills(p, built, new, changes)
-      if (!identical(new, cols)) changes$add(sprintf("%d %s colours stepped in lightness, one colour per group across the panels", n, a))
+      if (!identical(new, cols)) changes$add(sprintf("%d group colours spaced from dark to light, so they can be told apart in greyscale, one colour per group across the panels", n))
       next
     }
     # (after the shared colours: a figure keeps one colour per group in every panel)
@@ -916,8 +916,8 @@ apaContrast <- function(p, built, changes) {
     if (!is.na(i)) done <- c(done, i)
     if (together) p <- sharedColour(p, built, cols, new, changes)
     if (a == "fill") p <- outlineFills(p, built, new, changes)
-    changes$add(sprintf("%d %s colours stepped in lightness for contrast (lowest pair %.2f:1 -> %.2f:1)%s", n, a,
-      minPair(lum), minPair(wcagLum(new, need)), if (together) ", the same colours for points and lines" else ""))
+    changes$add(sprintf("%d group colours spaced from dark to light, so they can be told apart in greyscale%s", n,
+      if (together) ", the same colours for points and lines" else ""))
     # 4 or more groups can't all reach 3:1 (owner decision 2): points also differ in shape, lines in line style,
     # mapped to the same variable so one legend shows both. Not when the legend is hidden (groups labelled directly)
     # (once: colour and fill on one variable mark the points and lines through the colour layers)
@@ -985,7 +985,7 @@ apaGgplot <- function(p, changes) {
     strip.text = dataStrings, strip.text.x = dataStrings, strip.text.y = dataStrings, plot.title = list(p$labels$title))
   partFam <- lapply(parts, function(v) partFamily(glyphs, v))
   fallback <- names(partFam)[vapply(partFam, function(f) !identical(f, apaFamily), FALSE)]
-  if (length(fallback)) changes$add(sprintf("font '%s' for %s: characters %s lacks", glyphs$family, paste(unique(sub("\\.[xy]$", "", fallback)), collapse = ", "), apaFamily))
+  if (length(fallback)) changes$add(sprintf("the font %s for some text (%s), as %s lacks some of its letters", glyphs$family, paste(unique(sub("\\.[xy]$", "", fallback)), collapse = ", "), apaFamily))
   p <- setElement(p, "text", ggplot2::element_text(family = apaFamily))
   thf <- tryCatch(ggplot2:::plot_theme(p), error = function(e) NULL)
   if (!is.null(thf)) for (e in c("axis.text", "axis.text.x", "axis.text.y", "axis.title.x", "axis.title.y", "legend.text", "legend.title", "strip.text", "strip.text.x", "strip.text.y", "plot.title")) {
@@ -1200,7 +1200,7 @@ thinFacetTicks <- function(p, built, family, changes) {
     length(lab) >= 4 && sum(textWidthIn(as.character(lab), pt, family)) + 0.06 * length(lab) > panelW
   }, FALSE))
   if (!crowded) return(p)
-  changes$add("crowded x ticks of the side-by-side panels: every other one")
+  changes$add("crowded x axis ticks of the side-by-side panels: every other one kept")
   editScale(p, "x", function(s, orig) {
     s$get_breaks <- function(self, limits = self$get_limits()) {
       # (the parent's method on this copy: free facet scales train each copy on its own panel)
@@ -1582,7 +1582,7 @@ fewerYTicks <- function(q, h, changes) {
   nb <- labeling::extended(min(br), max(br), m = 3, only.loose = TRUE)
   if (length(nb) >= 3 && length(nb) * lineIn * 1.05 > panelH) nb <- range(nb)
   if (length(nb) < 2 || length(nb) >= length(br)) return(q)
-  changes$add(sprintf("crowded y ticks of a short panel: %d ticks", length(nb)))
+  changes$add(sprintf("crowded y axis ticks of a short panel: %d kept", length(nb)))
   editScale(q, "y", function(s, orig) {
     s$breaks <- nb; s$labels <- trueMinus(format(nb, trim = TRUE, scientific = FALSE))
     lim <- if (is.numeric(orig$limits) && length(orig$limits) == 2) orig$limits else rng
@@ -1636,7 +1636,7 @@ facetLetters <- function(p, changes) {
   lay <- built$layout$layout
   if (nrow(lay) < 2 || nrow(lay) > 26) return(p)
   if (odd) {
-    changes$add("panel letters not added to the facets (flipped, fixed or zoomed axes): add them by hand")
+    changes$add("panel letters not added: this plot's axes (turned, fixed or zoomed) leave no safe place for them, so add them by hand")
     return(p)
   }
   lay <- lay[order(lay$ROW, lay$COL), , drop = FALSE]
@@ -1776,7 +1776,7 @@ facetLetters <- function(p, changes) {
   attr(p, "apaPanelHeadings") <- heads
   attr(p, "apaPanelHeadingsJasp") <- jaspHeads
   attr(p, "apaPanelLetters") <- df$.apaLetter
-  changes$add(sprintf("panel letters %s added to the facets", paste(df$.apaLetter, collapse = ", ")))
+  changes$add(sprintf("panel letters %s added to the panels", paste(df$.apaLetter, collapse = ", ")))
   p
 }
 apaPlot <- function(p) {

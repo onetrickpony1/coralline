@@ -127,6 +127,7 @@
 - **Esc closes a to-do's help and What changed**, the focus going back to the button that opened them.
 - **Copy buttons name what they copy for screen readers**: "Copy APA table: Table 2", "Copy APA figure: Figure 1".
 - A to-do's kind is read from the start of its wording, so a variable whose name has "title" or "heading" in it can't send its chip to the wrong highlight or help.
+- **What changed lists the redraw's changes in plain words**: colours "darkened so they stand out on the white page" or "spaced from dark to light, so they can be told apart in greyscale" instead of contrast ratios, and "panels" instead of "facets".
 
 ## 0.3.0 - 2026-11-23
 
