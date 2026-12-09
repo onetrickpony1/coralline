@@ -228,7 +228,7 @@
 		var headed = function (c) { var f = drawn(""); f.containerTitles = [c]; return f; };
 		app.showFigures({ figures: [headed("Gamma"), headed("Exponential")], options: [{}] });
 		var headedTitles = app.state.figureItems.map(function (f) { return f.title; }).join(" | ");
-		expect(headedTitles === "Score by Group: Gamma | Score by Group: Exponential", "figures sharing a title are told apart by their headings, each of them (" + headedTitles + ")");
+		expect(headedTitles === "Score by Group (Gamma) | Score by Group (Exponential)", "figures sharing a title are told apart by their headings, each of them (" + headedTitles + ")");
 		// the redraw's to-dos about the picture (facts.todos) flash their reminder above it; dashed lines get a note to-do
 		var wideHeading = "shorten the panel heading “Posttreatment” or make the figure wider: at 8 pt it is wider than its panel";
 		var pictured = drawn("Means");

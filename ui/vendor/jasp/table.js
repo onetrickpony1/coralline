@@ -3601,6 +3601,203 @@ function _apaSuggestFigureTitle(facts, info) {
 	return what + y + " " + i18n("by") + " " + x + (legend && legend !== x && legend !== y ? " " + i18n("and") + " " + legend : "");
 }
 
+// Plot names JASP gives as titles that say the kind of plot only ("Data Split", "ROC Curves Plot"), and what such a
+// figure shows, as an APA title says it (APA 7, 7.25)
+var apaFigureKindTitles = [
+	[/^data split$/i, "Split of the data into training and test sets"],
+	[/^roc curves? plot$/i, "ROC curves for each class"],
+	[/^decision tree plot$/i, "Decision tree"],
+	[/^decision boundary matrix$/i, "Decision boundaries for each pair of features"],
+	[/^predictive performance plot$/i, "Observed and predicted values in the test set"],
+	[/^classification accuracy plot$/i, "Classification accuracy by number of nearest neighbors"],
+	[/^elbow method plot$/i, "Model fit by number of clusters"],
+	[/^t-sne cluster plot$/i, "Clusters in a t-SNE projection"],
+	[/^centrality plot$/i, "Centrality indices of the network's nodes"],
+	[/^network$/i, "Estimated network"],
+	[/^history plot$/i, "Observed time series"],
+	[/^survival plot$/i, "Survival curves"],
+	[/^forest plot$/i, "Forest plot of the study estimates"],
+	[/^scree plot$/i, "Scree plot of the eigenvalues"],
+	[/^(model plot|path diagram|path plot)$/i, "Path diagram of the model"],
+	[/^combined plot grid$/i, "Grid combining the custom figures"],
+	[/^within appraisers$/i, "Agreement within appraisers"],
+	[/^each appraiser vs\.? standard$/i, "Agreement of each appraiser with the standard"],
+	[/^posterior probabilities$/i, "Posterior probabilities of the hypotheses"]
+];
+
+// JASP's headings over plots name the software's sections ("Descriptives Plots", "Diagnostics", "Overview - x", "Path
+// Plots", the analysis's own title), not what a figure shows; they are used only as hints for its kind
+function _apaFigureHeading(t) {
+	return /^(plots?|\w+plots|plot grid|descriptives?( plots?)?|descriptive plots|diagnostics?( plots)?|overview( - .*)?|path (plots|diagram)|inferential plots|assumption checks|fit assessment|maximum likelihood|evaluation|planning|procedure|selection|posterior summary|posterior probabilities|.* plots|.* analysis|.* study( - .*)?|linearity and bias|assessing .*|capability study|process capability|.* function|.* chart by \w+|range method range chart|probability table and plot|.* - (crossed|nested) anova|plot: .*)$/i.test(t.trim());
+}
+
+function _apaShapeFigureTitle(info, current) {
+	/**
+	 * An APA title for a figure whose title is still JASP's headings joined by colons ("Diagnostics: Partial Residual
+	 * Plots: Partial Residual Plot for Hours") or only names the kind of plot ("Data Split"): what the figure shows,
+	 * from the plot's own title, its axes, its variables and the level or model it is for (APA 7, 7.25). JASP's
+	 * headings are only hints. Null when the title can stay as it is.
+	 */
+	current = String(current || "").trim();
+	let needs = /:\s/.test(current) || _apaFigureHeading(current) || apaFigureKindTitles.some(function (k) { return k[0].test(current); })
+		|| /^(plot \d+|histogram|adjusted means)$/i.test(current) || /\bvs\b(?!\.)/.test(current) || /^scatterplot of\b/i.test(current) || current === "";
+	if (!needs)
+		return null;
+	info = _apaFigureInfo(info);
+	let variables = info.variables || [];
+	let name = info.plotName || "";
+	let analysis = info.analysisName || "";
+	let options = info.options || {};
+	let valueOf = function (o) { return typeof o === "string" ? o : o && typeof o.value === "string" ? o.value : o && Array.isArray(o.value) && typeof o.value[0] === "string" ? o.value[0] : ""; };
+	let finish = function (t) {
+		t = t.replace(/\s+/g, " ").trim().replace(/\bvs\b\.?/g, "vs.").replace(/ x (?=\S)/g, " × ");
+		return _apaTidyVariableNames(t, variables, function (x) { return _apaTTest(apaTitleCase(x.charAt(0).toUpperCase() + x.slice(1))); });
+	};
+	let plot = info.facts && info.facts.plots && info.facts.plots[0];
+	// an axis title as words: plotmath written out, "P(Survived = 1)" as a probability
+	let axis = function (t) {
+		if (typeof t !== "string" || !t.trim())
+			return null;
+		let flat = t.replace(/"\s*\*\s*"|"\s*~\s*"/g, " ").replace(/^"|"$/g, "").replace(/"/g, "").replace(/\s*~\s*/g, " ").replace(/\s+/g, " ").trim();
+		let p = /^P\(\s*(.+?)\s*\)$/.exec(flat);
+		if (p)
+			return i18n("probability of") + " " + p[1].replace(/\s*=\s*/, " = ");
+		let text = _apaPlotmathText(_apaStripMarkup(t));
+		return text && !/[\[\]{}^~"]/.test(text) ? text : null;
+	};
+	let x = plot ? axis(plot.x) : null, y = plot ? axis(plot.y) : null;
+	let containers = (info.containerTitles || []).map(function (t) { return _apaPlain(_apaStripMarkup(t)).trim(); }).filter(function (t) { return t; });
+	let own = _apaPlain(_apaStripMarkup(info.title || "")).trim();
+	// JASP's "Operator Operator A" for the plot of level "Operator A" (see buildAPAFigure)
+	let plotLevel = name.indexOf("_") !== -1 ? name.split("_").pop().trim() : "";
+	let doubled = plotLevel ? /^(\S+) (.*)$/.exec(own) : null;
+	if (doubled && doubled[2] === plotLevel && plotLevel.toLowerCase().indexOf(doubled[1].toLowerCase() + " ") === 0)
+		own = plotLevel;
+	// section names inside the title itself ("Boxplots: Score"); a colon that isn't after a heading is part of a name
+	// ("r: Skill-practice correlation by study") and stays
+	let bits = own.split(/:\s+/);
+	if (bits.length > 1 && bits.slice(0, -1).every(_apaFigureHeading)) {
+		containers = containers.concat(bits.slice(0, -1));
+		own = bits.pop();
+	}
+	else if (bits.length > 1 && !containers.some(_apaFigureHeading))
+		return null;
+	let heading = containers.filter(function (t) { return variables.indexOf(t) === -1 && !/^model \d+$/i.test(t); }).pop() || "";
+	let variable = containers.filter(function (t) { return variables.indexOf(t) !== -1; }).pop() || null;
+	let model = containers.filter(function (t) { return /^model \d+$/i.test(t); }).pop() || null;
+
+	// the plot builder's plots: what they draw from the tab's options
+	let built = /^tidyPlotsContainer_tidyPlot_Plot (\d+)$/.exec(name);
+	if (built) {
+		let tabs = Array.isArray(options.PlotBuilderTab) ? options.PlotBuilderTab : [];
+		let tab = tabs[+built[1] - 1] || tabs[0] || {};
+		// (variable names written as the tables write them: "bill_length_mm" -> "Bill length (mm)")
+		let named = function (v) { return v && variables.indexOf(v) === -1 ? apaTidyLabel(v, true).text : v; };
+		let bx = named(valueOf(tab.variableXPlotBuilder)) || (typeof tab.titleXPlotBuilder === "string" ? tab.titleXPlotBuilder : "");
+		let by = named(valueOf(tab.variableYPlotBuilder)) || (typeof tab.titleYPlotBuilder === "string" ? tab.titleYPlotBuilder : "");
+		if (!bx && !by)
+			return finish(i18n("Custom plot") + " " + built[1]);
+		if (tab.addHistogram || tab.addDensity)
+			return finish(i18n("Distribution of") + " " + (bx || by));
+		if (!by || !bx)
+			return finish(i18n("Plot of") + " " + (bx || by));
+		let means = ["addMeanBar", "addMeanDot", "addMeanLine", "addMeanDash", "addMeanArea"].some(function (k) { return tab[k]; });
+		let kind = tab.addBoxplot || tab.addViolin ? i18n("Distribution of") + " " : means ? i18n("Mean") + " " : "";
+		return finish(kind + by + " " + i18n("by") + " " + bx + (tab.addCurveFitPlotBuilder ? " " + i18n("with a fitted curve") : ""));
+	}
+
+	// a means plot of an ANOVA in JASP's own picture: the dependent variable by the horizontal axis's factor
+	if (/descriptivesContainer_containerDescriptivesPlots_$/.test(name) && valueOf(options.dependent) && valueOf(options.descriptivePlotHorizontalAxis) && !own) {
+		let lines = valueOf(options.descriptivePlotSeparateLines);
+		return finish(i18n("Mean") + " " + valueOf(options.dependent) + " " + i18n("by") + " " + valueOf(options.descriptivePlotHorizontalAxis) + (lines ? " " + i18n("and") + " " + lines : ""));
+	}
+	// Bain: means of the dependent variable by the groups, or of a t test's variable
+	if (/^Bain/.test(analysis) && /descriptivesPlots/.test(name)) {
+		let dependent = valueOf(options.dependent), factor = valueOf(options.fixedFactors), pair = / - /.test(own) ? own.split(" - ") : null;
+		if (pair)
+			return finish(i18n("Mean difference between") + " " + pair[0] + " " + i18n("and") + " " + pair[1]);
+		if (dependent && factor)
+			return finish((/adjusted/i.test(own) ? i18n("Adjusted mean") : i18n("Mean")) + " " + dependent + " " + i18n("by") + " " + factor);
+		if (own && variables.indexOf(own) !== -1)
+			return finish(i18n("Mean of") + " " + own);
+	}
+	if (/^Bain/.test(analysis) && /posteriorProbabilityPlot/.test(name))
+		return finish(i18n("Posterior probabilities of the hypotheses") + (!own || /^posterior probabilities$/i.test(own) ? ""
+			: / - /.test(own) ? " " + i18n("for the difference between") + " " + own.split(" - ").join(" " + i18n("and") + " ") : " " + i18n("for") + " " + own));
+
+	// a level or name under a heading that says the kind: what the heading's plots show, for that level
+	let level = own && (variables.indexOf(own) !== -1 || / - /.test(own) || own.split(" ").length <= 3 && !/\b(of|and|by|vs|with|for|the|in)\b/i.test(own) && !/\b(plot|chart|graph|histogram|diagram|distribution|curve|residual|function|matrix)/i.test(own)) ? own : null;
+	let headingKind = heading.replace(/\s*\b(plots?|graphs?)$/i, "").trim();
+	if (level && /^estimates$/i.test(headingKind) && y && x)
+		return finish(i18n("Estimated") + " " + y + " " + i18n("by") + " " + x);
+	if (level && /^forecast$/i.test(headingKind))
+		return finish(level + " " + i18n("forecast"));
+	if (level && /^seasonality$/i.test(headingKind))
+		return finish(level + " " + i18n("seasonality"));
+	if (own && /^posterior distributions$/i.test(heading))
+		return finish(i18n("Posterior distribution of") + " " + own);
+	if (level && /^cluster density$/i.test(headingKind))
+		return finish(i18n("Cluster densities of") + " " + level);
+	if (level && /^descriptives$/i.test(headingKind) && /^BinomialTest$/.test(analysis) && variable)
+		return finish(i18n("Proportion of") + " " + variable + " = " + level);
+	if (/^circular descriptives$/i.test(headingKind) && variable) {
+		let month = level && level !== variable ? level : plotLevel && plotLevel !== variable ? plotLevel : null;
+		return finish(i18n("Circular distribution of") + " " + variable + (month ? " " + i18n("for") + " " + month : ""));
+	}
+	if (level && /^log odds ratio$/i.test(headingKind) && / - /.test(level))
+		return finish(i18n("Log odds ratio of") + " " + level.split(" - ").join(" " + i18n("and") + " "));
+	if (level && /^path diagram$/i.test(heading))
+		return finish(i18n("Path diagram for") + " " + level.replace(/^(\w+):\s*/, "$1 "));
+	let overview = /^overview - (.+)$/i.exec(heading);
+	if (overview && /^(histogram|empirical cumulative distribution)$/i.test(own))
+		return finish(own + " " + i18n("of") + " " + overview[1]);
+	if (/^profile likelihood plot$/i.test(heading) && /^profile plot for (.+)$/i.test(own))
+		return finish(i18n("Profile likelihood of") + " " + /^profile plot for (.+)$/i.exec(own)[1]);
+	if (/^(conceptual|statistical) path plot$/i.test(own))
+		return finish(own.replace(/plot$/i, i18n("diagram")) + (model ? " " + i18n("of") + " " + model : ""));
+	if (level && /^measurements by part x operator$/i.test(heading))
+		return finish(i18n("Measurements by part for") + " " + level);
+	if (!own && heading && /prior prediction/i.test(heading))
+		return finish(headingKind + (x ? " " + i18n("of") + " " + x.replace(/^predicted /i, i18n("the") + " ") : ""));
+
+	// a histogram named only "Histogram": of what its x axis shows (the measurements, in a capability study)
+	if (/^histogram$/i.test(current) && !containers.some(_apaFigureHeading))
+		return finish(i18n("Histogram of") + " " + (x || (/^processCapability/.test(analysis) ? i18n("the measurements") : variable || i18n("the data"))));
+	// the plot's own title, when it says what is shown; a title that only names the kind gives way to its heading
+	// ("Quantile Function" for "Quantile Plot")
+	for (let k of apaFigureKindTitles)
+		if (k[0].test(own) && !(/^posterior probabilities$/i.test(own) && !/^Bain/.test(analysis)))
+			return finish(k[1]);
+	// a variable or a level under a heading: the heading's kind of plot (a general section is a "plot") of the variable,
+	// for the level ("Boxplots: Score" -> "Boxplot of Score", "Pareto Plots: Complaint" -> "Pareto Plot of Complaint")
+	if (level && heading && _apaFigureHeading(heading)) {
+		let general = /^(plots?|descriptives?( plots?)?|descriptive plots|diagnostics?( plots)?|inferential plots|.* analysis)$/i.test(heading);
+		let noun = general ? i18n("Plot") : /^distribution plots$/i.test(heading) ? i18n("Distribution") : heading.replace(/s$/i, "");
+		let of = variables.indexOf(level) !== -1 || / - /.test(level) ? level : variable;
+		let splitBy = valueOf(options.splitBy);
+		let forLevel = of === level ? "" : " " + i18n("for") + " " + (splitBy ? i18n("the") + " " + level + " " + i18n("Group") : level);
+		return finish(noun + (of ? " " + i18n("of") + " " + of : "") + forLevel);
+	}
+	let kindOnly = /^(histogram|density plot|quantile plot|cumulative probability plot|autocorrelation plot|plot)$/i.test(own);
+	let core = kindOnly && heading && !/^overview/i.test(heading) ? heading : own || headingKind;
+	if (!core)
+		return null;
+	core = core.replace(/^plot:\s*/i, "")
+		.replace(/^scatterplot of (.+?) vs\.? (.+)$/i, "$1 " + i18n("plotted against") + " $2")
+		.replace(/^((?:\S+ )*?(?:residuals?|responses?)) vs\.? (.+)$/i, "$1 " + i18n("plotted against") + " $2")
+		.replace(/^observed vs\.? expected\b/i, i18n("observed and expected"))
+		.replace(/^partial residual plot\b/i, i18n("partial residuals"))
+		.replace(/\s+(plots?|graphs?)$/i, "");
+	if (/residual/i.test(core) && !/\b(against|vs\.?|by|for)\b/i.test(core) && x)
+		core += " " + i18n("plotted against") + " " + x;
+	let qualifiers = [];
+	if (variable && core.toLowerCase().indexOf(variable.toLowerCase()) === -1)
+		qualifiers.push(i18n("for") + " " + variable);
+	if (model)
+		qualifiers.push(i18n("of") + " " + model);
+	return finish([core].concat(qualifiers).join(" "));
+}
+
 function _apaFigureTitleFromKind(info) {
 	/**
 	 * A title for diagnostic plots, whose axes don't make one: "Q-Q Plot of Standardized Residuals for Sales",
@@ -3950,6 +4147,7 @@ function buildAPAFigure(info, figureNumber) {
 			else if (dash) {
 				piece.kind = "level";
 				piece.of = dash[0];
+				piece.tested = true;
 				piece.text = dash[1];
 			}
 			else if (before && before.kind === "name" && k > 0 && isVariable(group[k - 1])) {
@@ -3999,9 +4197,16 @@ function buildAPAFigure(info, figureNumber) {
 	// are left out: the suggestion says what the plot shows.
 	let minor = /^(and|or|of|the|a|an|by|for|in|on|to|vs|versus|with|plots?|graphs?|charts?|histograms?|scatterplots?|boxplots?)$/;
 	let wordsOf = function (t) { return (t.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []).filter(function (w) { return !minor.test(w); }); };
+	let bracketed = false;  // JASP's words already added in brackets
 	let addWords = function (base, extra, subsets) {
+		extra = extra.map(function (t) { return t.replace(/\s*\(([^()]*)\)/g, ", $1"); });  // "Egger (Unweighted)" in brackets: "Egger, Unweighted"
 		added = added.concat(extra, subsets);
-		return base + (subsets.length ? " " + i18n("for") + " " + subsets.join(", ") : "") + (extra.length ? (base.indexOf(": ") === -1 ? ": " : ", ") + extra.join(", ") : "");
+		let withSubsets = base + (subsets.length ? " " + i18n("for") + " " + subsets.join(", ") : "");
+		if (!extra.length)
+			return withSubsets;
+		let out = bracketed ? withSubsets.slice(0, -1) + ", " + extra.join(", ") + ")" : withSubsets + " (" + extra.join(", ") + ")";
+		bracketed = true;
+		return out;
 	};
 	let keepOwnWords = function (base, everything) {
 		let said = wordsOf(base).concat(wordsOf(_apaTidyVariableNames(base, variables, function (x) { return x; }, true)));
@@ -4018,7 +4223,8 @@ function buildAPAFigure(info, figureNumber) {
 			if (p.kind === "level") {
 				// a level with its variable ("Gender = Female"): the part of the data the figure shows; a split's level
 				// whose variable isn't known, as it is ("NV")
-				let text = p.of ? titleCase(p.of) + " = " + titleCase(p.text) : titleCase(p.text);
+				// a tested level keeps its variable ("Outcome = Hungry"); a split's level is the group the figure shows
+				let text = p.of ? (p.tested ? titleCase(p.of) + " = " + titleCase(p.text) : i18n("the") + " " + titleCase(p.text) + " " + i18n("Group")) : titleCase(p.text);
 				let list = p.of ? subsets : extra;
 				if (!covered(p.text) && list.indexOf(text) === -1)
 					list.push(text);
@@ -4079,12 +4285,40 @@ function buildAPAFigure(info, figureNumber) {
 		if (twins.length)
 			plainTitle = telling(plainTitle, twins);
 		titleHtml = _apaTodo(plainTitle).replace(/>\[|\]</g, function (m) { return m[0] === ">" ? ">" : "<"; });
-		todo.push(i18n("check the suggested title"));
+		// A title built only from what the redrawn plot draws, every axis in it a variable of the analysis, and at most
+		// the group a split plot is for, is the figure's own description: nothing to check. A kind's title, JASP's words
+		// in brackets or a twin's words still are.
+		let drawn = info.facts && info.facts.plots && info.facts.plots[info.facts.plots.length - 1];
+		let axes = drawn ? [drawn.x, drawn.y, drawn.colour].filter(function (v) { return typeof v === "string" && v.trim() !== ""; }) : [];
+		// (an axis is a variable, whatever its case, or the student's own label from the options: "Mean Rating of Date")
+		let known = variables.concat(Object.keys(info.options || {}).map(function (k) { let o = info.options[k]; return typeof o === "string" ? o : o && typeof o.value === "string" ? o.value : ""; }))
+			.filter(function (v) { return typeof v === "string" && v.trim() !== ""; }).map(function (v) { return v.trim().toLowerCase(); });
+		// (ANOVA's plots one per level of a factor, titled "gender: Male")
+		let separatePlot = (info.options || {}).descriptivePlotSeparatePlot;
+		separatePlot = typeof separatePlot === "string" ? separatePlot : separatePlot && typeof separatePlot.value === "string" ? separatePlot.value : "";
+		separatePlot = separatePlot && isVariable(separatePlot) ? separatePlot : "";
+		let factual = !fromKind && axes.length >= 2 && axes.every(function (v) { return known.indexOf(v.trim().toLowerCase()) !== -1; })
+			&& !twins.length && plainTitle.split("(").length === suggested.split("(").length
+			&& (plainTitle === suggested || (!!splitBy || !!separatePlot) && plainTitle.indexOf(suggested + " " + i18n("for") + " " + i18n("the") + " ") === 0 && / Group$/.test(plainTitle));
+		if (factual)
+			titleHtml = _apaEscape(plainTitle);  // nothing to check: not highlighted
+		else
+			todo.push(i18n("check the suggested title"));
 	}
 	else if (!namesVariable || raw.trim() === "" || onlyNames) {
 		// no variable, or only names and section names: the title doesn't say what the figure shows
 		titleHtml += (titleHtml ? " " : "") + _apaTodo(i18n("say what the figure shows"));
 		todo.push(i18n("make the title say what the figure shows"));
+	}
+	// JASP's headings joined by colons, or a title that only names the kind of plot, become an APA title: what the
+	// figure shows (APA 7, 7.25), for the student to check
+	let shaped = _apaShapeFigureTitle(info, plainTitle);
+	if (shaped && shaped !== plainTitle) {
+		plainTitle = shaped;
+		titleHtml = _apaTodo(plainTitle).replace(/>\[|\]</g, function (m) { return m[0] === ">" ? ">" : "<"; });
+		todo = todo.filter(function (t) { return t !== i18n("make the title say what the figure shows"); });
+		if (todo.indexOf(i18n("check the suggested title")) === -1)
+			todo.push(i18n("check the suggested title"));
 	}
 	// (not for a title that already asks for one)
 	let twin = todo.indexOf(i18n("make the title say what the figure shows")) === -1 ? twinOf(plainTitle) : undefined;

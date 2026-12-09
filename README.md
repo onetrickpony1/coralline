@@ -62,7 +62,7 @@ Coralline is a formatting helper. It saves you the fiddly work of making JASP's 
 - Keeps your results as they are. The numbers are JASP's own, only rounded the APA way. Your JASP file is never changed.
 - Shows you every change it made, so you can check it.
 - Highlights the few things it can't know, like a good title for your table, and tells you what to write. Click a to-do above a table or figure to see what it asks for and where it is.
-- Suggests a title for a figure when JASP's own title says too little (such as "Boxplots: Score"). The suggestion is highlighted for you to check, and so is a title that is the same as an earlier figure's.
+- Gives each figure an APA title that says what it shows ("Distribution of Extra by Group"), instead of JASP's headings joined by colons (such as "Boxplots: Extra"). When the title is a suggestion, it is highlighted for you to check, and so is a title that is the same as an earlier figure's.
 - Tells you calmly when JASP left a table empty or couldn't compute it. That isn't a mistake in Coralline, so it isn't shown in red. Red is kept for real problems.
 - Works on your own computer. Your file isn't uploaded anywhere.
 - Installs and removes cleanly. The installer checks that the download is the real release and stops if it isn't. You can open a `.jasp` file in it with **Open With**, on a Mac it is an app in your Applications folder, and **Uninstall** above removes everything it wrote.
@@ -81,11 +81,11 @@ Coralline is a formatting helper. It saves you the fiddly work of making JASP's 
 
 If you aren't sure whether tools like this are allowed on your course, ask your tutor. Coralline is made by one person. It isn't made by the JASP team or by the APA.
 
-![Coralline in the light theme with a correlation example open, showing Table 1 as an APA correlation matrix with its note and a to-do to make the title describe the variables](docs/screenshot.png)
+![Coralline in the light theme with a correlation example open, showing Table 1 as an APA correlation matrix with its note and a to-do to make the title describe the variables, and the file's tables and figures listed on the left](docs/screenshot.png)
 
-![A line plot of mean rating of date for attractive, average and ugly looks, one line per charisma level (high, some, none) with open circles, filled circles and squares, redrawn as an APA figure with its number, title and note, in the light theme](docs/screenshot-figures.png)
+![A line plot of mean rating of date for attractive, average and ugly looks, one line per charisma level (high, some, none) with open circles, filled circles and squares, redrawn as an APA figure titled "Mean Rating of Date by Looks and Charisma for the Male Group", with its number and note and nothing left to add, in the light theme](docs/screenshot-figures.png)
 
-![Box plots inside violin shapes for groups 1 and 2 of the Sleep example, one green and one dark grey, redrawn as an APA figure with its number, title and note, in the dark theme](docs/screenshot-figures-dark.png)
+![Box plots inside violin shapes for groups 1 and 2 of the Sleep example, one green and one dark grey, redrawn as an APA figure titled "Distribution of Extra by Group", with its number and note and nothing left to add, in the dark theme](docs/screenshot-figures-dark.png)
 
 ## Features
 
@@ -96,7 +96,7 @@ If you aren't sure whether tools like this are allowed on your course, ask your 
 - **Layouts APA expects:** descriptive statistics with variables in rows, correlation matrices with numbered columns and asterisks instead of *p* rows.
 - **What only you can add is highlighted:** a vague title, a missing heading or an unclear abbreviation is marked in yellow in the pasted table or figure. Under each one, click a to-do for what to write, with an example, and how to remove the yellow afterwards.
 - **Fits the page:** tables paste in Times New Roman 12, with column widths measured so nothing wraps. A wide table steps down to as little as 9 pt. If it's still too wide, it asks for a landscape page, and if even that's too narrow, it asks you to split the table.
-- **APA figures** (Linux, with JASP from Flathub): the file's plots appear below the tables as APA figures, with their own numbers, a title and a note. Each plot is redrawn in APA style from your data when Coralline's rerun matches JASP's results. Otherwise JASP's own picture goes inside the APA title and note. When JASP's title says too little, a title is suggested for you to check. A figure too wide for the page asks for a landscape page.
+- **APA figures** (Linux, with JASP from Flathub): the file's plots appear below the tables as APA figures, with their own numbers, a title and a note. Each plot is redrawn in APA style from your data when Coralline's rerun matches JASP's results. Otherwise JASP's own picture goes inside the APA title and note. Titles say what the figure shows, never JASP's headings joined by colons; a suggested title is highlighted for you to check. A figure too wide for the page asks for a landscape page.
 
 In the app:
 
@@ -113,7 +113,7 @@ In the app:
 
 The four themes, from the top: light, dark, pink and green. In the green theme the app marks the parts to finish in red, because yellow barely shows on green.
 
-![The top bar and first table of the Sleep example in the light, dark, pink and green themes, one above the other](docs/screenshot-themes.png)
+![The top bar, the table and figure list and the first table of the Sleep example in the light, dark, pink and green themes, one above the other](docs/screenshot-themes.png)
 
 ## Use
 
