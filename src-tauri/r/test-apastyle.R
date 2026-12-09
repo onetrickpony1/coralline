@@ -703,6 +703,12 @@ check(unique(ggplot_build(apaGgplot(oneFill, noChanges))$data[[1]]$fill), "#BEBE
 xFill <- ggplot(data.frame(g = rep(c("a", "b", "c", "d"), each = 3), y = 1:12), aes(g, y, fill = g)) + geom_boxplot() +
   scale_fill_manual(values = c("#BEBEBE", "#C0C0C0", "#C8C8C8", "#D0D0D0")) + theme(legend.position = "none")
 check(unique(ggplot_build(apaGgplot(xFill, noChanges))$data[[1]]$fill), c("#BEBEBE", "#C0C0C0", "#C8C8C8", "#D0D0D0"), "#42: fills of the x axis's groups, no legend: kept")
+# (the BCG forest plot: layers map colour, and x, to different variables; aesVariable gives NA for both, and that
+# is no sign the colour repeats x)
+mixed2 <- ggplot(data.frame(a = c(1, 2), b = c(3, 4), g = c("u", "v"), h = c("u", "v"), y = 1:2)) +
+  geom_point(aes(a, y, colour = g)) + geom_point(aes(b, y, colour = h)) + theme(legend.position = "none")
+mc <- unique(ggplot_build(apaGgplot(mixed2, noChanges))$data[[1]]$colour)
+check(minPair(wcagLum(mc)) >= 3 - 1e-6, TRUE, "#42: colours that do tell groups apart, layers mapping different variables: stepped")
 # #47: floorFonts (engine.R) raises text whose size comes from cex, also cex inherited from a parent
 for (e in parse("engine.R")) if (is.call(e) && identical(e[[1]], as.name("<-")) && identical(e[[2]], as.name("floorFonts"))) eval(e)
 tg <- grid::gTree(children = grid::gList(grid::textGrob("11", gp = grid::gpar(cex = 0.8)), grid::textGrob("At risk")), gp = grid::gpar(fontsize = 8))

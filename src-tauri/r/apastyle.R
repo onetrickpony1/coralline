@@ -842,7 +842,9 @@ apaContrast <- function(p, built, changes) {
     if (length(unique(toupper(cols))) == 1) next
     th <- tryCatch(ggplot2:::plot_theme(p), error = function(e) NULL)
     noLegend <- identical(tryCatch(th$legend.position, error = function(e) NULL), "none") || identical(bs$guide, "none") || inherits(bs$guide, "GuideNone")
-    if (noLegend && identical(aesVariable(built$plot$layers, a), aesVariable(built$plot$layers, "x"))) next
+    # (NA: the layers map different variables, so nothing says the colour repeats x)
+    va <- aesVariable(built$plot$layers, a)
+    if (noLegend && !is.na(va) && identical(va, aesVariable(built$plot$layers, "x"))) next
     # groups named by text in the plot (ML's data split: "Train: 96" on its bar) are labelled directly, and text
     # drawn on a fill needs the fill light
     if (a == "fill" && any(vapply(built$plot$layers, function(l) grepl("Text|Label", class(l$geom)[1]), FALSE))) next
