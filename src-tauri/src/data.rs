@@ -11,6 +11,13 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 
+/// N of each level of a factor whose plots are drawn one per level (`Data::separate_plot_sizes`), by the level's label
+#[derive(Debug, Serialize, PartialEq)]
+pub struct PlotGroups {
+    pub variable: String,
+    pub sizes: BTreeMap<String, u64>,
+}
+
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum SampleSize {
@@ -547,7 +554,21 @@ impl Data {
     /// rows `sample_size` counts as N, per group. Plots of one group (correlation and Likert plots, one per group)
     /// get their group's N. Call after `sample_size` gave an N (it sets the types the analysis reads).
     pub fn split_sizes(&self, options: &Value) -> Option<BTreeMap<String, u64>> {
-        let split = self.columns_in(options.get("splitBy"));
+        self.group_sizes(options, "splitBy")
+    }
+
+    /// N of each level of the factor that ANOVA's descriptives plots are drawn one per level of
+    /// (`descriptivePlotSeparatePlot`, the plots titled "Gender: Female"), counted like `split_sizes`. Each of those
+    /// plots shows only its level's rows.
+    pub fn separate_plot_sizes(&self, options: &Value) -> Option<PlotGroups> {
+        let [variable] = self.columns_in(options.get("descriptivePlotSeparatePlot")).try_into().ok()?;
+        let sizes = self.group_sizes(options, "descriptivePlotSeparatePlot")?;
+        Some(PlotGroups { variable, sizes })
+    }
+
+    /// N per level of the one variable in option `key`, for `split_sizes` and `separate_plot_sizes`
+    fn group_sizes(&self, options: &Value, key: &str) -> Option<BTreeMap<String, u64>> {
+        let split = self.columns_in(options.get(key));
         let [split] = split.as_slice() else { return None };
         // N counted some other way (summed counts, rows with any value) isn't rows per group
         let counted = ["counts", "count", "frequency", "frequencyVariable", "countVariable"].iter().any(|k| !self.columns_in(options.get(*k)).is_empty());
@@ -1296,6 +1317,28 @@ pub(crate) mod tests {
         assert_eq!(data.split_sizes(&o), Some(BTreeMap::from([("1".to_string(), 2), ("2".to_string(), 3)])), "a label's value as R writes it");
         o["splitBy"] = json!({ "types": [], "value": "" });
         assert_eq!(data.split_sizes(&o), None, "no split");
+    }
+
+    #[test]
+    fn separate_plots_count_each_level() {
+        // ANOVA's descriptives plots drawn one per gender: each level's rows with a score (row 3 has none, row 5 is
+        // filtered out)
+        let (_dir, data) = db_098(
+            r#"INSERT INTO DataSets VALUES (1, '{"custom": true, "strings": ["."]}');
+             INSERT INTO Columns VALUES (1, 1, 'Gender', 'nominal', NULL, 1), (2, 1, 'score', 'scale', NULL, 0), (3, 1, 'dose', 'nominal', NULL, 1);
+             INSERT INTO Labels VALUES (1, 1, 0, 'Female', '"f"'), (2, 1, 1, 'Male', '"m"'), (3, 3, 0, 'low', '"low"'), (4, 3, 1, 'high', '"high"');
+             CREATE TABLE DataSet_1 (rowNumber INTEGER PRIMARY KEY, Filter_1 INT, Column_1 INT, Column_2 NUM, Column_3 INT);
+             INSERT INTO DataSet_1 VALUES (1, 1, 0, 1.0, 0), (2, 1, 0, 2.0, 1), (3, 1, 0, NULL, 1), (4, 1, 1, 4.0, 0), (5, 0, 1, 5.0, 1);"#,
+        );
+        let mut o = json!({ ".meta": { "dependent": { "shouldEncode": true }, "fixedFactors": { "shouldEncode": true }, "descriptivePlotSeparatePlot": { "shouldEncode": true } },
+            "dependent": { "types": ["scale"], "value": "score" }, "fixedFactors": { "types": ["nominal", "nominal"], "value": ["Gender", "dose"] },
+            "descriptivePlotSeparatePlot": { "types": ["nominal"], "value": "Gender" } });
+        assert_eq!(data.sample_size(&o), Some(SampleSize::N(3)));
+        let groups = data.separate_plot_sizes(&o).expect("sizes");
+        assert_eq!(groups.variable, "Gender");
+        assert_eq!(groups.sizes, BTreeMap::from([("Female".to_string(), 2), ("Male".to_string(), 1)]));
+        o["descriptivePlotSeparatePlot"] = json!({ "types": [], "value": "" });
+        assert_eq!(data.separate_plot_sizes(&o), None, "one plot");
     }
 
     #[test]

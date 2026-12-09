@@ -576,6 +576,10 @@ pub struct Analysis {
     /// N of each group of a split analysis, by the group's label (see data.rs `split_sizes`)
     #[serde(rename = "splitSampleSizes", skip_serializing_if = "Option::is_none")]
     pub split_sample_sizes: Option<std::collections::BTreeMap<String, u64>>,
+    /// N of each level of the factor ANOVA's descriptives plots are drawn one per level of (see data.rs
+    /// `separate_plot_sizes`)
+    #[serde(rename = "separatePlotSampleSizes", skip_serializing_if = "Option::is_none")]
+    pub separate_plot_sample_sizes: Option<crate::data::PlotGroups>,
     /// The variables the analysis uses, from its options (to recognise them in tables)
     pub variables: Vec<String>,
     /// How many plots the file saved for the analysis (pictures in its results, as figures.rs finds them), so the
@@ -655,6 +659,7 @@ fn count_samples<R: Read + Seek>(archive: &mut zip::ZipArchive<R>, file: &mut Ja
             analysis.sample_size = data.sample_size(&analysis.options);
             if matches!(analysis.sample_size, Some(crate::data::SampleSize::N(_))) {
                 analysis.split_sample_sizes = data.split_sizes(&analysis.options);
+                analysis.separate_plot_sample_sizes = data.separate_plot_sizes(&analysis.options);
             }
         }
     }
@@ -703,6 +708,7 @@ pub fn parse_analyses(root: &Value) -> Result<JaspFile, Error> {
                 plots,
                 sample_size: None,
                 split_sample_sizes: None,
+                separate_plot_sample_sizes: None,
                 variables: {
                     let mut names = std::collections::BTreeSet::new();
                     crate::data::variables(a.get("options").unwrap_or(&Value::Null), &mut names);

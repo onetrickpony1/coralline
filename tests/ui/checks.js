@@ -504,6 +504,19 @@
 		expect(/N = 142\./.test(notes[0]) && /N = 140\./.test(notes[1]), "#59: a group's plot gets the group's N (" + notes.slice(0, 2).join(" | ").replace(/\n/g, " ") + ")");
 		expect(/N = 1,846\./.test(notes[2]), "#59: a plot that isn't one group's keeps the whole N");
 		app.showFigures(null);
+		// ANOVA's descriptives plots drawn one per level of a factor ("Gender: Female") get that level's N too
+		var separate = JSON.parse(JSON.stringify(window.FIXTURES["Beer Goggles"]));
+		separate.analyses[0].sampleSize = { n: 92 };
+		separate.analyses[0].separatePlotSampleSizes = { variable: "Gender", sizes: { Female: 61, Male: 31 } };
+		app.show(separate, "Beer separate.jasp");
+		app.showFigures({ figures: [
+			{ analysis: 1, name: "descriptivesPlots_Gender: Female", title: "Gender: Female", original: px, widthIn: 4, heightIn: 3 },
+			{ analysis: 1, name: "descriptivesPlots_Gender: Male", title: "Gender: Male", original: px, widthIn: 4, heightIn: 3 },
+			{ analysis: 1, name: "qqPlot", title: "Q-Q Plot", original: px, widthIn: 4, heightIn: 3 }], options: [{}] });
+		notes = app.state.figureItems.map(function (f) { return f.apa ? f.apa.text : ""; });
+		expect(/N = 61\./.test(notes[0]) && /N = 31\./.test(notes[1]), "a separate plot of one level gets the level's N (" + notes.slice(0, 2).join(" | ").replace(/\n/g, " ") + ")");
+		expect(/N = 92\./.test(notes[2]), "a plot that isn't one level's keeps the whole N");
+		app.showFigures(null);
 	}
 
 	// Opening another file drops the last file's figures, and opening a file counts as using its settings

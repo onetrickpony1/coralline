@@ -1900,11 +1900,19 @@
 
 	// The N for a figure's note: a plot of one group of a split analysis (Descriptives' correlation and Likert plots,
 	// titled and named by their group: "away", matrixPlot_away) gets its group's N, not the whole data set's
+	// So does a plot of one level of the factor ANOVA draws its descriptives plots one per level of ("Gender: Female")
 	function figureSampleSize(fig, analysis) {
+		const name = String(fig.name || ""), title = String(fig.title || "").trim();
+		const separate = analysis.separatePlotSampleSizes;
+		if (separate && separate.sizes && name.endsWith("_" + title)) {
+			const prefix = separate.variable + ": ";
+			const level = title.startsWith(prefix) ? title.slice(prefix.length) : null;
+			if (level !== null && Object.prototype.hasOwnProperty.call(separate.sizes, level))
+				return { n: separate.sizes[level] };
+		}
 		const groups = analysis.splitSampleSizes;
 		if (!groups)
 			return analysis.sampleSize;
-		const name = String(fig.name || ""), title = String(fig.title || "").trim();
 		const level = Object.keys(groups).find(function (g) { return title === g && (name === g || name.endsWith("_" + g)); });
 		return level !== undefined ? { n: groups[level] } : analysis.sampleSize;
 	}
