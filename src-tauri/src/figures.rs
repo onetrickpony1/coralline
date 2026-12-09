@@ -307,11 +307,15 @@ fn add_trust(jasp: &Path, figures: &mut serde_json::Value) {
 /// networks, simulations). A rerun can't make their pictures trusted, so figures.R doesn't rerun them (`skip.txt`).
 /// Named by JASP's analysis functions: every analysis of jaspMachineLearning (`ml...`: random data splits and
 /// starts), jaspBain (`Bain...`: sampled Bayes factors) and jaspAudit (`audit...`: sampling), and those listed in
-/// `RANDOM_ANALYSES`; any other analysis only when it bootstraps.
+/// `RANDOM_ANALYSES`; the Bayesian ANOVAs (`SAMPLED_BAYES_FACTORS`) when no seed is set; any other analysis only when
+/// it bootstraps.
 fn random_analysis(analysis: &serde_json::Value) -> Option<String> {
     let name = analysis.get("name").and_then(|n| n.as_str()).unwrap_or("");
     let random_kind = ["ml", "Bain", "audit"].iter().any(|p| name.starts_with(p)) || RANDOM_ANALYSES.contains(&name);
     let options = analysis.get("options").and_then(|o| o.as_object());
+    if SAMPLED_BAYES_FACTORS.contains(&name) && options.and_then(|o| o.get("setSeed")).and_then(|v| v.as_bool()) != Some(true) {
+        return Some("the analysis samples its Bayes factors without a set seed, so a rerun gives slightly different ones".into());
+    }
     // a bootstrap switched on, or chosen as the method for intervals or standard errors (ciMethod,
     // errorCalculationMethod in SEM and PLS-SEM)
     let bootstrap = switched_on(analysis, "bootstrap")
@@ -336,6 +340,10 @@ const RANDOM_ANALYSES: [&str; 10] = [
     "LSgameofchance",
     "LSgameofskill",
 ];
+
+/// Bayesian ANOVAs: BayesFactor estimates their Bayes factors by sampling (JASP's Singers example gave 167, 157 and 161
+/// in three reruns where the file saved 152.66), the same only with the analysis's seed set (`setSeed`)
+const SAMPLED_BAYES_FACTORS: [&str; 3] = ["AnovaBayesian", "AncovaBayesian", "AnovaRepeatedMeasuresBayesian"];
 
 /// Whether an option whose name contains `part` (lower case) is switched on
 fn switched_on(analysis: &serde_json::Value, part: &str) -> bool {
@@ -451,13 +459,19 @@ fn number(value: &serde_json::Value) -> Option<f64> {
 ///
 /// Counts (columns of JASP's type `integer` holding whole numbers: df, N, frequencies) must match exactly.
 ///
-/// Bayes factors (columns named BF..., such as BF10 and BFInclusion) of `BF_CAP` (1e10) or more are all the same
-/// overwhelming evidence, and past a point R can't hold the odds: a posterior probability that rounds to 1 makes
-/// the rerun's inclusion Bayes factor infinite where the file saved 1.6e14 (JASP's Singers example). Two such
-/// values, both at the cap or above (infinite included), count as the same; one huge and one ordinary don't.
+/// Bayes factors (the fields in `BAYES_FACTOR_FIELDS`, such as BF10 and BFInclusion, but not a log Bayes factor
+/// stored under one of those names) of `BF_CAP` (1e10) or more are all the same overwhelming evidence, and past a
+/// point R can't hold the odds: a posterior probability that rounds to 1 makes an inclusion Bayes factor infinite,
+/// where another run of the same numbers gives 1e14. Two such values, both at the cap or above (infinite included),
+/// count as the same; one huge and one ordinary don't.
 const RELATIVE: f64 = 1e-4;
 const ABSOLUTE: f64 = 1e-6;
 const BF_CAP: f64 = 1e10;
+/// The table fields that hold Bayes factors, as JASP's analyses name them (checked against the Data Library's tables)
+const BAYES_FACTOR_FIELDS: [&str; 20] = [
+    "BF", "BF10", "BF01", "BF0+", "BF+0", "BF-0", "BF0-", "BF-+", "BF+-", "BFM", "BFInclusion", "BFincl", "BFu", "BFc",
+    "BF[equal]", "BF[greater]", "BF[less]", "bf", "pearsonbf", "kendallbf",
+];
 
 /// What a table column says about comparing its numbers: JASP's `type` and `format` for it (from the schema)
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
@@ -476,7 +490,9 @@ impl Column {
         let kind = field.get("type").and_then(|t| t.as_str()).unwrap_or("");
         let format = field.get("format").and_then(|f| f.as_str()).unwrap_or("");
         let name = field.get("name").and_then(|n| n.as_str()).unwrap_or("");
-        let bayes_factor = name.starts_with("BF") || name.to_lowercase().contains("bayesfactor");
+        // (a log Bayes factor can be stored under the same name: Log(BF₁₀) in the binomial test)
+        let log = field.get("title").and_then(|t| t.as_str()).is_some_and(|t| t.trim_start().to_lowercase().starts_with("log"));
+        let bayes_factor = BAYES_FACTOR_FIELDS.contains(&name) && !log;
         Column { bayes_factor, ..Column::from_format(format, kind) }
     }
 
@@ -633,9 +649,11 @@ fn add_originals(jasp: &Path, figures: &mut serde_json::Value) {
             if used[k] {
                 continue;
             }
+            // an analysis left out of the rerun (`skipped_analyses`) has no error: `add_trust` gives its reason in `why`
+            let error = if random_analysis(analysis).is_some() { serde_json::Value::Null } else { serde_json::json!("the rerun didn't draw this plot") };
             let mut figure = serde_json::json!({
                 "analysis": i + 1, "name": key, "title": image.get("title").cloned().unwrap_or_default(),
-                "containerTitles": titles, "error": "the rerun didn't draw this plot", "facts": null,
+                "containerTitles": titles, "error": error, "facts": null,
             });
             attach(&mut archive, &mut figure, image, &mut budget);
             if figure.get("original").is_some() {
@@ -867,6 +885,13 @@ mod tests {
         assert!(super::same_tables(&t(json!(12.5), json!(1.0)), &t(json!(12.6), json!(1.0))).is_err(), "ordinary Bayes factors still compared closely");
         let huge = super::same_tables(&t(json!(1e1), json!(2e14)), &t(json!(1e1), json!("∞")));
         assert!(huge.is_err(), "other columns aren't Bayes factors");
+        // only the fields that hold Bayes factors, and not a log Bayes factor under such a name
+        let field = |name: &str, title: &str| super::Column::of(Some(&json!({ "name": name, "title": title, "type": "number" }))).bayes_factor;
+        for name in ["BF", "BF10", "BF01", "BF0+", "BF+0", "BF-0", "BF0-", "BFM", "BFInclusion", "BFincl", "BFu", "bf", "pearsonbf"] {
+            assert!(field(name, "BF"), "{name}");
+        }
+        assert!(!field("BF", "Log(BF₁₀)"), "a log Bayes factor");
+        assert!(!field("BFstat", "") && !field("BFormat", "") && !field("logBF10", ""), "other names starting with BF");
         assert_eq!(super::number(&json!("∞")), Some(f64::INFINITY));
         assert_eq!(super::number(&json!("−∞")), Some(f64::NEG_INFINITY));
     }
@@ -959,6 +984,32 @@ mod tests {
         assert_eq!(drawn["figures"].as_array().unwrap().len(), 1, "{drawn}");
         assert_eq!(drawn["figures"][0]["name"], failed["figures"][0]["name"], "the same name, redrawn or not");
         assert_eq!(drawn["figures"][0]["name"], "pairs_Box Office-Freshness_scatterPlot");
+    }
+
+    #[test]
+    fn a_plot_of_an_analysis_left_out_of_the_rerun_has_no_error() {
+        use std::io::Write;
+        // a skipped analysis (random) gets no "the rerun didn't draw this plot": add_trust says why it isn't redrawn
+        let analyses = json!({ "analyses": [
+            { "name": "AnovaBayesian", "options": { "setSeed": false }, "results": { "p": { "title": "P", "data": "p.png" } } },
+            { "name": "Descriptives", "options": {}, "results": { "q": { "title": "Q", "data": "p.png" } } }] });
+        let path = std::env::temp_dir().join(format!("coralline-skipped-{}.jasp", std::process::id()));
+        {
+            let mut z = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            let options = zip::write::SimpleFileOptions::default();
+            z.start_file("analyses.json", options).unwrap();
+            z.write_all(analyses.to_string().as_bytes()).unwrap();
+            z.start_file("p.png", options).unwrap();
+            z.write_all(b"saved").unwrap();
+            z.finish().unwrap();
+        }
+        let mut figures = json!({ "figures": [] });
+        super::add_originals(&path, &mut figures);
+        std::fs::remove_file(&path).unwrap();
+        let list = figures["figures"].as_array().unwrap();
+        assert_eq!(list.len(), 2, "{figures}");
+        assert!(list[0]["error"].is_null(), "{}", list[0]);
+        assert_eq!(list[1]["error"], "the rerun didn't draw this plot");
     }
 
     /// A .jasp holding one analysis with one table (`v`) and one saved plot
@@ -1095,6 +1146,13 @@ printf '[{"t":{"schema":{"fields":[{"name":"v","type":"integer"}]},"data":[{"v":
         // #94: the log odds ratio plot is drawn from posterior samples
         assert!(super::random_parts(&json!({ "name": "ContingencyTablesBayesian", "options": {} }), "oddsRatioPlots_container_Method_Outcome_plot").is_some());
         assert!(super::random_parts(&json!({ "name": "ContingencyTables", "options": {} }), "mosaicPlot").is_none());
+        // the Bayesian ANOVAs sample their Bayes factors: random without a set seed
+        for name in ["AnovaBayesian", "AncovaBayesian", "AnovaRepeatedMeasuresBayesian"] {
+            assert!(super::random_analysis(&json!({ "name": name, "options": { "setSeed": false } })).is_some(), "{name}");
+            assert!(super::random_analysis(&json!({ "name": name, "options": {} })).is_some(), "{name} without the option");
+            assert!(super::random_analysis(&json!({ "name": name, "options": { "setSeed": true, "seed": 1 } })).is_none(), "{name} with a seed");
+        }
+        assert!(super::random_analysis(&json!({ "name": "Anova", "options": { "setSeed": false } })).is_none());
         assert!(super::random_parts(&json!({ "name": "attributesCharts", "options": {}, "dynamicModule": { "moduleName": "jaspQualityControl" } }), "pChart").is_some());
     }
 
