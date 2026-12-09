@@ -1226,7 +1226,10 @@
 			p("The table is too wide even for a landscape page at 9 pt. Split it into two tables, for example with some of the columns in each. Give each table its own number and title.");
 		else if (kind === "smaller")
 			p("The figure is wider than a landscape page (9 in). Make it narrower in JASP (drag the plot's corner) and save, or shrink the picture after pasting. Its text shrinks with it, so keep the text at 8 pt or more.");
-		p("Then remove the yellow: in Word, Home › Text Highlight Colour › No Colour; in Google Docs, the highlighter › None.");
+		// The page-width reminders are lines of their own above the table or figure: they go, not only their yellow
+		p(kind === "landscape" || kind === "split" || kind === "smaller"
+			? "Then delete this reminder line after pasting."
+			: "Then remove the yellow: in Word, Home › Text Highlight Colour › No Colour; in Google Docs, the highlighter › None.");
 		parts[parts.length - 1].className = "after";
 		return parts;
 	}
@@ -1260,6 +1263,10 @@
 			p("Say in the note what the dashed or dotted lines mark, in a full sentence, for example <i>The dotted lines mark the estimate and its 95% confidence limits.</i> Only you know what they mean here, so Coralline doesn't guess.");
 		else if (kind === "note:say what the y axis shows")
 			p("The y axis has no title. Say in the note what it shows, for example <i>The y axis shows mean reaction time in milliseconds.</i>");
+		else if (kind === "note:say what the lines show")
+			p("Say in the note what the lines mark, in a full sentence, for example <i>The dashed line shows the chance level.</i> or <i>The line shows the least-squares fit.</i> Only you know what they mean here, so Coralline doesn't guess.");
+		else if (kind === "note:say what the shaded band shows" || kind === "note:say what the shaded area shows")
+			p("Say in the note what the shaded part shows, in a full sentence, for example <i>The shaded band shows the 95% confidence interval.</i> Only you know what it means here, so Coralline doesn't guess.");
 		else
 			p("Say in the note what these parts of the figure show, in a full sentence, for example <i>Error bars represent 95% confidence intervals.</i> or <i>The dashed line shows the chance level.</i> Only you know what they mean here, so Coralline doesn't guess.");
 	}

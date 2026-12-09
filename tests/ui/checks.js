@@ -251,6 +251,17 @@
 		}
 		else
 			expect(false, "a figure with picture to-dos shown");
+		// A page-width reminder is a line of its own: its help says to delete it, not only to remove its yellow
+		var wide = drawn("Means");
+		wide.widthIn = 10;
+		app.showFigures({ figures: [wide], options: [{}] });
+		var wideFig = app.state.figureItems[0];
+		var pageChips = wideFig ? chipsOf(wideFig).filter(function (b) { return /landscape page|figure smaller/.test(b.textContent); }) : [];
+		expect(pageChips.length === 2, "a figure too wide for a landscape page has a landscape and a smaller chip");
+		pageChips.forEach(function (chip) {
+			chip.click();
+			expect(/delete this reminder line/.test(hintOf(wideFig)) && !/remove the yellow/.test(hintOf(wideFig)), "a page-width to-do says to delete its reminder line (" + hintOf(wideFig) + ")");
+		});
 		app.showFigures(null);
 	}
 
