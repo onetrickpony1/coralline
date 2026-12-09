@@ -1140,7 +1140,7 @@
 			const hint = el("div", { class: "todo-hint", role: "status" });
 			hint.hidden = true;
 			for (const thing of todo) {
-				const kind = todoKind(thing, figure);
+				const kind = todoKind(thing, figure, item.apa.imageTodo);
 				const chip = el("button", { type: "button", title: "How to do this, and where", "aria-expanded": "false", text: thing.charAt(0).toUpperCase() + thing.slice(1) });
 				chip.addEventListener("click", function () {
 					const open = chip.getAttribute("aria-expanded") !== "true";
@@ -1170,8 +1170,10 @@
 	}
 
 	// What each to-do is about, from the builder's wording. A figure's note to-dos are each their own kind (their
-	// highlight in the note is the to-do's own text), and its panel to-dos one kind.
-	function todoKind(text, figure) {
+	// highlight in the note is the to-do's own text), and its panel to-dos one kind. The to-dos about the picture
+	// itself (`pictures`, the builder's imageTodo) are each their own kind too: their highlight is a reminder above it.
+	function todoKind(text, figure, pictures) {
+		if (figure && pictures && pictures.indexOf(text) !== -1) return "picture:" + text.toLowerCase();
 		if (/title/.test(text)) return "title";
 		if (/figure smaller/.test(text)) return "smaller";
 		if (figure && /landscape/.test(text)) return "landscape";
@@ -1192,7 +1194,7 @@
 		const esc = function (t) { return _apaEscape(String(t)); };
 		if (item.fig && kind !== "landscape" && kind !== "smaller") {
 			figureHelp(p, kind, text);
-			p("Then remove the yellow: in Word, Home › Text Highlight Colour › No Colour; in Google Docs, the highlighter › None.");
+			p(/^picture:/.test(kind) ? "Then delete this reminder above the picture after pasting." : "Then remove the yellow: in Word, Home › Text Highlight Colour › No Colour; in Google Docs, the highlighter › None.");
 			parts[parts.length - 1].className = "after";
 			return parts;
 		}
@@ -1246,6 +1248,14 @@
 			const word = kind.replace(/^note:write out /, "");
 			p("<i>" + _apaEscape(word) + "</i> comes from JASP's title, and APA asks for every abbreviation in a figure to be written out. Write it out in the note, for example <i>" + _apaEscape(word) + " = …</i>, or use the words in the title instead.");
 		}
+		else if (/^picture:shorten the panel heading/.test(kind))
+			p("A panel heading is wider than its panel even at 8 pt, the smallest text APA allows in a figure, so Coralline can't make it fit. Shorten the name in JASP if it is one you chose (a variable or level name), or make the plot wider in JASP by dragging its corner, and save.");
+		else if (/^picture:.*colour alone/.test(kind))
+			p("These groups differ only in colour, and some of the colours are too close to tell apart in a greyscale print or for readers with colour-vision deficiency (APA 7, 7.26). Label each group in the figure, or give the groups patterns, before you hand the figure in.");
+		else if (/^picture:/.test(kind))
+			p("This is about the picture itself, so it can't be fixed in the title or the note. Change the plot in JASP and save, and Coralline redraws it.");
+		else if (kind === "note:say what the dashed or dotted lines show")
+			p("Say in the note what the dashed or dotted lines mark, in a full sentence, for example <i>The dotted lines mark the estimate and its 95% confidence limits.</i> Only you know what they mean here, so Coralline doesn't guess.");
 		else if (kind === "note:say what the y axis shows")
 			p("The y axis has no title. Say in the note what it shows, for example <i>The y axis shows mean reaction time in milliseconds.</i>");
 		else
@@ -1419,6 +1429,9 @@
 			const text = spot.textContent.replace(/^\[|\]$/g, "").trim();
 			return /^describe what (this panel|Panels? )/.test(text) ? "panels" : "note:" + text;
 		}
+		// a reminder between a figure's title and its picture (not the page-width ones above): a picture to-do
+		if (para && paras.indexOf(para) > 1 && !inNote && spot.closest(".figure-card"))
+			return "picture:" + spot.textContent.replace(/^\[|\]$/g, "").trim().toLowerCase();
 		return inNote ? "sample" : "title";
 	}
 

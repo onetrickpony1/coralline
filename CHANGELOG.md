@@ -107,6 +107,10 @@
 - **Less text cut off at the picture's edge.** A plot with no y axis title keeps its tick labels whole (the paired t test's descriptives plot), and study labels beside a funnel plot's points stay inside the plot.
 - **Wide plots keep their height.** A plot shrunk to a landscape page's width (machine learning cluster means) keeps up to 3 in of height, so its legend and y axis title are no longer cut off. Bars of 4 or more groups, which colour alone tells apart, get a to-do in the figure's to-dos.
 - **A p later in a plot's text loses its leading zero** (the forest plot's "F(2, 9) = 0.60, p = .569"), and a y axis title at the picture's edge gets a little room so its first letters are whole.
+- **Greek letters and powers in figure titles are written as the plot shows them.** JASP's title "Profile Plot for sigma[1]^2" became the figure title as it was; it is now Profile Plot for σ₁², as on the plot's axis. A suggested title from an axis such as Guttman's lambda[2] is written Guttman's λ₂.
+- **Dashed and dotted lines get a to-do.** Lines drawn dashed or dotted, such as the dotted lines of the meta-analysis profile likelihood plots, ask you to say in the note what they show, unless the note already does.
+- **To-dos about the picture itself.** A panel heading too wide for its panel even at 8 pt, or four or more groups told apart by colour alone, gets a to-do with its own help and a highlighted reminder above the picture, to delete once the plot is fixed.
+- **Powers of ten from a plot's text are readable in the title and the note.** Where they use the plot's text, a number written in R's plotmath, such as a Bayes factor of `6.22 %*% 10^{44}`, becomes 6.22 × 10⁴⁴.
 
 ## 0.3.0 - 2026-11-23
 

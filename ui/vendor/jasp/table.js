@@ -2818,15 +2818,38 @@ function _apaFigureFacts(facts) {
 		plot.geoms = _apaAsList(p.geoms).filter(function (g) { return typeof g === "string"; });
 		if (p.text !== null && p.text !== undefined)
 			plot.text = _apaAsList(p.text).filter(function (t) { return typeof t === "string"; });
+		// numbers times a power of ten in plotmath ("6.22 %*% 10^{44}", the tool's Bayes factors) as the reader sees
+		// them, wherever the note or a title quotes the plot's text
+		for (let key of ["x", "y", "colour", "fill", "shape", "linetype"])
+			if (typeof plot[key] === "string")
+				plot[key] = _apaPowersOfTen(plot[key]);
+		if (plot.text)
+			plot.text = plot.text.map(_apaPowersOfTen);
+		if (p.dashedLines !== null && p.dashedLines !== undefined)
+			plot.dashedLines = _apaAsList(p.dashedLines).filter(function (g) { return typeof g === "string"; });
 		return plot;
 	});
-	return Object.assign({}, facts, { plots: plots });
+	let tidy = {};
+	for (let key of ["panelHeadings", "panelHeadingsJasp"])
+		if (facts[key] !== null && facts[key] !== undefined)
+			tidy[key] = _apaAsList(facts[key]).map(function (h) { return typeof h === "string" ? _apaPowersOfTen(h) : h; });
+	// to-dos only the redraw can see (a panel heading too wide even at 8 pt, groups told apart by colour alone)
+	if (facts.todos !== null && facts.todos !== undefined)
+		tidy.todos = _apaAsList(facts.todos).filter(function (t) { return typeof t === "string" && t.trim() !== ""; });
+	return Object.assign({}, facts, tidy, { plots: plots });
+}
+
+function _apaPlotmathTitle(text) {
+	return _apaPlotmathScripts(_apaPowersOfTen(text));
 }
 
 function _apaFigureInfo(info) {
 	info = Object.assign({}, info || {});
 	info.facts = _apaFigureFacts(info.facts);
-	info.containerTitles = _apaAsList(info.containerTitles).filter(function (t) { return typeof t === "string"; });
+	// plotmath in JASP's titles ("Profile Plot for sigma[1]^2") as the reader sees it, as in the plot itself ("σ₁²")
+	info.containerTitles = _apaAsList(info.containerTitles).filter(function (t) { return typeof t === "string"; }).map(_apaPlotmathTitle);
+	if (typeof info.title === "string")
+		info.title = _apaPlotmathTitle(info.title);
 	info.variables = _apaAsList(info.variables).filter(function (v) { return typeof v === "string"; });
 	if (!info.options || typeof info.options !== "object" || Array.isArray(info.options))
 		info.options = {};
@@ -3232,17 +3255,26 @@ function _apaFigureUnexplained(info, explains, noteText) {
 	let todos = [];
 	if (!info.facts)
 		return todos;
-	let lines = false, bands = false;
+	let lines = false, bands = false, dashed = false;
 	for (let plot of (info.facts.plots || [])) {
 		let geoms = plot.geoms || [];
 		let labelled = [].concat(plot.text || []).some(function (t) { return typeof t === "string" && /\b(AOQL|LSL|USL|Target|U?CL|LCL|LSL)\b/.test(t); });
 		let bars = geoms.some(function (g) { return /^Geom(Bar|Col)$/.test(g); });
-		if (!labelled && geoms.some(function (g) { return /Vline|Abline|abline|Smooth/i.test(g) || (/Hline/.test(g) && !bars); }))
+		// line layers drawn dashed or dotted all through (facts: dashedLines): reference lines, also when drawn as plain
+		// lines (the profile likelihood plot's estimate, GeomLine); a dashed line of the data has its own legend entry
+		let dashedHere = _apaAsList(plot.dashedLines).filter(function (g) { return typeof g === "string"; });
+		if (!labelled && dashedHere.length > 0)
+			dashed = true;
+		let reference = geoms.filter(function (g) { return /Vline|Abline|abline|Smooth/i.test(g) || (/Hline/.test(g) && !bars); });
+		// (reference lines that are all dashed are asked about once, as dashed lines)
+		if (!labelled && reference.some(function (g) { return dashedHere.indexOf(g) === -1; }))
 			lines = true;
 		let density = /density/i.test(typeof plot.y === "string" ? plot.y : "") || geoms.some(function (g) { return /Violin|Density/.test(g); });
 		if (!density && geoms.some(function (g) { return /Ribbon/.test(g); }))
 			bands = true;
 	}
+	if (dashed && !explains.lines && !/\b(dashed|dotted)\b/i.test(noteText))
+		todos.push(i18n("say what the dashed or dotted lines show"));
 	if (lines && !explains.lines && !/\b(lines?|curve)\b/i.test(noteText))
 		todos.push(i18n("say what the lines show"));
 	if (bands && !explains.bands && !/\b(band|shaded)\b/i.test(noteText))
@@ -3359,11 +3391,66 @@ function _apaFigureIntervalNote(info) {
 const apaFigurePortraitWidth	= apaPageTextWidth / 72;
 const apaFigureLandscapeWidth	= apaLandscapeTextWidth / 72;
 
+// Plotmath's Greek letters by name, as the reader sees them
+var apaPlotmathGreek = { alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", zeta: "ζ", eta: "η", theta: "θ", iota: "ι",
+	kappa: "κ", lambda: "λ", mu: "μ", nu: "ν", xi: "ξ", pi: "π", rho: "ρ", sigma: "σ", tau: "τ", upsilon: "υ", phi: "φ", chi: "χ",
+	psi: "ψ", omega: "ω" };
+
+function _apaPowersOfTen(text) {
+	// A number times a power of ten as plotmath writes it (the external tool's Bayes factors: "6.22 %*% 10^{44}",
+	// "1.61 %*% 10^-45") as the reader sees it: "6.22 × 10⁴⁴", "1.61 × 10⁻⁴⁵", with a true minus
+	if (typeof text !== "string" || text.indexOf("%*%") === -1)
+		return text;
+	let sup = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "-": "⁻", "\u2212": "⁻", "+": "" };
+	return text.replace(/(\d+(?:\.\d+)?)\s*%\*%\s*10\s*\^\s*(?:\{\s*([-+\u2212]?\d+)\s*\}|\(\s*([-+\u2212]?\d+)\s*\)|([-+\u2212]?\d+))/g, function (all, number, a, b, c) {
+		return number + " × 10" + (a || b || c).split("").map(function (ch) { return sup[ch]; }).join("");
+	});
+}
+
+function _apaPlotmathScripts(text) {
+	/**
+	 * Plotmath subscripts and superscripts written as the reader sees them, where Unicode has every character:
+	 * "sigma[1]^2" -> "σ₁²", "BF['+'][0]" -> "BF₊₀", "R^2" -> "R²", "tau^{2}" -> "τ²". A Greek letter's name becomes its
+	 * letter only with a script ("beta" alone may be a word or a distribution). Anything else is left as it is.
+	 */
+	if (typeof text !== "string" || !/[\[^]/.test(text))
+		return text;
+	let sub = { "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉", "+": "₊", "-": "₋", "=": "₌",
+		a: "ₐ", e: "ₑ", h: "ₕ", i: "ᵢ", j: "ⱼ", k: "ₖ", l: "ₗ", m: "ₘ", n: "ₙ", o: "ₒ", p: "ₚ", r: "ᵣ", s: "ₛ", t: "ₜ", u: "ᵤ", v: "ᵥ", x: "ₓ" };
+	let sup = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "+": "⁺", "-": "⁻", "\u2212": "⁻", "=": "⁼", i: "ⁱ", n: "ⁿ" };
+	let write = function (chars, map) {
+		let out = chars.split("").map(function (ch) { return map[ch]; });
+		return out.every(function (ch) { return ch !== undefined; }) ? out.join("") : null;
+	};
+	let script = "\\[\\s*[\"']?([A-Za-z0-9+\\-=]+)[\"']?\\s*\\]";
+	let pattern = new RegExp("(^|[^A-Za-z0-9_.])([A-Za-z]+)((?:" + script + ")*)(?:\\s*\\^\\s*(?:\\{\\s*([^{}]+?)\\s*\\}|([-+\u2212]?[A-Za-z0-9]+)))?", "g");
+	return text.replace(pattern, function (all, before, base, subs, lastSub, supBraced, supPlain) {
+		let power = supBraced || supPlain;
+		if (!subs && !power)
+			return all;
+		let pieces = subs ? (subs.match(/\[[^\]]*\]/g) || []).map(function (s) { return s.replace(/[\[\]\s"']/g, ""); }) : [];
+		// a Greek letter as a script (sigma[theta]) has no Unicode form: left as it is
+		if (pieces.concat(power ? [power] : []).some(function (piece) { return apaPlotmathGreek[piece] !== undefined; }))
+			return all;
+		let lower = pieces.join("");
+		let below = lower ? write(lower, sub) : "";
+		let above = power ? write(power, sup) : "";
+		if (below === null || above === null)
+			return all;
+		return before + (apaPlotmathGreek[base] || base) + below + above;
+	});
+}
+
 function _apaPlotmathText(text) {
 	// Simple plotmath as the reader sees it: 'paste("Effect Size", ~delta)' -> "Effect Size δ", '"Cronbach's" ~ alpha'
-	// -> "Cronbach's α". Null for anything with operators or subscripts, which only R can draw.
-	if (typeof text !== "string" || /\[|==|<=|>=|%|\^|\*|\bfrac\b|\{/.test(text))
+	// -> "Cronbach's α", 'sigma[1]^2 ~ "Value"' -> "σ₁² Value", '6.22 %*% 10^{44}' -> "6.22 × 10⁴⁴". Null for anything
+	// else with operators or scripts, which only R can draw.
+	if (typeof text !== "string")
 		return null;
+	text = _apaPlotmathScripts(_apaPowersOfTen(text));
+	if (/\[|==|<=|>=|%|\^|\*|\bfrac\b|\{/.test(text))
+		return null;
+	// (bare names: only the letters plots name on their own, as "pi" or "chi" may be words)
 	let greek = { alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", eta: "η", theta: "θ", lambda: "λ", mu: "μ", rho: "ρ", sigma: "σ", tau: "τ", phi: "φ", omega: "ω" };
 	let out = text.replace(/\b(paste0?|italic|bold|plain)\s*\(/g, "(").replace(/[()",~]/g, " ")
 		.replace(/\b([a-z]+)\b/g, function (w) { return greek[w] || w; }).replace(/\s+/g, " ").trim();
@@ -3663,7 +3750,8 @@ function buildAPAFigure(info, figureNumber) {
 	 *				it: [{ number, title, containers }]), sameTitle (the other figures whose title, built without
 	 *				earlierTitles and sameTitle, is the same as this one's: [{ number, title, containers }]) }
 	 * @param figureNumber	number shown in "Figure N" (figures are numbered apart from tables)
-	 * @returns { html, text, title (the title without its to-dos), todo, changes }
+	 * @returns { html, text, title (the title without its to-dos), todo, imageTodo (the to-dos about the picture itself,
+	 *				from facts.todos, each also in todo), changes }
 	 */
 	info = _apaFigureInfo(info);
 	let log = _apaChangeLog(null);
@@ -3835,7 +3923,7 @@ function buildAPAFigure(info, figureNumber) {
 	// and after this one) whose title, built on its own, is this one's ({ number, title, containers }).
 	let peers = _apaAsList(info.sameTitle).filter(function (e) { return e && Array.isArray(e.containers); });
 	let containerWords = function (list) {
-		return _apaAsList(list).filter(function (t) { return typeof t === "string"; }).map(function (t) { return _apaPlain(_apaStripMarkup(t)).replace(/\s*\b(plots?|charts?|graphs?)$/i, "").trim(); })
+		return _apaAsList(list).filter(function (t) { return typeof t === "string"; }).map(function (t) { return _apaPlain(_apaStripMarkup(_apaPlotmathTitle(t))).replace(/\s*\b(plots?|charts?|graphs?)$/i, "").trim(); })
 			.filter(function (t) { return t !== "" && !generic.test(t) && !isName(t) && !dashLevel(t); });
 	};
 	let telling = function (base, twins) {
@@ -4002,6 +4090,14 @@ function buildAPAFigure(info, figureNumber) {
 	if (tooWideForLandscape)
 		todo.push(i18n("make the figure smaller, it is too wide even for a landscape page"));
 
+	// To-dos about the picture that only the redraw can see (facts.todos: a panel heading too wide even at 8 pt, groups
+	// told apart by colour alone): fixed in the plot, not in the note, so each is a reminder above the picture, as
+	// for a figure too wide
+	let imageTodo = info.facts ? _apaAsList(info.facts.todos).filter(function (t) { return typeof t === "string" && t.trim() !== "" && todo.indexOf(t) === -1; }) : [];
+	imageTodo = imageTodo.filter(function (t, k) { return imageTodo.indexOf(t) === k; });
+	for (let what of imageTodo)
+		todo.push(what);
+
 	let noteLabel = i18n("Note.");
 	let html = '<div style="' + apaTextStyle + ';">';
 	html += '<p style="' + apaFrameParagraphStyle + '; ' + apaTextStyle + ';"><b>' + _apaEscape(i18n("Figure")) + " " + figureNumber + "</b></p>";
@@ -4010,6 +4106,8 @@ function buildAPAFigure(info, figureNumber) {
 		html += '<p style="' + apaFrameParagraphStyle + '; ' + apaTextStyle + ';">' + _apaTodo(i18n("Too wide for a portrait page: put this figure on a landscape page")) + "</p>";
 	if (tooWideForLandscape)
 		html += '<p style="' + apaFrameParagraphStyle + '; ' + apaTextStyle + ';">' + _apaTodo(i18n("Too wide even for a landscape page: make this figure smaller")) + "</p>";
+	for (let what of imageTodo)
+		html += '<p style="' + apaFrameParagraphStyle + '; ' + apaTextStyle + ';">' + _apaTodo(what.charAt(0).toUpperCase() + what.slice(1)) + "</p>";
 	html += '<p style="margin: 0pt 0pt 6pt 0pt; ' + apaTextStyle + ';">' + img + "</p>";
 	if (notes.length > 0)
 		html += '<p style="' + apaFrameParagraphStyle + '; ' + apaTextStyle + ';"><i>' + _apaEscape(noteLabel) + "</i> " + notes.join(" ") + "</p>";
@@ -4025,5 +4123,5 @@ function buildAPAFigure(info, figureNumber) {
 			example.from = clean(example.from);
 			example.to = clean(example.to);
 		}
-	return { html: html, text: lines.join("\n"), title: plainTitle, todo: todo, changes: log.changes };
+	return { html: html, text: lines.join("\n"), title: plainTitle, todo: todo, imageTodo: imageTodo, changes: log.changes };
 }

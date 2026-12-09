@@ -1018,6 +1018,69 @@ function test_apaChangeLog() {
 	t(rule("Abbreviations").cells, 1, "apa log: counts changed cells");
 }
 
+// ========== Figures: plotmath, dashed lines and the redraw's to-dos ==========
+function test_apaFigurePlotmath() {
+	_reset();
+	var t = _assertEq;
+	var image = { src: "data:image/png;base64,AAAA", widthIn: 5, heightIn: 3.75 };
+
+	// plotmath as the reader sees it (#60, #61)
+	t(_apaPlotmathText('sigma[1]^2 ~ "Value"'), "σ₁² Value", "plotmath: subscript and superscript of a Greek letter");
+	t(_apaPlotmathText("tau^{2}"), "τ²", "plotmath: a braced power");
+	t(_apaPlotmathText('paste("Effect Size", ~delta)'), "Effect Size δ", "plotmath: plain Greek letters as before");
+	t(_apaPlotmathText("frac(a, b)"), null, "plotmath: what only R can draw stays null");
+	t(_apaPlotmathScripts("BF['+'][0]"), "BF₊₀", "plotmath: quoted subscripts");
+	t(_apaPlotmathScripts("Beta(1, 1) and beta"), "Beta(1, 1) and beta", "plotmath: names without a script stay words");
+	t(_apaPlotmathScripts("y[ij]^q"), "y[ij]^q", "plotmath: scripts Unicode can't write are left as they are");
+	t(_apaPlotmathScripts("sigma[theta]"), "sigma[theta]", "plotmath: a Greek letter as a script is left as it is");
+	t(_apaPlotmathScripts("y[ij]"), "yᵢⱼ", "plotmath: letter subscripts Unicode has");
+	t(_apaPowersOfTen("BF[1][0] == 6.22 %*% 10^{44}"), "BF[1][0] == 6.22 × 10⁴⁴", "plotmath: a power of ten");
+	t(_apaPowersOfTen("1.61 %*% 10^-45"), "1.61 × 10⁻⁴⁵", "plotmath: a negative power of ten with a true minus");
+	t(_apaPowersOfTen("10^{44} and 5%"), "10^{44} and 5%", "plotmath: other text with % or ^ stays");
+
+	// a profile likelihood plot: the title in the plot's own notation, its dotted reference lines asked about (#60)
+	var profile = { panels: 1, plots: [{ geoms: ["GeomJaspLine", "GeomLine", "GeomPoint"], dashedLines: ["GeomLine"], x: "sigma[1]^2 ~ \"Value\"", y: "Log-Likelihood" }] };
+	var prof = buildAPAFigure({ title: "Profile Plot for sigma[1]^2", containerTitles: ["Profile Likelihood Plot"], plotName: "profileLikelihoodPlot_plot1",
+		analysisName: "ClassicalMetaAnalysisMultilevelMultivariate", options: {}, facts: profile, variables: [], image: image }, 1);
+	t(prof.title.indexOf("σ₁²") !== -1 && prof.title.indexOf("sigma") === -1, true, "figure: plotmath in JASP's title written as in the plot");
+	t(prof.todo.indexOf("say what the dashed or dotted lines show") !== -1, true, "figure: dashed reference lines drawn as plain lines get a to-do");
+	t(prof.html.indexOf("[say what the dashed or dotted lines show]") !== -1, true, "figure: the dashed-lines to-do is highlighted in the note");
+	var vline = { panels: 1, plots: [{ geoms: ["GeomLine", "GeomVline"], dashedLines: ["GeomVline"], x: "Score", y: "Density" }] };
+	var dashedOnly = buildAPAFigure({ title: "Density of Score", plotName: "p", analysisName: "Other", options: {}, facts: vline, variables: ["Score"], image: image }, 1);
+	t(dashedOnly.todo.indexOf("say what the dashed or dotted lines show") !== -1 && dashedOnly.todo.indexOf("say what the lines show") === -1, true,
+		"figure: a reference line that is dashed is asked about once");
+	var solid = { panels: 1, plots: [{ geoms: ["GeomLine", "GeomVline", "GeomHline"], dashedLines: ["GeomHline"], x: "Score", y: "Density" }] };
+	var both = buildAPAFigure({ title: "Density of Score", plotName: "p", analysisName: "Other", options: {}, facts: solid, variables: ["Score"], image: image }, 1);
+	t(both.todo.indexOf("say what the dashed or dotted lines show") !== -1 && both.todo.indexOf("say what the lines show") !== -1, true,
+		"figure: solid reference lines beside dashed ones keep their own to-do");
+	var explained = buildAPAFigure({ title: "Mean of Score", plotName: "descriptivesPlot", analysisName: "TTestOneSample", options: { testValue: 0 },
+		facts: { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomErrorbar", "GeomHline"], dashedLines: ["GeomHline"], x: "", y: "Score" }] }, variables: ["Score"], image: image }, 1);
+	t(explained.todo.indexOf("say what the dashed or dotted lines show"), -1, "figure: a dashed line the note explains needs no to-do");
+	t(prof.imageTodo.length, 0, "figure: no picture to-dos without facts.todos");
+
+	// to-dos only the redraw can see (facts.todos): in the to-do list and as a reminder above the picture
+	var wide = "shorten the panel heading “Posttreatment” or make the figure wider: at 8 pt it is wider than its panel";
+	var colour = "the 5 condition groups are told apart by colour alone (their fills can't all be 3:1 apart): label them in the figure or add patterns";
+	var redraw = buildAPAFigure({ title: "Mean Score by Condition", plotName: "p", analysisName: "Anova", options: {}, variables: ["Score", "Condition"], image: image,
+		facts: { panels: 1, plots: [{ geoms: ["GeomCol"], x: "Condition", y: "Score" }], todos: [wide, colour, wide] } }, 1);
+	t(redraw.todo.filter(function (x) { return x === wide; }).length === 1 && redraw.todo.indexOf(colour) !== -1, true, "figure: the redraw's to-dos join the list once each");
+	t(redraw.imageTodo.length === 2 && redraw.imageTodo[0] === wide, true, "figure: the redraw's to-dos are listed as picture to-dos");
+	var at = redraw.html.indexOf("[Shorten the panel heading “Posttreatment”"), img = redraw.html.indexOf("<img");
+	t(at !== -1 && at < img && redraw.html.indexOf("[The 5 condition groups are told apart") < img, true, "figure: each picture to-do is a reminder above the picture");
+	t(redraw.text.indexOf("Shorten") === -1, true, "figure: the reminders stay out of the plain text, as the page-width ones do");
+	var single = buildAPAFigure({ title: "Mean Score by Condition", plotName: "p", analysisName: "Anova", options: {}, variables: ["Score", "Condition"], image: image,
+		facts: { panels: 1, plots: [{ geoms: ["GeomCol"], x: "Condition", y: "Score" }], todos: colour } }, 1);
+	t(single.imageTodo.length, 1, "figure: a single to-do from R (not an array) still counts");
+
+	// numbers times a power of ten in the plot's text (#61): never raw in the note
+	var bf = buildAPAFigure({ title: "", containerTitles: ["Prior and Posterior"], plotName: "priorPosteriorPlot", analysisName: "BinomialTestBayesian", options: {}, variables: ["Outcome"], image: image,
+		facts: { panels: 2, panelLetters: ["A", "B"], panelHeadings: ["Prior Based on 1 %*% 10^{3} Draws", "Posterior Based on 1 %*% 10^{3} Draws"],
+			plots: [{ geoms: ["GeomLine"], text: ["BF[1][0] == 6.22 %*% 10^{44}"], x: "Population proportion", y: "Density" }, { geoms: ["GeomLine"], x: "Population proportion", y: "Density" }] } }, 1);
+	t(bf.html.indexOf("%*%") === -1 && bf.text.indexOf("%*%") === -1, true, "figure: no raw plotmath power in the figure");
+	t(bf.html.indexOf("Panel A: Prior Based on 1 × 10³ Draws.") !== -1, true, "figure: a power of ten in a panel heading quoted in the note");
+	t(bf.html.indexOf("BF₁₀ = Bayes factor") !== -1, true, "figure: the Bayes factor in the plot's text is still written out");
+}
+
 // ========== Run all tests ==========
 // ========== buildAPAFigure ==========
 function test_buildAPAFigure() {
@@ -1574,6 +1637,7 @@ function runAllUtilTests() {
 	test_formatColumn_edges();
 	test_buildAPATable();
 	test_buildAPAFigure();
+	test_apaFigurePlotmath();
 	test_apaChangeLog();
 	test_apaMixedDf();
 	test_apaGroupsAndNotes();

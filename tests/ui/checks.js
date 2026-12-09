@@ -220,6 +220,29 @@
 		app.showFigures({ figures: [headed("Gamma"), headed("Exponential")], options: [{}] });
 		var headedTitles = app.state.figureItems.map(function (f) { return f.title; }).join(" | ");
 		expect(headedTitles === "Score by Group: Gamma | Score by Group: Exponential", "figures sharing a title are told apart by their headings, each of them (" + headedTitles + ")");
+		// the redraw's to-dos about the picture (facts.todos) flash their reminder above it; dashed lines get a note to-do
+		var wideHeading = "shorten the panel heading “Posttreatment” or make the figure wider: at 8 pt it is wider than its panel";
+		var pictured = drawn("Means");
+		pictured.facts = { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomVline"], dashedLines: ["GeomVline"], x: "Group", y: "Score" }], todos: [wideHeading] };
+		app.showFigures({ figures: [pictured], options: [{}] });
+		var pic = app.state.figureItems[0];
+		if (pic) {
+			var pictureChip = chipsOf(pic).find(function (b) { return /panel heading/.test(b.textContent); });
+			var dashedChip = chipsOf(pic).find(function (b) { return /dashed or dotted/.test(b.textContent); });
+			expect(!!pictureChip && !!dashedChip, "a figure has chips for the redraw's to-do and for its dashed lines (" + pic.apa.todo.join("; ") + ")");
+			// (the note's spot first: a spot keeps its flash for a while, and the reminder comes first on the page)
+			if (dashedChip) {
+				dashedChip.click();
+				expect(/dashed or dotted lines mark/.test(hintOf(pic)) && flashed(pic) === "[say what the dashed or dotted lines show]", "a dashed-lines to-do opens its help and flashes its note highlight (" + flashed(pic) + ")");
+			}
+			if (pictureChip) {
+				pictureChip.click();
+				expect(/wider than its panel even at 8 pt/.test(hintOf(pic)) && /delete this reminder/.test(hintOf(pic)), "a picture to-do opens its own help (" + hintOf(pic) + ")");
+				expect(/^\[Shorten the panel heading/.test(flashed(pic)), "a picture to-do flashes its reminder above the picture (" + flashed(pic) + ")");
+			}
+		}
+		else
+			expect(false, "a figure with picture to-dos shown");
 		app.showFigures(null);
 	}
 
