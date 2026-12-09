@@ -1445,7 +1445,8 @@ var apaAbbreviationMeanings = { "CI": "confidence interval", "RMSE": "root mean 
 var apaFigureAbbreviationMeanings = { "BF₊₀": "Bayes factor in favour of a positive effect over the null hypothesis",
 	"BF₀₊": "Bayes factor in favour of the null hypothesis over a positive effect", "BF₋₀": "Bayes factor in favour of a negative effect over the null hypothesis",
 	"BF₀₋": "Bayes factor in favour of the null hypothesis over a negative effect", "BF0u": "Bayes factor of the null hypothesis against the unconstrained hypothesis",
-	"BFu0": "Bayes factor of the unconstrained hypothesis against the null hypothesis", "BF": "Bayes factor", "SEM": "structural equation modelling" };
+	"BFu0": "Bayes factor of the unconstrained hypothesis against the null hypothesis", "BF": "Bayes factor", "SEM": "structural equation modelling",
+	"ROC": "receiver operating characteristic", "t-SNE": "t-distributed stochastic neighbour embedding", "X-mR": "individual values and moving range" };
 
 function _apaFigureAbbreviationText(text) {
 	// Plot text with R's plotmath turned into what the reader sees: BF[1][0], BF["10"] and BF[10] -> BF₁₀, BF['+'][0] -> BF₊₀;
@@ -2392,7 +2393,10 @@ function apaClipboardHTML(html) {
 
 // Lower-case words that are plain English when a variable is named by them ("sales", "condition"): a reader knows them.
 // Other lower-case names ("ablat", "hse", "satm") are codes only the student can write out.
-var apaPlainWords = ["partner", "fuse", "log", "pleasantness", "rotation", "reading", "writing", "math", "science", "income", "words", "absences", "accuracy", "activities", "activity", "address", "adverts", "advertising", "age", "aggression", "airplay", "alcohol", "amount", "anger", "animal", "anxiety", "area", "arousal", "attention", "attitude", "attitudes", "attract", "attractiveness", "author", "average", "behaviour", "behavior", "belief", "body", "brand", "bullseye", "calories", "category", "change", "charisma", "child", "children", "city", "class", "cloak", "cluster", "cognition", "color", "colour", "comfort", "competence", "computed", "concentration", "condition", "confidence", "consumption", "control", "cost", "count", "country", "critical", "culture", "dance", "dancing", "dataset", "date", "day", "days", "delay", "depression", "depth", "design", "diet", "difference", "difficulty", "dimension", "dino", "disgust", "distance", "dose", "drink", "drug", "duration", "education", "effect", "effort", "emotion", "energy", "engagement", "error", "events", "exam", "exercise", "experience", "extra", "extraversion", "failures", "fatigue", "fear", "feeding", "female", "flipper", "food", "frequency", "friends", "fright", "gain", "gender", "grade", "grades", "group", "growth", "guardian", "happiness", "health", "height", "high", "higher", "hours", "imagery", "income", "index", "intelligence", "intention", "interest", "internet", "island", "item", "items", "job", "knowledge", "label", "language", "left", "length", "level", "libido", "life", "liking", "load", "location", "loss", "love", "low", "male", "mass", "mean", "measure", "memory", "method", "middle", "mischief", "minutes", "money", "month", "mood", "motivation", "neuroticism", "noise", "none", "number", "nursery", "openness", "operator", "order", "original", "outcome", "pain", "paid", "part", "participant", "performance", "personality", "pitch", "place", "position", "posttest", "power", "preference", "pressure", "pretest", "price", "product", "proportion", "proportions", "quality", "rank", "rate", "rating", "reason", "recall", "region", "relationship", "replication", "response", "result", "revise", "reward", "risk", "romantic", "salary", "sales", "satisfaction", "school", "score", "scores", "season", "selected", "self", "session", "sex", "site", "size", "skill", "sleep", "social", "some", "species", "speed", "standard", "status", "strength", "stress", "study", "subject", "success", "support", "survival", "task", "taste", "teacher", "temperature", "tenure", "test", "therapy", "time", "training", "treatment", "trial", "trust", "type", "value", "visits", "volume", "wage", "weight", "wellbeing", "width", "words", "work", "year", "years", "yield"];
+var apaPlainWords = ["partner", "fuse", "log", "pleasantness", "rotation", "reading", "writing", "math", "science", "income", "words", "absences", "accuracy", "activities", "activity", "address", "adverts", "advertising", "age", "aggression", "airplay", "alcohol", "amount", "anger", "animal", "anxiety", "area", "arousal", "attention", "attitude", "attitudes", "attract", "attractiveness", "author", "average", "behaviour", "behavior", "belief", "body", "brand", "bullseye", "calories", "category", "change", "charisma", "child", "children", "city", "class", "cloak", "cluster", "cognition", "color", "colour", "comfort", "competence", "computed", "concentration", "condition", "confidence", "consumption", "control", "cost", "count", "country", "critical", "culture", "dance", "dancing", "dataset", "date", "day", "days", "delay", "depression", "depth", "design", "diet", "difficulty", "dimension", "dino", "disgust", "distance", "dose", "drink", "drug", "duration", "education", "effect", "effort", "emotion", "energy", "engagement", "error", "events", "exam", "exercise", "experience", "extraversion", "failures", "fatigue", "fear", "feeding", "female", "flipper", "food", "frequency", "friends", "fright", "gain", "gender", "grade", "grades", "group", "growth", "guardian", "happiness", "health", "height", "higher", "hours", "imagery", "income", "index", "intelligence", "intention", "interest", "internet", "island", "items", "job", "knowledge", "label", "language", "left", "length", "libido", "life", "liking", "load", "location", "loss", "love", "male", "mass", "measure", "memory", "method", "middle", "mischief", "minutes", "money", "month", "mood", "motivation", "neuroticism", "noise", "number", "nursery", "openness", "operator", "order", "original", "outcome", "pain", "paid", "part", "participant", "performance", "personality", "pitch", "place", "position", "posttest", "power", "preference", "pressure", "pretest", "price", "product", "proportion", "proportions", "quality", "rank", "rate", "rating", "reason", "recall", "region", "relationship", "replication", "response", "result", "revise", "reward", "risk", "romantic", "salary", "sales", "satisfaction", "school", "score", "scores", "season", "selected", "self", "session", "sex", "site", "size", "skill", "sleep", "social", "species", "speed", "standard", "status", "strength", "stress", "study", "subject", "success", "support", "survival", "task", "taste", "teacher", "temperature", "tenure", "test", "therapy", "time", "training", "treatment", "trial", "trust", "type", "visits", "volume", "wage", "weight", "wellbeing", "width", "words", "work", "year", "years", "yield"];
+
+// Variable names that are words but say little on their own ("Extra", "Difference"): a title naming them is to check
+var apaVagueNames = ["extra", "difference", "value", "values", "level", "item", "mean", "high", "low", "none", "some", "x", "y", "variable", "var"];
 
 // A table's variables by role, from the options the file saved (`roles`, see jasp.rs): what was measured, the
 // groups, the repeated measures factors, the predictors and so on
@@ -2408,7 +2412,10 @@ function _apaTableRoles(info) {
 	};
 	return {
 		dep: get("dependent", "target", "dependentFactorial", "dependentResponseSurface", "measurement", "measurementLongFormat"),
-		factors: get("fixedFactors", "betweenSubjectFactors", "group", "groupingVariable", "kruskalWallisFactors", "fixedFactorsFactorial"),
+		factors: get("fixedFactors", "betweenSubjectFactors", "group", "groupingVariable", "fixedFactorsFactorial"),
+		kruskal: get("kruskalWallisFactors"),
+		// (JASP's layers are named "Layer 1", "Layer 2" and hold the variables)
+		layers: get("layers").filter(function (v) { return !/^Layer \d+$/.test(v); }),
 		rm: get("repeatedMeasuresFactors"),
 		cov: get("covariates"),
 		modelFactors: get("factors"),
@@ -2418,7 +2425,7 @@ function _apaTableRoles(info) {
 		rows: get("rows"),
 		cols: get("columns"),
 		split: get("splitBy", "splitVariable"),
-		moderator: get("simpleMainEffectModeratorFactorOne"),
+		moderator: get("simpleMainEffectModeratorFactorOne", "simpleMainEffectModeratorFactorTwo"),
 		time: get("timeToEvent"),
 		strata: get("strata")
 	};
@@ -2462,19 +2469,43 @@ function _apaSuggestTableTitle(rawTitle, info) {
 	let bayes = /Bayesian/i.test(analysis) || /^Bayesian /i.test(head) ? i18n("Bayesian") + " " : "";
 	let isAnova = /^(Anova|Ancova)/.test(analysis) && !/^AnovaRepeatedMeasures/.test(analysis);
 	let isRm = /^AnovaRepeatedMeasures/.test(analysis);
-	let isReg = /^Regression|^GeneralizedLinearModel$/.test(analysis);
+	let isLogLinear = /^RegressionLogLinear/.test(analysis);
+	let isReg = /^Regression|^GeneralizedLinearModel$/.test(analysis) && !isLogLinear;
 	let isTTest = /^TTest/.test(analysis);
+	let isBayesAncova = /^AncovaBayesian/.test(analysis);
 	// JASP's "ANOVA - Attractiveness", "Model Summary - sales": the tail names the outcome (elsewhere a factor)
 	let dep = list(r.dep) || (tail && (isAnova || isReg) && /^(anova|ancova|descriptives|model summary|model comparison)$/i.test(head) ? tail : null);
 	let depOrW = dep || W;
 	let groups = r.factors.concat(r.rm);
-	let by = list(groups) ? " " + i18n("by") + " " + list(groups) : "";
+	// more than four factors aren't listed: the title says less than the table, so it is to check
+	let manyGroups = groups.length > 4;
+	let by = list(groups) ? " " + i18n("by") + " " + list(groups) : manyGroups ? " " + i18n("by the Factors") : "";
 	let predictors = list(r.cov.concat(r.modelFactors), 3);
+	// a name JASP's options hold for an analysis that is vague on its own ("Extra", "Difference"): to check
+	let vague = r.dep.concat(r.vars, r.factors, r.pairs).some(function (v) { return apaVagueNames.indexOf(String(v).toLowerCase()) !== -1; });
 	// final only when the file's roles named the variables: "ANOVA - Attractiveness" alone doesn't say by what
 	let known = Object.keys(info.roles && typeof info.roles === "object" ? info.roles : {}).length > 0;
-	let t = function (title, template) { return { title: title, template: known && !!template && title.indexOf("[") === -1 }; };
+	let t = function (title, template) {
+		title = title.replace(/\b(null|undefined)\b/g, W);  // never a missing list written out
+		return { title: title, template: known && !!template && !manyGroups && !vague && !isBayesAncova && title.indexOf("[") === -1 };
+	};
+	// a term of an interaction ("Gender ✻ Group") in words: "the Gender × Group Interaction"; `plain` gives
+	// "Gender and Group" (for marginal means by both)
+	let term = function (x, plain) {
+		let parts = String(x).split(/\s*[\u273B*×]\s*/).filter(Boolean);
+		if (parts.length < 2)
+			return x;
+		return plain ? list(parts, 9) : i18n("the") + " " + parts.join(" × ") + " " + i18n("Interaction");
+	};
+	let interaction = tail && /[\u273B*×]/.test(tail);
 	let h = head.toLowerCase();
 
+	// a log-linear model has no outcome: it models the counts of its factors' combinations
+	if (isLogLinear && /^(anova|coefficients|model comparison|posterior summaries of coefficients)$/.test(h)) {
+		let of = list(r.modelFactors) || i18n("the Factors");
+		return t({ "anova": i18n("Likelihood Ratio Tests of the Log-Linear Model of"), "coefficients": i18n("Coefficients of the Log-Linear Model of"),
+			"model comparison": i18n("Comparison of Bayesian Log-Linear Models of"), "posterior summaries of coefficients": i18n("Posterior Summaries of the Coefficients of the Log-Linear Model of") }[h] + " " + of, false);
+	}
 	// descriptive statistics
 	if (/^(descriptives|descriptive statistics|group descriptives)$/.test(h)) {
 		if (isAnova || isRm || isTTest) {
@@ -2482,23 +2513,50 @@ function _apaSuggestTableTitle(rawTitle, info) {
 			if (of)
 				return t(i18n("Means and Standard Deviations of") + " " + of + by, true);
 		}
-		let vars = list(r.vars) || list(r.dep) || list(r.cov.concat(r.dep));
-		let many = !vars && r.vars.length > 4;  // more would make a long title; the table names them
-		return t(i18n("Descriptive Statistics for") + " " + (vars || (many ? i18n("the Study Variables") : W)) + (r.split.length ? " " + i18n("by") + " " + list(r.split) : ""), !many);
+		// a regression's descriptives list the outcome and the predictors
+		let shown = isReg ? r.dep.concat(r.cov, r.modelFactors) : r.vars.length ? r.vars : r.dep;
+		let vars = list(shown);
+		let many = !vars && shown.length > 4;  // more would make a long title; the table names them
+		// other analyses' descriptives (Bain, MANOVA, ...) are often by group, which the roles don't say: to check
+		let sure = /^Descriptives$/.test(analysis) || isReg;
+		return t(i18n("Descriptive Statistics for") + " " + (vars || (many ? i18n("the Study Variables") : W)) + (r.split.length ? " " + i18n("by") + " " + list(r.split) : ""), !many && sure);
 	}
 	if (/^frequencies for (.+)$/.test(h))
 		return t(i18n("Frequency of Each") + " " + /^frequencies for (.+)$/i.exec(head)[1] + " " + i18n("Category"), true);
-	// t tests
-	if (/independent-samples .*t-test|independent-samples t test/.test(h) && !/^Bain/.test(analysis))
-		return t(bayes + i18n("Independent-Samples t Test Comparing") + " " + depOrW + " " + i18n("Between") + " " + (list(r.factors) ? _apaGroupsOf(list(r.factors)) : "[" + i18n("which groups") + "]"), true);
-	if (/paired-samples .*t-test|paired-samples t test/.test(h) && !/^Bain/.test(analysis))
-		return t(bayes + i18n("Paired-Samples t Test Comparing") + " " + (list(r.pairs) || W), true);
-	if (/one-sample t-test|one-sample t test/.test(h) && !/^(Bain|msa)/.test(analysis))
-		return t(i18n("One-Sample t Test of") + " " + (list(r.vars) || list(r.dep) || W), true);
+	// t tests, named by the tests ticked: JASP keeps "T-Test" in the name when only Mann-Whitney, Wilcoxon or a z test
+	// is ticked. Without the ticked tests (an older dump) the name is to check.
+	let ticked = Array.isArray(info.tests) ? info.tests : null;
+	let testName = function (kind) {
+		if (bayes || !ticked)
+			return { name: bayes + kind + " " + i18n("t Test"), sure: !!bayes };
+		let names = [];
+		if (ticked.indexOf("student") !== -1 || ticked.indexOf("welch") !== -1)
+			names.push(kind + " " + i18n("t Test"));
+		if (ticked.indexOf("mannWhitneyU") !== -1)
+			names.push(i18n("Mann-Whitney U Test"));
+		if (ticked.indexOf("wilcoxon") !== -1)
+			names.push(i18n(kind === "One-Sample" ? "Wilcoxon Signed-Rank Test" : "Wilcoxon Signed-Rank Test"));
+		if (ticked.indexOf("zTest") !== -1)
+			names.push(i18n("One-Sample z Test"));
+		return names.length ? { name: list(names, 9), sure: true } : { name: kind + " " + i18n("Tests"), sure: false };
+	};
+	if (/independent-samples .*t-test|independent-samples t test/.test(h) && !/^Bain/.test(analysis)) {
+		let test = testName(i18n("Independent-Samples"));
+		return t(test.name + " " + i18n("Comparing") + " " + depOrW + " " + i18n("Between") + " " + (list(r.factors) ? _apaGroupsOf(list(r.factors)) : "[" + i18n("which groups") + "]"), test.sure);
+	}
+	if (/paired-samples .*t-test|paired-samples t test/.test(h) && !/^Bain/.test(analysis)) {
+		let test = testName(i18n("Paired-Samples"));
+		// (more than one pair: which variable is paired with which is lost in a list)
+		return t(test.name + " " + i18n("Comparing") + " " + (list(r.pairs) || W), test.sure && r.pairs.length <= 2);
+	}
+	if (/one-sample t-test|one-sample t test/.test(h) && !/^(Bain|msa)/.test(analysis)) {
+		let test = testName(i18n("One-Sample"));
+		return t(test.name + " " + i18n("of") + " " + (list(r.vars) || list(r.dep) || W), test.sure);
+	}
 	// analysis of variance and covariance
 	if (/^(anova|ancova)$/.test(h) && isAnova) {
 		let covariance = h === "ancova" || r.cov.length > 0;
-		return t(i18n(covariance ? "Analysis of Covariance of" : "Analysis of Variance of") + " " + depOrW + by + (r.cov.length ? ", " + i18n("Controlling for") + " " + list(r.cov) : ""), true);
+		return t(i18n(covariance ? "Analysis of Covariance of" : "Analysis of Variance of") + " " + depOrW + by + (r.cov.length ? ", " + i18n("Controlling for") + " " + (list(r.cov) || i18n("the Covariates")) : ""), !r.cov.length || !!list(r.cov));
 	}
 	if (/^(anova|anova summary)$/.test(h) && /^MixedModels/.test(analysis))
 		return t(i18n("Analysis of Variance of") + " " + depOrW, true);
@@ -2507,19 +2565,21 @@ function _apaSuggestTableTitle(rawTitle, info) {
 	if (/^within-subjects effects$/.test(h))
 		return t(i18n("Within-Subjects Effects of") + " " + (list(r.rm) || W) + " " + i18n("on") + " " + depOrW, true);
 	if (/^between-subjects effects$/.test(h))
-		return t(i18n("Between-Subjects Effects of") + " " + (list(r.factors) || W) + " " + i18n("on") + " " + depOrW, true);
+		return r.factors.length ? t(i18n("Between-Subjects Effects of") + " " + (list(r.factors) || i18n("the Factors")) + " " + i18n("on") + " " + depOrW, !!list(r.factors))
+			: t(i18n("Between-Subjects Error Term for") + " " + depOrW, true);  // (no between-subjects factor: only the residual row)
 	if (/^post hoc comparisons$/.test(h) && tail)
-		return t(i18n("Post Hoc Comparisons of") + " " + depOrW + " " + i18n("Between") + " " + tail + " " + i18n("Levels"), true);
+		return t(i18n("Post Hoc Comparisons of") + " " + depOrW + " " + (interaction ? i18n("Between Levels of") + " " + term(tail) : i18n("Between") + " " + tail + " " + i18n("Levels")), true);
 	if (/^marginal means$/.test(h) && tail)
-		return t(i18n("Estimated Marginal Means of") + " " + depOrW + " " + i18n("by") + " " + tail, true);
+		return t(i18n("Estimated Marginal Means of") + " " + depOrW + " " + i18n("by") + " " + term(tail, true), true);
 	if (/^simple main effects$/.test(h) && tail)
-		return t(i18n("Simple Main Effects of") + " " + tail + " " + i18n("on") + " " + depOrW + (r.moderator.length ? " " + i18n("at Each Level of") + " " + list(r.moderator) : ""), true);
+		return t(i18n("Simple Main Effects of") + " " + term(tail) + " " + i18n("on") + " " + depOrW + (r.moderator.length === 1 ? " " + i18n("at Each Level of") + " " + r.moderator[0]
+			: r.moderator.length > 1 ? " " + i18n("at Each Combination of") + " " + list(r.moderator) : ""), !interaction);
 	if (/^(\w+) contrast$/.test(h) && tail)
-		return t(/^(\w+)/.exec(head)[1] + " " + i18n("Contrasts of") + " " + depOrW + " " + i18n("Across Levels of") + " " + tail, true);
+		return t(/^(\w+)/.exec(head)[1] + " " + i18n("Contrasts of") + " " + depOrW + " " + i18n("Across Levels of") + " " + term(tail), true);
 	if (/^kruskal-wallis test$/.test(h))
-		return t(i18n("Kruskal-Wallis Test of") + " " + depOrW + by, true);
+		return t(i18n("Kruskal-Wallis Test of") + " " + depOrW + (r.kruskal.length ? " " + i18n("by") + " " + (list(r.kruskal) || i18n("the Factors")) : ""), !!list(r.kruskal));
 	if (/^model comparison$/.test(h) && (isAnova || isRm))
-		return t(i18n("Comparison of Bayesian Analysis of Variance Models of") + " " + depOrW, true);
+		return t(i18n(r.cov.length ? "Comparison of Bayesian Analysis of Covariance Models of" : "Comparison of Bayesian Analysis of Variance Models of") + " " + depOrW, true);
 	if (/^analysis of effects$/.test(h))
 		return t(i18n("Bayesian Analysis of the Effects of") + " " + (list(groups) || W) + " " + i18n("on") + " " + depOrW, true);
 	if (/^test of sphericity$/.test(h))
@@ -2529,14 +2589,16 @@ function _apaSuggestTableTitle(rawTitle, info) {
 		return t(i18n(who + " Test of Equality of Variances for") + " " + (dep || list(r.vars) || W), true);
 	}
 	if (/^test of normality/.test(h))
-		return t(i18n("Shapiro-Wilk Test of Normality for") + " " + (dep || list(r.pairs) || list(r.vars) || W), true);
+		// a paired t test's normality test is on the differences of each pair
+		return /^TTestPaired/.test(analysis) && r.pairs.length === 2 ? t(i18n("Shapiro-Wilk Test of Normality for the Difference Between") + " " + list(r.pairs), true)
+			: t(i18n("Shapiro-Wilk Test of Normality for") + " " + (dep || list(r.pairs) || list(r.vars) || W), r.pairs.length <= 2);
 	// regression
 	if (/^model summary$/.test(h) && (isReg || tail))
 		return t(i18n(/Logistic/.test(analysis) ? "Fit of the Logistic Regression Models Predicting" : "Fit of the Regression Models Predicting") + " " + (tail || depOrW), true);
 	if (/^model comparison$/.test(h) && isReg)
 		return t(i18n("Comparison of Bayesian Regression Models Predicting") + " " + (tail || depOrW), true);
 	if (/^coefficients$/.test(h) && isReg)
-		return t(i18n("Regression Coefficients for") + " " + (predictors || i18n("the Predictors")) + " " + i18n("Predicting") + " " + depOrW, !!predictors);
+		return t(predictors ? i18n("Regression Coefficients for") + " " + predictors + " " + i18n("Predicting") + " " + depOrW : i18n("Regression Coefficients of the Model Predicting") + " " + depOrW, !!predictors);
 	if (/^posterior summaries of coefficients$/.test(h))
 		return t(i18n("Posterior Summaries of the Regression Coefficients Predicting") + " " + depOrW, true);
 	if (/^collinearity diagnostics$/.test(h))
@@ -2554,14 +2616,18 @@ function _apaSuggestTableTitle(rawTitle, info) {
 			return t(bayes + i18n("Correlation Between") + " " + list(vars), true);
 		return t(bayes + i18n("Correlations Among") + " " + (list(vars) || i18n("the Study Variables")), !!list(vars));
 	}
+	// JASP makes one table per row and column variable: with several, the list doesn't say which table this is. A
+	// layer splits the table: "... for Each Level of Animal".
+	let oneByOne = r.rows.length <= 1 && r.cols.length <= 1;
+	let layered = r.layers.length ? " " + i18n("for Each Level of") + " " + (list(r.layers) || i18n("the Layers")) : "";
 	if (/^contingency tables$/.test(h))
-		return t(i18n("Frequencies of") + " " + (list(r.rows) || W) + " " + i18n("by") + " " + (list(r.cols) || W), true);
+		return t(i18n("Frequencies of") + " " + (list(r.rows) || W) + " " + i18n("by") + " " + (list(r.cols) || W) + layered, oneByOne);
 	if (/^chi-square tests?$/.test(h) && r.rows.length)
-		return t(i18n("Chi-Square Test of the Association Between") + " " + list(r.rows) + " " + i18n("and") + " " + (list(r.cols) || W), true);
+		return t(i18n("Chi-Square Test of the Association Between") + " " + list(r.rows) + " " + i18n("and") + " " + (list(r.cols) || W) + layered, oneByOne);
 	if (/^bayesian contingency tables tests$/.test(h))
-		return t(i18n("Bayesian Test of the Association Between") + " " + (list(r.rows) || W) + " " + i18n("and") + " " + (list(r.cols) || W), true);
+		return t(i18n("Bayesian Test of the Association Between") + " " + (list(r.rows) || W) + " " + i18n("and") + " " + (list(r.cols) || W) + layered, oneByOne);
 	if (/^(log odds ratio|ordinal gamma|kendall's tau)$/.test(h) && r.rows.length)
-		return t({ "log odds ratio": i18n("Log Odds Ratio for"), "ordinal gamma": i18n("Goodman and Kruskal's Gamma for"), "kendall's tau": i18n("Kendall's Tau for") }[h] + " " + list(r.rows) + " " + i18n("and") + " " + (list(r.cols) || W), true);
+		return t({ "log odds ratio": i18n("Log Odds Ratio for"), "ordinal gamma": i18n("Goodman and Kruskal's Gamma for"), "kendall's tau": i18n("Kendall's Tau for") }[h] + " " + list(r.rows) + " " + i18n("and") + " " + (list(r.cols) || W) + layered, oneByOne);
 	if (/^(bayesian )?binomial test$/.test(h))
 		return t(bayes + i18n("Binomial Test of the Proportions of") + " " + (list(r.vars) || W), true);
 	if (/^multinomial test$/.test(h))
@@ -2569,9 +2635,10 @@ function _apaSuggestTableTitle(rawTitle, info) {
 	if (/^intraclass correlation$/.test(h))
 		return t(i18n("Intraclass Correlation Among") + " " + (list(r.vars) || i18n("the Raters")), !!list(r.vars));
 	if (/^circular descriptives$/.test(h))
-		return t(i18n("Circular Descriptive Statistics for") + " " + (list(r.vars) || W), true);
-	if (/^one-way anova$/.test(h))
-		return t(i18n("One-Way Analysis of Variance of") + " " + depOrW + by, true);
+		return t(i18n("Circular Descriptive Statistics for") + " " + (list(r.vars) || W) + (r.split.length ? " " + i18n("by") + " " + list(r.split) : ""), true);
+	// circular statistics' "One-way ANOVA" holds Watson-Williams or Watson-Wheeler tests, not an analysis of variance
+	if (/^one-way anova$/.test(h) && /^Circular/.test(analysis))
+		return t(i18n("Tests of the Difference in") + " " + depOrW + " " + i18n("Between") + " " + (list(r.factors) ? _apaGroupsOf(list(r.factors)) : "[" + i18n("which groups") + "]"), false);
 
 	// a machine-learning or other model's summary: the model JASP names, and what it predicts
 	let model = /^model summary: (.+)$/i.exec(head);
@@ -2732,7 +2799,7 @@ function _apaTableTitle(info, todo) {
 	 */
 	let raw = _apaPlain(info.title || "");
 	let variables = (info.variableNames || []).filter(function (v) { return typeof v === "string"; });
-	let suggestion = _apaSuggestTableTitle(raw, { roles: info.roles, analysisName: info.analysisName });
+	let suggestion = _apaSuggestTableTitle(raw, { roles: info.roles, analysisName: info.analysisName, tests: info.tests, variableNames: info.variableNames });
 	let plain = suggestion ? suggestion.title : _apaTableTitleWords(apaTidyLabel(raw, true).text);
 	// title case around the variables' names and the prompts, which keep their own case
 	let held = [];
@@ -2750,8 +2817,8 @@ function _apaTableTitle(info, todo) {
 		if (!_apaCodedName(v))
 			return false;
 		let shown = [v, _apaTidyVariableNames(v, variables, function (x) { return apaTitleCase(x); })];
-		let lead = /^[\p{L}\p{N}]{3,}/u.exec(v);  // "Normal100" of "Normal100(mu=0,sigma=1)", written with symbols in the title
-		if (lead && lead[0] !== v)
+		let lead = /^[\p{L}\p{N}]{3,}(?=\()/u.exec(v);  // "Normal100" of "Normal100(mu=0,sigma=1)", written with symbols in the title
+		if (lead)
 			shown.push(lead[0]);
 		return shown.some(function (n) { return new RegExp("(^|[^\\p{L}\\p{N}])" + n.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "($|[^\\p{L}\\p{N}])", "u").test(lower); });
 	});
@@ -2785,18 +2852,23 @@ function _apaTableTitle(info, todo) {
 	return { title: plain, html: html };
 }
 
-// A table title that is the same as another table's in the file: both get a to-do to say how they differ (APA 7,
-// 7.11). `apa` is buildAPATable's result; returns a copy with the reminder in the title and the to-do.
-function apaTableTitleDiffers(apa, otherNumber) {
-	let ask = i18n("make the title differ from Table %1's").replace("%1", otherNumber);
+// A table or figure title that is the same as another's in the file: both get a to-do to say how they differ (APA 7,
+// 7.11 and 7.25). `apa` is buildAPATable's or buildAPAFigure's result; returns a copy with the reminder after the
+// title and the to-do. `noun`: "Table" (default) or "Figure".
+function apaTableTitleDiffers(apa, otherNumber, noun) {
+	noun = noun || "Table";
+	let ask = i18n("make the title differ from " + noun + " %1's").replace("%1", otherNumber);
 	if (apa.todo.indexOf(ask) !== -1)
 		return apa;
-	let mark = " " + _apaTodo(i18n("say how it differs from Table") + " " + otherNumber);
-	let at = apa.html.indexOf("</i></p>");
+	let say = i18n("say how it differs from " + noun) + " " + otherNumber;
+	// the title is the paragraph after the bold number
+	let number = apa.html.indexOf("</b></p>");
+	let at = apa.html.indexOf("</i></p>", number === -1 ? 0 : number);
 	let lines = apa.text.split("\n");
-	if (lines.length > 1)
-		lines[1] += " [" + i18n("say how it differs from Table") + " " + otherNumber + "]";
-	return Object.assign({}, apa, { html: at === -1 ? apa.html : apa.html.slice(0, at) + mark + apa.html.slice(at), text: lines.join("\n"), todo: apa.todo.concat([ask]) });
+	let titleLine = lines.findIndex(function (l, k) { return k > 0 && new RegExp("^" + i18n(noun) + " \\d+$").test(lines[k - 1]); });
+	if (titleLine !== -1)
+		lines[titleLine] += " [" + say + "]";
+	return Object.assign({}, apa, { html: at === -1 ? apa.html : apa.html.slice(0, at) + " " + _apaTodo(say) + apa.html.slice(at), text: lines.join("\n"), todo: apa.todo.concat([ask]) });
 }
 
 function buildAPATable(tableElement, info, tableNumber) {
@@ -4114,7 +4186,7 @@ function _apaDistributionName(analysis) {
 // fewer in all unless a known short word ("PA", "Cond"), capitals for a word ("BMI", "SD of RT"), a word without a
 // vowel, or signs other than brackets, "$", "%" and "/" ("Time: Pre"). Only the student can write these out (APA 7,
 // 7.28). A short word with a capital and a vowel in a longer name ("Heart Rate") is a word.
-var apaShortWords = ["age", "sex", "time", "dose", "year", "week", "day", "days", "month", "rate", "size", "type", "mood", "pain", "test", "task", "item", "diet", "drug", "food", "rank", "role", "team", "zone", "area", "city", "wage", "cost", "mass", "load", "gain", "loss", "love", "fear", "hope", "joy", "sales", "game", "goal", "hour", "hours", "life", "land", "farm", "fish", "tree", "milk", "wine", "beer", "film", "song", "word", "words", "face", "hair", "eye", "eyes", "hand", "body", "skin", "head", "home", "work", "job", "pay", "risk", "fat", "male", "girl", "boy", "baby", "wind", "rain", "snow", "heat", "cold", "air", "sun", "moon", "star", "sea", "lake", "soil", "seed", "crop", "part", "unit", "lot", "leaf", "root", "salt", "gold", "iron", "coal", "oil", "gas", "car", "cars", "bus", "ship", "road", "town", "site", "room", "door", "seat", "lag", "step", "run", "trial", "phase", "wave", "box", "new", "old", "top", "end", "red", "big", "use", "way", "own", "all", "men", "war", "tax", "art", "act", "arm", "bed", "bag", "cup", "dog", "cat", "egg", "fan", "gap", "hat", "key", "law", "leg", "map", "net", "pet", "sky", "son", "tea", "toy", "van", "win", "two", "one", "six", "ten", "date", "dino", "high", "left", "low", "mean", "none", "some", "paid", "self", "exam", "club", "case", "kind"];
+var apaShortWords = ["age", "sex", "time", "dose", "year", "week", "day", "days", "month", "rate", "size", "type", "mood", "pain", "test", "task", "diet", "drug", "food", "rank", "role", "team", "zone", "area", "city", "wage", "cost", "mass", "load", "gain", "loss", "love", "fear", "hope", "joy", "sales", "game", "goal", "hour", "hours", "life", "land", "farm", "fish", "tree", "milk", "wine", "beer", "film", "song", "word", "words", "face", "hair", "eye", "eyes", "hand", "body", "skin", "head", "home", "work", "job", "pay", "risk", "fat", "male", "girl", "boy", "baby", "wind", "rain", "snow", "heat", "cold", "air", "sun", "moon", "star", "sea", "lake", "soil", "seed", "crop", "part", "unit", "lot", "leaf", "root", "salt", "gold", "iron", "coal", "oil", "gas", "car", "cars", "bus", "ship", "road", "town", "site", "room", "door", "seat", "lag", "step", "run", "trial", "phase", "wave", "box", "new", "old", "top", "end", "red", "big", "use", "way", "own", "all", "men", "war", "tax", "art", "act", "arm", "bed", "bag", "cup", "dog", "cat", "egg", "fan", "gap", "hat", "key", "law", "leg", "map", "net", "pet", "sky", "son", "tea", "toy", "van", "win", "two", "one", "six", "ten", "date", "dino", "left", "paid", "self", "exam", "club", "case", "kind"];
 function _apaPlainWord(w) {
 	w = w.toLowerCase();
 	return apaShortWords.indexOf(w) !== -1 || apaPlainWords.indexOf(w) !== -1 || apaTitleMinorWords.indexOf(w) !== -1;
@@ -4935,6 +5007,15 @@ function buildAPAFigure(info, figureNumber) {
 		if (!asking && todo.indexOf(i18n("check the suggested title")) === -1)
 			todo.push(i18n("check the suggested title"));
 	}
+	// JASP's grid of the plots built in Plot Builder: the panels are the student's own, so only they can say what the
+	// grid shows ("Grid of [say what the panels show]", not JASP's "Plot Grid: Combined Plot Grid")
+	if (/plotGrid/i.test(info.plotName || "") && /^(plot grid: )?combined plot grid$/i.test(plainTitle)) {
+		plainTitle = i18n("Grid of");
+		titleHtml = _apaEscape(plainTitle) + " " + _apaTodo(i18n("say what the panels show"));
+		todo = todo.filter(function (x) { return x !== i18n("check the suggested title") && x !== i18n("make the title say what the figure shows"); });
+		todo.push(i18n("make the title say what the figure shows"));
+		factual = false;
+	}
 	// a colon still in the title (JASP's headings in another language, a name with a colon): for the student to check
 	if (/:\s/.test(plainTitle) && todo.indexOf(i18n("check the suggested title")) === -1)
 		askWhatItShows();
@@ -5059,8 +5140,8 @@ function buildAPAFigure(info, figureNumber) {
 		if (typeof v !== "string" || !_apaCodedName(v))
 			return false;
 		let shown = [v, _apaTidyVariableNames(v, variables, function (x) { return _apaTTest(apaTitleCase(apaTidyLabel(x, true).text)); }), apaTitleCase(apaTidyLabel(v, true).text)];
-		let lead = /^[\p{L}\p{N}]{3,}/u.exec(v);  // "Normal100" of "Normal100(mu=0,sigma=1)", written with symbols in the title
-		if (lead && lead[0] !== v)
+		let lead = /^[\p{L}\p{N}]{3,}(?=\()/u.exec(v);  // "Normal100" of "Normal100(mu=0,sigma=1)", written with symbols in the title
+		if (lead)
 			shown.push(lead[0]);
 		return shown.some(function (n) {
 			let esc = n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

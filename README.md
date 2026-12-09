@@ -81,9 +81,9 @@ Coralline is a formatting helper. It saves you the fiddly work of making JASP's 
 
 If you aren't sure whether tools like this are allowed on your course, ask your tutor. Coralline is made by one person. It isn't made by the JASP team or by the APA.
 
-![Coralline in the light theme with JASP's Big Five Personality Traits example open, showing Table 1 as an APA correlation table with its note and a to-do to make the title describe the variables, and the file's tables and figures listed on the left with their to-do marks](docs/screenshot.png)
+![Coralline in the light theme with JASP's Big Five Personality Traits example open, showing Table 1 as an APA correlation table titled "Correlations Among the Study Variables", highlighted with a to-do to check the suggested title, its note below, and the file's tables and figures listed on the left with their to-do marks](docs/screenshot.png)
 
-![The Heart Rate example in the light theme: a means plot of heart rate for the control and runners groups, one line for female and one for male participants, redrawn as APA Figure 2 titled "Mean Heart Rate by Group and Gender", with its note and nothing left to add](docs/screenshot-figures.png)
+![The Heart Rate example in the light theme: a means plot of heart rate for the control and runners groups, one line for female and one for male participants, redrawn as APA Figure 2 titled "Mean Heart Rate by Group and Gender", with its note and nothing left to add; the list on the left shows the tables' APA titles, such as "Analysis of Variance of Heart Rate by Gender and Group"](docs/screenshot-figures.png)
 
 ![The Pain Thresholds example in the dark theme: a means plot of pain tolerance for dark blond, dark brunette, light blond and light brunette hair, redrawn as APA Figure 1 titled "Mean Pain Tolerance by Hair Color", with its note and nothing left to add](docs/screenshot-figures-dark.png)
 

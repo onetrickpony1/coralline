@@ -419,7 +419,8 @@
 			// out or put back, or a new first number build only what changed)
 			const same = entries.map(function (e) { return rawTexts.get(e.t) || ""; }).join("\u0000") + "\u0000"
 				+ stableJSON(analysis.sampleSize === undefined ? null : analysis.sampleSize) + "\u0000" + stableJSON(analysis.variables === undefined ? null : analysis.variables)
-				+ "\u0000" + stableJSON(analysis.roles === undefined ? null : analysis.roles) + "\u0000" + (analysis.name || "");
+				+ "\u0000" + stableJSON(analysis.roles === undefined ? null : analysis.roles) + "\u0000" + (analysis.name || "")
+				+ "\u0000" + stableJSON(analysis.tests === undefined ? null : analysis.tests);
 			const before = apaMemo.get(same);
 			const built = memo.get(same) || new Map();  // (analyses with the same tables share one)
 			memo.set(same, built);
@@ -471,6 +472,7 @@
 							variableNames: analysis.variables,    // lets the first column be headed "Variable" when it lists them
 							roles: analysis.roles,                // the variables by role (dependent, fixedFactors, ...), for the title
 							analysisName: analysis.name,          // the analysis's kind ("Anova"), for the title
+							tests: analysis.tests,                // the tests ticked (a t test's "student", "mannWhitneyU"), for the title
 							shownTable: plain[j]                  // the table as JASP shows it, so the change list includes decimals
 						}, wanted);
 					}
@@ -2005,7 +2007,7 @@
 			try { return { number: k + 1, title: figureBuilt(fig, data, k + 1, null).title || "", containers: fig.containerTitles || [] }; }
 			catch (e) { return { number: k + 1, title: "", containers: [] }; }
 		});
-		return shown.map(function (fig, k) {
+		const items = shown.map(function (fig, k) {
 			const sameTitle = alone.filter(function (o, j) { return j !== k && norm(o.title) !== "" && norm(o.title) === norm(alone[k].title); });
 			// Keyed like tables, by the analysis's id and the plot's name, so a copy mark stays on its figure
 			const analysis = (state.file.analyses || [])[fig.analysis - 1];
@@ -2022,6 +2024,16 @@
 			}
 			return item;
 		});
+		// the earlier figure of a pair with one title asks to say how it differs too, not only the later one
+		for (const item of items) {
+			for (const t of item.apa ? item.apa.todo : []) {
+				const other = /^make the title differ from Figure (\d+)'s$/.exec(t);
+				const first = other && items.find(function (i) { return i.number === +other[1] && i.apa; });
+				if (first)
+					first.apa = apaTableTitleDiffers(first.apa, item.number, "Figure");
+			}
+		}
+		return items;
 	}
 
 	// A reason short enough for a card: R's errors can run to pages (a deparsed call, a long model formula). Its first

@@ -587,6 +587,11 @@ pub struct Analysis {
     /// titles can say what was compared (see `roles`). Left out when there are none.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub roles: std::collections::BTreeMap<String, Vec<String>>,
+    /// The tests ticked in a t test or another analysis that offers several ("student", "welch", "mannWhitneyU",
+    /// "wilcoxon", "zTest"), so a table title names the test the table reports (see `ticked_tests`). Left out when
+    /// the analysis offers none of them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tests: Option<Vec<String>>,
     /// How many plots the file saved for the analysis (pictures in its results, as figures.rs finds them), so the
     /// window can say they are there where figures can't be made. Left out when there are none.
     #[serde(skip_serializing_if = "is_zero")]
@@ -720,11 +725,26 @@ pub fn parse_analyses(root: &Value) -> Result<JaspFile, Error> {
                     names.into_iter().collect()
                 },
                 roles: roles(a.get("options").unwrap_or(&Value::Null)),
+                tests: ticked_tests(a.get("options").unwrap_or(&Value::Null)),
                 options: a.get("options").cloned().unwrap_or(Value::Null),
             }
         })
         .collect();
     Ok(JaspFile { analyses })
+}
+
+/// The tests an analysis offers and has ticked, from its boolean options: Some(empty) when it offers them and none
+/// is ticked, None when it offers none of them.
+pub fn ticked_tests(options: &Value) -> Option<Vec<String>> {
+    const TESTS: [&str; 5] = ["student", "welch", "mannWhitneyU", "wilcoxon", "zTest"];
+    let offered: Vec<(&str, bool)> = TESTS
+        .iter()
+        .filter_map(|t| options.get(*t).and_then(Value::as_bool).map(|on| (*t, on)))
+        .collect();
+    if offered.is_empty() {
+        return None;
+    }
+    Some(offered.into_iter().filter(|(_, on)| *on).map(|(t, _)| t.to_string()).collect())
 }
 
 /// The variables of an analysis by role: each option whose strings are all variable names (the `shouldEncode`
@@ -1290,5 +1310,13 @@ mod tests {
         assert_eq!(roles["repeatedMeasuresFactors"], ["Looks"]);
         assert_eq!(roles["postHocTerms"], ["Dose", "Looks"]);
         assert!(!roles.contains_key("errorBarType") && !roles.contains_key("effectSizeEstimates"));
+    }
+
+    #[test]
+    fn ticked_tests_name_the_tests_a_table_reports() {
+        let t = |v: Value| ticked_tests(&v);
+        assert_eq!(t(json!({ "student": true, "welch": false, "mannWhitneyU": true })), Some(vec!["student".to_string(), "mannWhitneyU".to_string()]));
+        assert_eq!(t(json!({ "student": false, "wilcoxon": false })), Some(vec![]));
+        assert_eq!(t(json!({ "fixedFactors": ["a"] })), None);
     }
 }

@@ -971,9 +971,12 @@ function test_apaTableTitles() {
 	_reset();
 	var t = _assertEq;
 	// A one-row table with JASP's title, and the analysis's kind and variable roles as the file saves them
+	// (roles.__tests: the tests ticked in the saved options, as --json gives them)
 	var build = function (title, analysisName, roles, variables) {
 		var model = new JASPWidgets.table({ title: title, schema: { fields: [{ name: "a", title: "Estimate", type: "number", format: "dp:3" }] }, data: [{ a: 0.5 }], footnotes: [] });
-		return buildAPATable(apaRenderTable(model), { title: title, footnotes: [], analysisName: analysisName, roles: roles, variableNames: variables, dataSampleSize: { n: 40 } }, 1);
+		var tests = roles && roles.__tests;
+		if (tests) { roles = Object.assign({}, roles); delete roles.__tests; }
+		return buildAPATable(apaRenderTable(model), { title: title, footnotes: [], analysisName: analysisName, roles: roles, tests: tests, variableNames: variables, dataSampleSize: { n: 40 } }, 1);
 	};
 	var titleOf = function (apa) { return apa.text.split("\n")[1]; };
 	var titleTodos = function (apa) { return apa.todo.filter(function (x) { return /title|names:|spell out/.test(x); }).join("|"); };
@@ -999,14 +1002,16 @@ function test_apaTableTitles() {
 			"Mauchly's Test of Sphericity for Drink and Imagery", "", "sphericity"],
 		["Test for Equality of Variances (Levene's)", "Anova", { dependent: ["Score"], fixedFactors: ["Group"] }, ["Score", "Group"],
 			"Levene's Test of Equality of Variances for Score", "", "Levene's test"],
-		["Independent Samples T-Test", "TTestIndependentSamples", { dependent: ["Mischief"], group: ["Cloak"] }, ["Mischief", "Cloak"],
+		["Independent Samples T-Test", "TTestIndependentSamples", { dependent: ["Mischief"], group: ["Cloak"], __tests: ["student"] }, ["Mischief", "Cloak"],
 			"Independent-Samples t Test Comparing Mischief Between Cloak Groups", "", "independent-samples t test, hyphenated"],
-		["Independent Samples T-Test", "TTestIndependentSamples", { dependent: ["Score"], group: ["group"] }, ["Score", "group"],
+		["Independent Samples T-Test", "TTestIndependentSamples", { dependent: ["Score"], group: ["group"], __tests: ["student", "welch"] }, ["Score", "group"],
 			"Independent-Samples t Test Comparing Score Between Groups", "", "a factor called group: not 'Group Groups'"],
-		["Paired Samples T-Test", "TTestPairedSamples", { pairs: ["Moon", "Other"] }, ["Moon", "Other"],
+		["Paired Samples T-Test", "TTestPairedSamples", { pairs: ["Moon", "Other"], __tests: ["student"] }, ["Moon", "Other"],
 			"Paired-Samples t Test Comparing Moon and Other", "", "paired-samples t test"],
-		["One Sample T-Test", "TTestOneSample", { dependent: ["Difference"] }, ["Difference"],
-			"One-Sample t Test of Difference", "", "one-sample t test"],
+		["One Sample T-Test", "TTestOneSample", { dependent: ["Reaction Time"], __tests: ["student"] }, ["Reaction Time"],
+			"One-Sample t Test of Reaction Time", "", "one-sample t test"],
+		["One Sample T-Test", "TTestOneSample", { dependent: ["Difference"], __tests: ["student"] }, ["Difference"],
+			"One-Sample t Test of Difference", "check the suggested title", "a vague name ('Difference') is to check"],
 		["Group Descriptives", "TTestIndependentSamples", { dependent: ["Mischief"], group: ["Cloak"] }, ["Mischief", "Cloak"],
 			"Means and Standard Deviations of Mischief by Cloak", "", "a t test's descriptives"],
 		["Coefficients", "RegressionLinear", { dependent: ["sales"], covariates: ["adverts"] }, ["sales", "adverts"],
@@ -1023,8 +1028,51 @@ function test_apaTableTitles() {
 			"Correlations Among the Study Variables", "check the suggested title", "more than four variables: not listed, to check"],
 		["Descriptive Statistics", "Descriptives", { variables: ["sales", "adverts", "airplay"] }, ["sales", "adverts", "airplay"],
 			"Descriptive Statistics for Sales, Adverts, and Airplay", "", "descriptives: the serial comma"],
+		["Descriptive Statistics", "Descriptives", { variables: ["Sleep Gain"], splitBy: ["group"] }, ["Sleep Gain", "group"],
+			"Descriptive Statistics for Sleep Gain by Group", "", "descriptives split by a variable"],
 		["Descriptive Statistics", "Descriptives", { variables: ["extra"], splitBy: ["group"] }, ["extra", "group"],
-			"Descriptive Statistics for Extra by Group", "", "descriptives split by a variable"],
+			"Descriptive Statistics for extra by Group", "check the suggested title|write out or explain these names: extra", "'extra' alone says too little: a code to write out"],
+		// the re-audit's cases (#103)
+		["Descriptives", "RegressionLinear", { dependent: ["sales"], covariates: ["adverts", "airplay", "attract"] }, ["sales", "adverts", "airplay", "attract"],
+			"Descriptive Statistics for Sales, Adverts, Airplay, and Attract", "", "a regression's descriptives name the outcome and the predictors"],
+		["Descriptives", "RegressionLinear", { dependent: ["sales"], covariates: ["adverts", "airplay", "attract", "image"] }, ["sales", "adverts", "airplay", "attract", "image"],
+			"Descriptive Statistics for the Study Variables", "check the suggested title", "a regression's descriptives with more than four variables"],
+		["Descriptive Statistics", "BainAnovaBayesian", { dependent: ["Score"], fixedFactors: ["Site"] }, ["Score", "Site"],
+			"Descriptive Statistics for Score", "check the suggested title", "descriptives outside the Descriptives analysis are to check"],
+		["One-way ANOVA", "CircularStatisticsMultipleSampleTests", { dependent: ["WindDirection"], fixedFactors: ["Month"] }, ["WindDirection", "Month"],
+			"Tests of the Difference in Wind Direction Between Month Groups", "check the suggested title", "circular statistics' 'One-way ANOVA' is no analysis of variance"],
+		["Circular Descriptives", "CircularStatisticsDescriptives", { variables: ["WindDirection"], splitVariable: ["Month"] }, ["WindDirection", "Month"],
+			"Circular Descriptive Statistics for Wind Direction by Month", "", "circular descriptives by the split"],
+		["Contingency Tables", "ContingencyTables", { rows: ["Training"], columns: ["Dance"], layers: ["Layer 1", "Animal"] }, ["Training", "Dance", "Animal"],
+			"Frequencies of Training by Dance for Each Level of Animal", "", "a layer is named"],
+		["Chi-Squared Tests", "ContingencyTables", { rows: ["Training", "Reward"], columns: ["Dance"] }, ["Training", "Reward", "Dance"],
+			"Chi-Square Test of the Association Between Training and Reward and Dance", "check the suggested title", "several row variables: to check"],
+		["ANCOVA - Score", "Ancova", { dependent: ["Score"], fixedFactors: ["Group"], covariates: ["Age", "Income", "Height", "Weight", "Anxiety"] }, ["Score", "Group", "Age", "Income", "Height", "Weight", "Anxiety"],
+			"Analysis of Covariance of Score by Group, Controlling for the Covariates", "check the suggested title", "five covariates: never 'Controlling for null'"],
+		["Kruskal-Wallis Test", "Anova", { dependent: ["Score"], fixedFactors: ["Gender", "Group"], kruskalWallisFactors: ["Group"] }, ["Score", "Gender", "Group"],
+			"Kruskal-Wallis Test of Score by Group", "", "Kruskal-Wallis by its own factors"],
+		["Post Hoc Comparisons - Gender \u273B Group", "Anova", { dependent: ["Score"], fixedFactors: ["Gender", "Group"] }, ["Score", "Gender", "Group"],
+			"Post Hoc Comparisons of Score Between Levels of the Gender × Group Interaction", "", "an interaction in words"],
+		["Marginal Means - Gender \u273B Group", "Anova", { dependent: ["Score"], fixedFactors: ["Gender", "Group"] }, ["Score", "Gender", "Group"],
+			"Estimated Marginal Means of Score by Gender and Group", "", "marginal means of an interaction"],
+		["Paired Samples T-Test", "TTestPairedSamples", { pairs: ["Pre", "Post", "Before", "After"], __tests: ["student"] }, ["Pre", "Post", "Before", "After"],
+			"Paired-Samples t Test Comparing Pre, Post, Before, and After", "check the suggested title|write out or explain these names: Pre, Post", "several pairs: to check"],
+		["Simple Main Effects - Alcohol", "Anova", { dependent: ["Attractiveness"], fixedFactors: ["FaceType", "Alcohol", "Gender"], simpleMainEffectModeratorFactorOne: ["FaceType"], simpleMainEffectModeratorFactorTwo: ["Gender"] }, ["Attractiveness", "FaceType", "Alcohol", "Gender"],
+			"Simple Main Effects of Alcohol on Attractiveness at Each Combination of Face Type and Gender", "", "two moderators"],
+		["Model Comparison", "AncovaBayesian", { dependent: ["Score"], fixedFactors: ["Group"], covariates: ["Age"] }, ["Score", "Group", "Age"],
+			"Comparison of Bayesian Analysis of Covariance Models of Score", "check the suggested title", "Bayesian ANCOVA: covariance, to check"],
+		["Independent Samples T-Test", "TTestIndependentSamples", { dependent: ["Mischief"], group: ["Cloak"], __tests: ["mannWhitneyU"] }, ["Mischief", "Cloak"],
+			"Mann-Whitney U Test Comparing Mischief Between Cloak Groups", "", "only Mann-Whitney ticked: no 't Test'"],
+		["Independent Samples T-Test", "TTestIndependentSamples", { dependent: ["Mischief"], group: ["Cloak"], __tests: ["student", "mannWhitneyU"] }, ["Mischief", "Cloak"],
+			"Independent-Samples t Test and Mann-Whitney U Test Comparing Mischief Between Cloak Groups", "", "both tests ticked: both named"],
+		["Paired Samples T-Test", "TTestPairedSamples", { pairs: ["Moon", "Other"], __tests: ["wilcoxon"] }, ["Moon", "Other"],
+			"Wilcoxon Signed-Rank Test Comparing Moon and Other", "", "only Wilcoxon ticked"],
+		["One Sample T-Test", "TTestOneSample", { dependent: ["Reaction Time"], __tests: ["zTest"] }, ["Reaction Time"],
+			"One-Sample z Test of Reaction Time", "", "only the z test ticked"],
+		["Independent Samples T-Test", "TTestIndependentSamples", { dependent: ["Mischief"], group: ["Cloak"] }, ["Mischief", "Cloak"],
+			"Independent-Samples t Test Comparing Mischief Between Cloak Groups", "check the suggested title", "without the ticked tests the name is to check"],
+		["Between Subjects Effects", "AnovaRepeatedMeasures", { repeatedMeasuresFactors: ["Drink"] }, [],
+			"Between-Subjects Error Term for [what was measured]", "make the title describe the variables", "no between-subjects factor: the error term"],
 		["Frequencies for Gender", "Descriptives", { variables: ["Gender"] }, ["Gender"],
 			"Frequency of Each Gender Category", "", "a frequency table"],
 		["Contingency Tables", "ContingencyTables", { rows: ["Training"], columns: ["Dance"] }, ["Training", "Dance"],
@@ -1288,6 +1336,13 @@ function test_apaFigureSweep() {
 	t(noChain(funnel), "Funnel Plot of Effect Size Against Standard Error", "#102: a funnel plot says it is one");
 	var grid = titled({ title: "Combined Plot Grid", containerTitles: ["Plot Grid"], plotName: "plotGridContainer_plotGrid", analysisName: "jaspPlotBuilder", variables: [] });
 	t(grid.todo.indexOf("make the title say what the figure shows") !== -1, true, "#102: a grid of figures asks for a title, not 'Grid Combining the Custom Figures'");
+	t(grid.title + " | " + grid.text.split("\n")[1], "Grid of | Grid of [say what the panels show]", "re-audit: a grid's title is no colon chain");
+	var roc = titled({ title: "ROC Curves Plot", containerTitles: [], plotName: "rocCurve", analysisName: "mlClassificationDecisionTree", variables: [] });
+	t(/ROC = receiver operating characteristic/.test(roc.text), true, "re-audit: ROC in a figure title is written out in the note");
+	var tsne = titled({ title: "t-SNE Cluster Plot", containerTitles: [], plotName: "plot2dCluster", analysisName: "mlClusteringKMeans", variables: [] });
+	t(/t-SNE = t-distributed stochastic neighbour embedding/.test(tsne.text), true, "re-audit: t-SNE in a figure title is written out in the note");
+	var firstOfPair = apaTableTitleDiffers(funnel, 3, "Figure");
+	t(firstOfPair.todo.indexOf("make the title differ from Figure 3's") !== -1 && /\[say how it differs from Figure 3\]$/.test(firstOfPair.text.split("\n")[1]), true, "re-audit: the first figure of a pair can be asked to differ too");
 	var growth = titled({ title: "", containerTitles: ["Curve plot"], plotName: "modelContainer_curveplot", analysisName: "LatentGrowthCurve", variables: ["gpa1", "gpa2"], facts: { panels: 1, plots: [{ geoms: ["GeomLine"], x: "Time", y: "Value" }] } });
 	t(noChain(growth), "Observed and Model-Implied Growth Curves Over Time", "#102: a growth curve plot is named, not 'Value by Time'");
 	var anova = titled({ title: "", containerTitles: ["Descriptives", "Descriptives plots"], plotName: "descriptivesContainer_containerDescriptivesPlots_", analysisName: "AnovaBayesian", variables: ["Height", "Pitch"],

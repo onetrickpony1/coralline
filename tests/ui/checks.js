@@ -174,6 +174,12 @@
 		var pixel = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
 		var fig = function (name, title) { return { analysis: 1, name: name, title: title, original: pixel, widthIn: 4, heightIn: 3 }; };
 		app.showFigures({ figures: [fig("descriptivesPlot", "Attractiveness by Alcohol"), fig("qqPlot", "Q-Q Plot")], options: [{}] });
+		// the first figure of a pair with one title is asked to differ too (re-audit)
+		app.showFigures({ figures: [fig("qqPlot", "Q-Q Plot"), fig("qqPlot", "Q-Q Plot")], options: [{}] });
+		var pair = app.state.figureItems;
+		expect(pair.length === 2 && pair[0].apa.todo.indexOf("make the title differ from Figure 2's") !== -1 && pair[1].apa.todo.indexOf("make the title differ from Figure 1's") !== -1,
+			"figures with one title both ask to say how they differ (" + pair.map(function (f) { return f.apa && f.apa.todo.join("; "); }).join(" | ") + ")");
+		app.showFigures({ figures: [fig("descriptivesPlot", "Attractiveness by Alcohol"), fig("qqPlot", "Q-Q Plot")], options: [{}] });
 		var figs = app.state.figureItems;
 		var figLinks = document.querySelectorAll("#figureList a[data-id]");
 		expect(beerGroups.length > 0 && figs.length === 2 && figLinks.length === 2, "#7: figure links have a data-id");
