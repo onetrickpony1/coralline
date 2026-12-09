@@ -413,7 +413,8 @@
 			const tables = analysis.tables || [];
 			const entries = tables.map(function (t, i) { return { t: t, i: i }; }).filter(function (e) { return e.t; });
 			// The APA tables of an analysis whose tables and data N are as in the last render are the same: they are
-			// kept, keyed by the table's place and number (a reload after JASP saved changes only what changed)
+			// kept, by the table's place, with a new number put in when it changed (a reload after JASP saved, a table left
+			// out or put back, or a new first number build only what changed)
 			const same = entries.map(function (e) { return rawTexts.get(e.t) || ""; }).join("\u0000") + "\u0000"
 				+ stableJSON(analysis.sampleSize === undefined ? null : analysis.sampleSize) + "\u0000" + stableJSON(analysis.variables === undefined ? null : analysis.variables);
 			const before = apaMemo.get(same);
@@ -449,9 +450,12 @@
 				Object.defineProperty(item, "plain", { enumerable: true, get: function () { model(j); return plain[j]; } });
 				item.source = tableSource(entry.t);
 				item.jaspHash = rawHashes.get(entry.t);
-				const place = j + "|" + (item.number || "");
+				const wanted = item.number || "";
 				try {
-					item.apa = before && before.get(place);
+					// Kept from the last render: the same number, or another one put in (renumbered)
+					const kept = before && before.get(j) || [];
+					const exact = kept.find(function (k) { return k.number === wanted; });
+					item.apa = exact ? exact.apa : kept.length > 0 ? renumbered(kept[0].apa, kept[0].number, wanted) : null;
 					if (!item.apa) {
 						const m = model(j);
 						item.apa = buildAPATable(apaRenderTable(m), {
@@ -463,9 +467,11 @@
 							dataSampleSize: analysis.sampleSize,  // counted from the saved data, used when the tables don't say
 							variableNames: analysis.variables,    // lets the first column be headed "Variable" when it lists them
 							shownTable: plain[j]                  // the table as JASP shows it, so the change list includes decimals
-						}, item.number || "");
+						}, wanted);
 					}
-					built.set(place, item.apa);
+					if (!built.has(j))
+						built.set(j, []);
+					built.get(j).push({ number: wanted, apa: item.apa });
 					item.title = tidyTitle(item.apa, item.title);
 				} catch (e) {
 					item.error = String(e && e.message || e);
@@ -482,8 +488,22 @@
 		apaMemo = memo;
 		return result;
 	}
-	// The APA tables of the last render, by analysis (see build)
+	// The APA tables of the last render, by analysis and the table's place in it (see build)
 	let apaMemo = new Map();
+	// An APA table with another number. buildAPATable writes the number in one place each: the bold "Table N" line
+	// that starts the HTML and the first line of the text. Anything else (the builder changed) gives null, and the
+	// table is built again.
+	function renumbered(apa, from, to) {
+		const head = function (n) { return "<b>" + _apaEscape(i18n("Table")) + " " + n + "</b></p>"; };
+		const line = function (n) { return i18n("Table") + " " + n + "\n"; };
+		const at = apa.html.indexOf(head(from));
+		if (at === -1 || apa.html.indexOf("<b>") !== at || !apa.text.startsWith(line(from)))
+			return null;
+		return Object.assign({}, apa, {
+			html: apa.html.slice(0, at) + head(to) + apa.html.slice(at + head(from).length),
+			text: line(to) + apa.text.slice(line(from).length)
+		});
+	}
 
 	// ---- Small helpers ----
 
@@ -2615,7 +2635,7 @@
 	updateMenu();
 	requestAnimationFrame(function () { requestAnimationFrame(function () { root.classList.add("started"); }); });
 
-	// For tests/ui: the state, and figures shown as if a run had just ended (null clears them; { status: "running" } or { status: "error", error } show the status line)
+	// For tests/ui: the state, forgetting the APA tables kept from the last render, and figures shown as if a run had just ended (null clears them; { status: "running" } or { status: "error", error } show the status line)
 	const showFigures = function (data) {
 		resetFigures();
 		if (data && data.status) {   // { status: "running" } or { status: "error", error }
@@ -2628,5 +2648,5 @@
 		}
 		renderFigures();
 	};
-	window.coralline = { build: build, show: show, state: state, showFigures: showFigures, cleanHTML: markup.clean, cleanData: markup.cleanData };
+	window.coralline = { build: build, show: show, forgetBuilt: function () { apaMemo = new Map(); }, state: state, showFigures: showFigures, cleanHTML: markup.clean, cleanData: markup.cleanData };
 })();

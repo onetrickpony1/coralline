@@ -93,6 +93,7 @@
 - **Reloading a big file is about five times faster.** When JASP saves (or you press Ctrl+R), Coralline only rebuilds the tables of analyses that changed; the others keep their APA version. Figures are no longer built again every time the tables are drawn, and their pictures are only fingerprinted when a copy needs it.
 - **Searching and Copy all no longer stall on files with hundreds of tables.** Cards shown again by a search start their animation together, and Copy all saves your copy marks and redraws the progress once instead of once per table.
 - **Reading a file whose analyses use the same variables is faster:** each count of the data is made once.
+- **Leaving a table out, putting it back or changing the first table number is quick on big files.** Only the table numbers change; before, every table after it was built again (about 12 seconds for a file of 470 tables on a slow laptop).
 - **Clicks no longer get slower over a long session.** Every redraw of the cards (each reload) left a listener for its card menus behind, which kept the old cards in memory.
 
 ## 0.3.0 - 2026-11-23

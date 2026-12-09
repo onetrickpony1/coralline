@@ -40,6 +40,21 @@
 	var app = window.coralline;
 	var itemsOf = function (groups) { return [].concat.apply([], groups.map(function (g) { return g.items; })); };
 	var copy = function (x) { return JSON.parse(JSON.stringify(x)); };
+	// A new number put into kept tables gives what building them with it gives, byte for byte (every fixture,
+	// numbered from 1 and then from 12)
+	(function () {
+		var app = window.coralline;
+		var apaOf = function (groups) { return [].concat.apply([], groups.map(function (g) { return g.items; })).map(function (i) { return i.apa ? i.number + "\n" + i.apa.html + "\n" + i.apa.text : String(i.error || i.failed); }); };
+		for (var name in window.FIXTURES) {
+			app.forgetBuilt();
+			var fresh = apaOf(app.build(copy(window.FIXTURES[name]), 12));
+			app.forgetBuilt();
+			app.build(copy(window.FIXTURES[name]), 1);
+			var kept = apaOf(app.build(copy(window.FIXTURES[name]), 12));
+			expect(fresh.length > 0 && fresh.join("\u0000") === kept.join("\u0000"), name + ": renumbered tables are the same as tables built with the new number");
+		}
+		app.forgetBuilt();
+	})();
 	var find = function (groups, title) { return itemsOf(groups).find(function (i) { return i.rawTitle === title; }); };
 
 	// A copy mark's fingerprint of JASP's values is taken from the table as it came, before markup in it is cleaned,

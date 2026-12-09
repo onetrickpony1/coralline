@@ -11,11 +11,12 @@ Not part of CI: the numbers depend on the computer, so compare two versions on t
       Opens one big file (every table of tests/corpus/fixtures, about 470, and 60 figures) in headless Chrome with
       the CPU slowed down 4 times (a basic laptop), through a stand-in for the app's Tauri commands, and times: the
       first render, the figures arriving, a reload (Ctrl+R), a new first table number (a render of the same file),
-      typing a search, J/K, copying one table (C) and all of them (Shift+C), and scrolling. Default: ui/.
+      leaving the first table out and putting it back, typing a search, J/K, copying one table (C) and all of them
+      (Shift+C), and scrolling. Default: ui/.
       --figures: a folder of `coralline --figures FILE.jasp` outputs named like the Data Library file
       ("Album Sales.json"); without it the figures are JASP's own pictures with made-up titles. --profile N lists
       the N functions with the most time of their own (--profile-step NAME: in one step only: open, figures,
-      reload, renumber, search, jk, copy, copyAll or scroll). --snapshot FILE writes every card's APA output and the
+      reload, renumber, leave, back, search, jk, copy, copyAll or scroll). --snapshot FILE writes every card's APA output and the
       page's HTML, to check that a change leaves the output byte for byte the same. --reduced: Reduce effects on.
 """
 import json, os, pathlib, re, shutil, sqlite3, statistics, subprocess, sys, tempfile, zipfile
@@ -264,6 +265,9 @@ window.perf = (function () {
 		figures: function () { return timed(async function () { window.__perfFigures(); await window.__perfFiguresDone; }); },
 		reload: function () { return timed(async function () { const opened = window.__perfNextOpen(); document.dispatchEvent(new KeyboardEvent("keydown", { key: "r", ctrlKey: true, bubbles: true })); await opened; }); },
 		renumber: function () { return timed(function () { const f = document.getElementById("startNumber"); f.value = String((+f.value || 1) + 1); f.dispatchEvent(new Event("change")); }); },
+		// Leave the first table out, then put it back (both renumber every table after it)
+		leave: function () { return timed(function () { document.querySelector("#tables .card:not(.left-out) .card-menu button:nth-of-type(2)").click(); }); },
+		back: function () { return timed(function () { document.querySelector('#tables .card.left-out [data-ctl="back"]').click(); }); },
 		search: async function () {
 			const s = document.getElementById("search"), word = "regression";
 			const times = [];
@@ -390,7 +394,7 @@ def ui_run(browser, page, throttle, profile_n, snapshot, profile_step=None):
             if profile_n and not profile_step:
                 dt.call("Profiler.start", s)
             top = None
-            for name, expr in (("open", "perf.open()"), ("figures", "perf.figures()"), ("reload", "perf.reload()"), ("renumber", "perf.renumber()"),
+            for name, expr in (("open", "perf.open()"), ("figures", "perf.figures()"), ("reload", "perf.reload()"), ("renumber", "perf.renumber()"), ("leave", "perf.leave()"), ("back", "perf.back()"),
                                ("search", "perf.search()"), ("jk", "perf.jk(10)"), ("copy", "perf.copy()"), ("copyAll", "perf.copyAll()"), ("scroll", "perf.scroll()")):
                 if profile_n and profile_step == name:
                     dt.call("Profiler.start", s)
@@ -447,7 +451,8 @@ def ui(args):
             vals.append(how(v) if isinstance(v, list) else v)
         return med(vals)
     rows = [("first render (ms)", "open", None), ("figures arrive (ms)", "figures", None), ("reload, Ctrl+R (ms)", "reload", None),
-            ("render, new first number (ms)", "renumber", None), ("search, per key (ms, median)", "search", med),
+            ("render, new first number (ms)", "renumber", None), ("leave out the first table (ms)", "leave", None),
+            ("put it back in (ms)", "back", None), ("search, per key (ms, median)", "search", med),
             ("search, slowest key (ms)", "search", max), ("J/K, per step (ms, median)", "jk", med), ("copy one, C (ms)", "copy", None),
             ("copy all, Shift+C (ms)", "copyAll", None), ("scroll, per frame (ms, median)", "scroll", med), ("scroll, slowest frame (ms)", "scroll", max)]
     print("\n%-34s" % "median of %d runs" % runs + "".join("%14s" % n for n in names))
