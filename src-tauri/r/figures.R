@@ -135,6 +135,7 @@ for (i in seq_along(opts)) {
       widthIn = w * k, heightIn = h * k, landscape = landscape, facts = tryCatch(plotFacts(if (is.null(q)) fig$obj else q), error = function(e) NULL), changes = if (is.null(q)) NULL else attr(q, "apaChanges")),
       decode, classes = "character", how = "replace")
     entry$facts <- factsArrays(entry$facts)
+    if (!is.null(entry$changes)) entry$changes <- I(as.character(entry$changes))   # an array, also with one change
     entry$png <- if (isTRUE(drawn)) png else NULL
     figures[[length(figures) + 1]] <- entry
   }
