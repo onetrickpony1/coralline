@@ -4,8 +4,9 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-const SCRIPTS: [(&str, &str); 4] = [
+const SCRIPTS: [(&str, &str); 5] = [
     ("figures.R", include_str!("../r/figures.R")),
+    ("paths.R", include_str!("../r/paths.R")),
     ("engine.R", include_str!("../r/engine.R")),
     ("readjasp.R", include_str!("../r/readjasp.R")),
     ("apastyle.R", include_str!("../r/apastyle.R")),

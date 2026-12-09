@@ -1,6 +1,6 @@
 # Tests for engine.R: which option texts a rerun encodes, as JASP's engine does. Run with JASP's R:
 #   flatpak run --command=Rscript --filesystem="$PWD" org.jaspstats.JASP test-engine.R
-libs <- list.dirs("/app/Modules/module_libs", recursive = FALSE); .libPaths(c(libs, .libPaths()))
+source("paths.R"); libs <- list.dirs(jaspModuleLibs(), recursive = FALSE); .libPaths(c(libs, .libPaths()))
 suppressPackageStartupMessages(library(jaspTools))
 source("engine.R")
 check <- function(got, want, what) if (!identical(got, want)) { cat("FAIL", what, "\n  got: ", deparse(got), "\n  want:", deparse(want), "\n"); failed <<- failed + 1 }

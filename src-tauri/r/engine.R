@@ -36,7 +36,7 @@ local({
 # linear regression, for example): JASP fills them from the analysis form's defaults when it opens an older file, so
 # the rerun does the same. The defaults come from the form (QML) of the installed module, through jaspTools; when
 # JASP bundles two versions of a module, the one whose version is installed is used. Saved options always win.
-moduleRoot <- Sys.getenv("JASP_MODULES", "/app/Modules/binary_pkgs")
+moduleRoot <- jaspBinaryPkgs()   # paths.R
 formDefaults <- function(name) {
   forms <- list.files(moduleRoot, pattern = paste0("^", name, "\\.qml$"), recursive = TRUE, full.names = TRUE)
   dirs <- unique(dirname(dirname(forms)))

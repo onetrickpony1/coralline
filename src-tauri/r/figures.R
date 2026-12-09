@@ -1,13 +1,16 @@
 # Coralline figures: reruns every analysis in a .jasp file with JASP's own R and draws its plots as APA 7 figures.
 #   Rscript figures.R <file.jasp> <out folder> <work folder> [modules folder]
+# The modules folder is JASP's Modules/module_libs (paths.R finds it when it isn't given). Environment: JASP_MODULES
+# (Modules/binary_pkgs, engine.R) and CORALLINE_FONTS (the fonts Coralline ships, apastyle.R).
 # Writes <out>/figures.json (analyses, plots with their picture, size and facts) and <out>/rerun.json (the rerun's
 # results, so the caller can check them against the file's saved ones), plus one PNG per plot.
 args <- commandArgs(trailingOnly = TRUE)
 if (length(args) < 3) stop("usage: figures.R <file.jasp> <out folder> <work folder> [modules folder]")
 jaspFile <- args[1]; outDir <- args[2]; workDir <- args[3]
-modulesRoot <- if (length(args) >= 4) args[4] else "/app/Modules/module_libs"
 # Rscript passes this script's path as --file=, with each space written as "~+~"
 here <- dirname(normalizePath(gsub("~+~", " ", sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1]), fixed = TRUE)))
+source(file.path(here, "paths.R"))
+modulesRoot <- if (length(args) >= 4) args[4] else jaspModuleLibs()
 dir.create(outDir, showWarnings = FALSE, recursive = TRUE); dir.create(workDir, showWarnings = FALSE, recursive = TRUE)
 
 # jaspTools writes its set-up into its own folder, which is read-only inside JASP: use a copy in the work folder
@@ -39,13 +42,26 @@ if (!exists("analysisVersions") || length(analysisVersions) != length(analysisMo
 moduleList <- unique(analysisModules[nzchar(analysisModules)])
 onlyModule <- Sys.getenv("CORALLINE_MODULE")
 if (!nzchar(onlyModule) && length(moduleList) > 1) {
-  script <- file.path(here, "figures.R"); rscript <- file.path(R.home("bin"), "Rscript")
-  # side by side, so a file with two modules takes about as long as its slower module, not both added up; the very
-  # first run on this computer sets jaspTools up, which one session must finish before the others start
-  run <- function(m) system2(rscript, shQuote(c(script, jaspFile, outDir, workDir, modulesRoot)), env = paste0("CORALLINE_MODULE=", m))
+  windows <- .Platform$OS.type == "windows"
+  rscript <- file.path(R.home("bin"), if (windows) "Rscript.exe" else "Rscript")
+  childArgs <- c(file.path(here, "figures.R"), jaspFile, outDir, workDir, modulesRoot)
+  # one session at a time: the module through the environment, which the session inherits (system2's env argument
+  # doesn't work on Windows), the arguments quoted for the system's own command line
+  runNow <- function(m) {
+    Sys.setenv(CORALLINE_MODULE = m); on.exit(Sys.unsetenv("CORALLINE_MODULE"))
+    system2(rscript, shQuote(childArgs, type = if (windows) "cmd" else "sh"))
+  }
+  # side by side, so a file with two modules takes about as long as its slower module, not both added up, with
+  # processx, which JASP bundles with its modules on every system (parallel's forks don't exist on Windows); the
+  # very first run on this computer sets jaspTools up, which one session must finish before the others start
   rest <- moduleList
-  if (!file.exists(file.path(rlib, "jaspTools", "setup_complete.txt"))) { run(rest[1]); rest <- rest[-1] }
-  invisible(parallel::mccollect(lapply(rest, function(m) parallel::mcparallel(run(m))), wait = TRUE))
+  if (!file.exists(file.path(rlib, "jaspTools", "setup_complete.txt"))) { runNow(rest[1]); rest <- rest[-1] }
+  if (length(rest) > 1 && requireNamespace("processx", quietly = TRUE)) {
+    # (a session that can't be started runs after the others; cleanup_tree needs the ps package)
+    sessions <- lapply(rest, function(m) tryCatch(processx::process$new(rscript, childArgs, env = c("current", CORALLINE_MODULE = m),
+      stdout = "", stderr = "", cleanup_tree = requireNamespace("ps", quietly = TRUE), windows_hide_window = TRUE), error = function(e) m))
+    for (p in sessions) if (is.character(p)) runNow(p) else p$wait()
+  } else for (m in rest) runNow(m)
   analyses <- list(); figures <- list(); rerun <- vector("list", length(analysisModules))
   for (m in moduleList) {
     part <- tryCatch(jsonlite::read_json(file.path(outDir, paste0("figures-", m, ".json")), simplifyVector = FALSE), error = function(e) NULL)
