@@ -228,6 +228,46 @@ log <- character(); invisible(apaGgplot(rmPlot, list(add = function(x) log <<- c
 check(any(grepl("two rows", log)), FALSE, "#91: two short encoded labels stay on one row")
 apaPanelIn <- oldPanel
 rm(".decodeColNamesLax", envir = globalenv())
+# #101: Looks or Personality: the legend's levels are encoded names, and decodeplot lays the plot out before decoding
+# them, so the legend kept their width, the panel shrank to a third of the picture and "Attractive" ran into "Average"
+enc101 <- c(JaspColumn_12_Encoded = "High", JaspColumn_13_Encoded = "Some", JaspColumn_14_Encoded = "None")
+assign(".decodeColNamesLax", function(x) { for (n in names(enc101)) x <- gsub(n, enc101[[n]], x, fixed = TRUE); x }, envir = globalenv())
+lop <- data.frame(x = factor(rep(c("Attractive", "Average", "Ugly"), 3), levels = c("Attractive", "Average", "Ugly")),
+  y = c(88, 83, 57, 88, 72, 48, 87, 48, 46), g = factor(rep(names(enc101), each = 3), levels = names(enc101)))
+lopPlot <- ggplot(lop, aes(x, y, group = g, shape = g)) + geom_line() + geom_point(size = 3) + labs(x = "Looks", y = "Mean Rating of Date", shape = "Charisma") +
+  jaspGraphs::geom_rangeframe() + jaspGraphs::themeJaspRaw(legend.position = "right")
+oldFig <- apaFigureIn; apaFigureIn <- c(4.06, 2.83); apaPanelIn <- 4.06
+dl <- decodedLegendLabels(lopPlot)
+check(ggplot2::ggplot_build(dl)$plot$scales$get_scales("shape")$get_labels(), c("High", "Some", "None"), "#101: the legend's labels decoded before the layout")
+check(isTRUE(panelSizeIn(dl)[1] > 1.5 * panelSizeIn(lopPlot)[1]), TRUE, sprintf("#101: the panel gets the room the encoded legend took (%.2f in, was %.2f)", panelSizeIn(dl)[1], panelSizeIn(lopPlot)[1]))
+check(identical(lopPlot$scales$get_scales("shape"), NULL), TRUE, "#101: the caller's plot keeps its scales")
+check(is.null(dl$scales$get_scales("shape")$palette.cache) && is.null(dl$scales$get_scales("shape")$range$range), TRUE,
+  "#101: an untrained scale is added, not the built one (its palette no longer matched the levels in a later build)")
+# a layer added after the decoding brings a level the first build didn't have: the plot still draws
+grow <- decodedLegendLabels(ggplot(lop[lop$g == "JaspColumn_12_Encoded", ], aes(x, y, colour = g, group = g)) + geom_line())
+grow <- grow + geom_point(data = lop, aes(x, y, colour = g))
+check(inherits(tryCatch(ggplotGrob(grow), error = function(e) e), "gtable"), TRUE, "#101: a level added later still gets a colour")
+log <- character(); invisible(apaGgplot(lopPlot, list(add = function(x) log <<- c(log, x))))
+check(any(grepl("crowded category labels", log)), FALSE, "#101: with the room back, the three looks fit on one row")
+# alone in the picture, with the legend title also an encoded name (decoded only when drawn): the panel is measured
+# as it will be laid out, so the looks still fit on one row
+enc101 <- c(enc101, JaspColumn_15_Encoded = "Charisma")
+apaOnePlot <- TRUE
+log <- character(); invisible(apaGgplot(lopPlot + labs(shape = "JaspColumn_15_Encoded"), list(add = function(x) log <<- c(log, x))))
+check(any(grepl("crowded category labels", log)), FALSE, "#101: measured with its titles decoded, as drawn")
+apaOnePlot <- FALSE
+# where the drawn panel is still narrower than the guess (a long legend title, which the guess leaves out), a plot
+# alone in the picture is fitted to the panel as drawn; inside a figure of several plots the cell's width is used, as
+# before
+longLegend <- lopPlot + labs(shape = "Charisma of the person in the photograph")
+apaOnePlot <- TRUE
+log <- character(); invisible(apaGgplot(longLegend, list(add = function(x) log <<- c(log, x))))
+check(any(grepl("crowded category labels", log)), TRUE, "#101: labels fitted to the panel as drawn")
+apaOnePlot <- FALSE
+log <- character(); invisible(apaGgplot(longLegend, list(add = function(x) log <<- c(log, x))))
+check(any(grepl("crowded category labels", log)), FALSE, "#101: the guess inside a figure of several plots")
+rm(".decodeColNamesLax", envir = globalenv())
+apaFigureIn <- oldFig; apaPanelIn <- oldPanel
 # themes of other packages: no crash on elements of another class (ggtext's element_markdown, ggplot2 4), no gridlines
 noChanges <- list(add = function(x) NULL)
 if (requireNamespace("ggtext", quietly = TRUE)) {

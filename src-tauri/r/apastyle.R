@@ -479,6 +479,12 @@ fitCategoryTicks <- function(p, built, labels, family, changes, slotFrac = 1 / l
       if (lw > 0) legendW <- max(legendW, lw + 0.45)
     }
   slot <- (apaPanelIn - 0.9 - legendW) / cols * slotFrac
+  # a plot alone in the picture: its panel as drawn, when narrower than the guess (#101: a legend with a long title
+  # and JASP's margins left Looks or Personality's panel 1.35 in wide, not 2.34, and "Attractive" ran into "Average")
+  if (isTRUE(apaOnePlot) && cols == 1) {
+    drawn <- tryCatch(panelSizeIn(p), error = function(e) NULL)
+    if (is.numeric(drawn) && is.finite(drawn[1]) && drawn[1] > 0) slot <- min(slot, drawn[1] * slotFrac)
+  }
   collide <- function(w, step) length(w) > step && any(head(w, -step) / 2 + tail(w, -step) / 2 + 0.06 > step * slot)
   w <- textWidthIn(labels, pt, family)
   if (!collide(w, 1)) return(list(p = p, wrap = NULL))
@@ -971,6 +977,38 @@ pieLabels <- function(p, family) {
     sc
   })
 }
+# Legend labels decoded in the plot itself (#101). jaspBase's decodeplot lays the plot out with the legend's labels
+# still JASP's encoded names ("JaspColumn_12_Encoded" for "High") and decodes the text only afterwards, so the legend
+# kept the width of the encoded names and squeezed the panel: Looks or Personality's panel was 1.35 in of a 4.06 in
+# picture, and its category labels ran into each other. With the labels decoded first, the legend takes the room
+# its text needs. Nothing else changes: the plot shows the same decoded text.
+decodedLegendLabels <- function(p) {
+  decode <- get0(".decodeColNamesLax", envir = globalenv(), ifnotfound = NULL)
+  if (!is.function(decode) || !inherits(p, "ggplot")) return(p)
+  built <- tryCatch(suppressMessages(suppressWarnings(ggplot2::ggplot_build(p))), error = function(e) NULL)
+  if (is.null(built)) return(p)
+  dec <- function(v) if (is.character(v)) { out <- unname(as.character(decode(v))); names(out) <- names(v); out } else v
+  done <- character()
+  for (a in c("colour", "fill", "shape", "linetype", "alpha", "size")) {
+    if (a %in% done) next
+    trained <- builtScale(built, a)
+    if (!inherits(trained, "ScaleDiscrete")) next
+    brk <- tryCatch(trained$get_breaks(), error = function(e) NULL)
+    if (!is.character(brk) || identical(dec(brk), unname(brk))) next
+    # the plot's own scale, or the default one ggplot would add: never the built one, whose palette is already
+    # worked out for that build (reused, it no longer matched the levels: "Can't subset elements past the end")
+    sc <- p$scales$get_scales(a)
+    sc <- if (!is.null(sc)) sc$clone() else tryCatch(ggplot2:::find_scale(a, factor(brk)), error = function(e) NULL)
+    if (!inherits(sc, "ScaleDiscrete")) next
+    old <- sc$labels
+    sc$labels <- if (is.function(old)) function(x) dec(old(x)) else if (is.character(old)) dec(old) else function(x) dec(as.character(x))
+    p$scales <- ownScales(p$scales)
+    k <- which(vapply(p$scales$scales, function(x) any(sc$aesthetics %in% x$aesthetics), FALSE))
+    if (length(k)) p$scales$scales[[k[1]]] <- sc else p$scales$add(sc)
+    done <- c(done, sc$aesthetics)
+  }
+  p
+}
 apaGgplot <- function(p, changes) {
   # the caller's plot stays as it was: a list of scales and layers of this plot's own (a layer copied as a child, so
   # what is set on it here doesn't reach the original; ggplot objects share both otherwise)
@@ -978,6 +1016,7 @@ apaGgplot <- function(p, changes) {
   p$layers <- lapply(p$layers, copyLayer)
   p <- safeStep(p, "axis labels (minus signs and leading zeros)", changes, apaScales)
   p <- safeStep(p, "text sizes and fonts", changes, apaText)
+  p <- safeStep(p, "legend labels decoded before the layout", changes, decodedLegendLabels)
   built <- tryCatch(suppressMessages(suppressWarnings(ggplot2::ggplot_build(p))), error = function(e) NULL)
   # the APA font on every text element: some of JASP's plots set a family of their own on the tick labels.
   # Elements a plot hides (element_blank) stay hidden. A plot with characters Liberation Sans lacks keeps a font
@@ -1387,6 +1426,7 @@ nameYAxis <- function(p, plotTitle) {
 }
 apaPanelIn <- Inf   # printed width of one panel in a matrix layout, set by figures.R; narrow panels get fewer ticks
 apaFigureIn <- c(NA_real_, NA_real_)   # the printed picture's width and height (inches), set by figures.R
+apaOnePlot <- FALSE   # set by apaPlot while it restyles a plot that fills the picture alone (its panel can be measured)
 # Text in a matrix cell no wider than the cell (8 pt at least), and free to use the cell's empty axis room instead of
 # being cut at the panel's edge ("95% CI: [-0.253, 0.1")
 fitCellText <- function(q, widthIn, family) {
@@ -1516,6 +1556,10 @@ panelSizeIn <- function(p) {
   ok <- tryCatch({ ragg::agg_png(f, width = W, height = H, units = "in", res = 288); TRUE }, error = function(e) FALSE)
   if (!ok) return(NULL)
   on.exit({ grDevices::dev.off(); unlink(f); if (old > 1) grDevices::dev.set(old) }, add = TRUE)
+  # laid out as it will be drawn: jaspBase's decodeplot decodes the axis and legend titles before the layout (when
+  # JASP's engine is here to decode)
+  if (exists(".decodeColNamesLax", envir = globalenv()) && requireNamespace("jaspBase", quietly = TRUE))
+    p <- tryCatch(jaspBase:::decodeplot(p, returnGrob = FALSE), error = function(e) p)
   g <- tryCatch(suppressMessages(suppressWarnings(ggplot2::ggplotGrob(p))), error = function(e) NULL)
   if (is.null(g)) return(NULL)
   k <- which(g$layout$name == "panel")
@@ -1929,6 +1973,8 @@ apaPlot <- function(p) {
   changes <- local({ v <- character(); list(add = function(x) if (!x %in% v) v <<- c(v, x), get = function() v, set = function(x) v <<- x) })
   bounded <- isBoundedPlot(p)
   if (inherits(p, "ggplot")) {
+    apaOnePlot <<- TRUE
+    on.exit(apaOnePlot <<- FALSE, add = TRUE)
     p <- apaGgplot(p, changes)
     p <- safeStep(p, "zeros on bounded values", changes, function(p) areaProbabilityText(fillBreaks(boundedText(p, bounded))))
     p <- safeStep(p, "fewer ticks where their labels would touch", changes, function(p) if (inherits(p$facet, "FacetNull")) crowdedXTicks(p, apaPanelIn, changes) else p)

@@ -155,6 +155,7 @@
 - **Labels that run into each other are flagged.** Labels beside points (the funnel plot's study names in the BCG example) and labels in path and network diagrams (Grand Point Average, Political Democracy, Mental Ability) that touch give the figure a to-do naming them; the picture stays as JASP laid it out.
 - **Plots of analyses that aren't rerun no longer report an error.** `coralline --figures` wrote "the rerun didn't draw this plot" for them; the error is now empty and `why` gives the reason (random parts).
 - **The README screenshots show the current version.** Retaken with the new figure titles from JASP's Data Library examples (Big Five Personality Traits, Heart Rate, Pain Thresholds and Sleep); the two figures shown have nothing left to add, and the other cards show the to-dos they really have.
+- **Plots whose groups are repeated measures levels get their full width.** The legend was laid out with JASP's internal names for the levels, so it took up to half the picture and squeezed the plot; in Looks or Personality the category labels Attractive and Average then ran into each other. The legend now takes the room its labels need, and category labels are fitted to the plot as drawn.
 
 ## 0.3.0 - 2026-11-23
 
