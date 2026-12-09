@@ -754,6 +754,8 @@ check(thousands(c("1990", "2000", "2010")), c("1990", "2000", "2010"), "#53: yea
 check(thousandsExcepted("Frequency (Hz)") && thousandsExcepted("Year") && !thousandsExcepted("Adverts"), TRUE, "#53: excepted titles")
 check(vapply(c("Income per Year", "Days Since the Date of Birth", "Sales (Units per Year)", "Temperature (\u00b0C)", "Pitch (Hz)", "Calendar Year", "Date", "Page"), thousandsExcepted, FALSE, USE.NAMES = FALSE),
   c(FALSE, FALSE, FALSE, TRUE, TRUE, TRUE, TRUE, TRUE), "#53: only titles naming years, dates and APA's other exceptions")
+check(vapply(c("Pages Read", "Years of Education", "Year of Birth", "Page Number", "Temperature (\u00b0F)", "Pages"), thousandsExcepted, FALSE, USE.NAMES = FALSE),
+  c(FALSE, FALSE, TRUE, TRUE, TRUE, FALSE), "#53: page and year counts get commas, page numbers and years don't")
 check(thousands(c("1500", "2000"), untitled = FALSE), c("1,500", "2,000"), "#53: on a titled axis, 1,500 to 2,100 are amounts too")
 ty <- ggplot(data.frame(x = c(0, 2000), y = 1:2), aes(x, y)) + geom_point() + scale_x_continuous(breaks = c(1500, 2000)) + labs(x = "Income per Year")
 check(labelsOf(apaScales(ty), "x"), c("1,500", "2,000"), "#53: Income per Year gets commas")
@@ -773,7 +775,15 @@ spaced <- ggplot(data.frame(x = c(2, 5), y = 1:2), aes(x, y)) + geom_point() + s
 check(length(crowdedXTicks(apaScales(spaced), 1.85)$scales$get_scales("x")$breaks), 7L, "#53: labels well apart (Big Five, 7 on 1.85 in) are kept")
 mx <- thinBreaks(apaScales(big), "x", panelIn = 1.3)
 msx <- mx$scales$get_scales("x")
-check(xLabelsTouch(mx, msx, msx$breaks, list(width = 1.3 - 0.45, range = NULL)), FALSE, "#53: a matrix cell's labels with commas don't touch (\"1,5003,000\")")
+check(xLabelsTouch(mx, msx, msx$breaks, list(width = 1.3 - 0.8, range = NULL)), FALSE, "#53: a matrix cell's labels with commas don't touch (\"1,5003,000\")")
+# G Factor's partial correlation plot: "−20 −10 ... 50" at 10 pt on a 2.2 in panel are about 0.4 em apart: kept
+gf <- ggplot(data.frame(x = c(-23.5, 53.5), y = c(-4, 6)), aes(x, y)) + geom_point() +
+  scale_x_continuous(breaks = seq(-20, 50, 10), expand = c(0, 0)) + scale_y_continuous(breaks = seq(-4, 6, 2)) +
+  labs(x = "Residuals Pitch", y = "Residuals Light") + theme(axis.text = element_text(size = 10 / apaScaleK))
+check(length(crowdedXTicks(apaScales(gf), 2.83)$scales$get_scales("x")$breaks), 8L, "#53: G Factor's 8 labels, 0.4 em apart, are kept")
+# thinned on a single panel: both end ticks stay, so the axis line ends on a label
+log <- character(); ends <- crowdedXTicks(apaScales(big), 1.6, list(add = function(x) log <<- c(log, x)))$scales$get_scales("x")$breaks
+check(c(min(ends), max(ends)), c(0, 2500), "#53: thinned, both ends kept")
 named <- ggplot(data.frame(x = 1:13, y = 1:13), aes(x, y)) + geom_point() + scale_x_continuous(breaks = 1:13, labels = paste0("Predictor", 1:13))
 check(length(crowdedXTicks(named, 1.6)$scales$get_scales("x")$breaks), 13L, "#53: named ticks are never thinned")
 check(length(crowdedXTicks(apaScales(big) + theme(axis.text.x = element_text(angle = 30)), 1.6)$scales$get_scales("x")$breaks), 6L, "#53: angled labels are not thinned")
@@ -790,6 +800,8 @@ bars5 <- ggplot(data.frame(x = letters[1:5], y = 1:5, g = factor(1:5)), aes(x, y
 check(any(grepl("the 5 Cluster groups are told apart by colour alone", plotFacts(apaPlot(bars5))$todos)), TRUE, "#55: bars of 5 groups: a to-do, the title's case kept")
 check(any(grepl("the 5 groups are", plotFacts(apaPlot(bars5 + labs(fill = "group")))$todos)), TRUE, "#55: a title 'group' is not doubled")
 check(any(grepl("the 5 Treatment Groups are", plotFacts(apaPlot(bars5 + labs(fill = "Treatment Group")))$todos)), TRUE, "#55: a title ending in group")
+# figures.json: a figure's changes are an array, also with one change (as figures.R writes them, auto_unbox on)
+check(any(grepl("entry$changes <- I(as.character(entry$changes))", readLines("figures.R"), fixed = TRUE)) && as.character(jsonlite::toJSON(list(changes = I(as.character("one"))), auto_unbox = TRUE)) == '{"changes":["one"]}', TRUE, "figures.json: changes always an array")
 # #60: reference lines drawn as plain line layers in one dashed or dotted style are in the facts
 refl <- ggplot(data.frame(x = 1:3, y = 1:3), aes(x, y)) + geom_line() + geom_line(aes(y = 2), linetype = "dotted") + geom_vline(xintercept = 2, linetype = 2)
 check(plotFacts(refl)$plots[[1]]$dashedLines, c("GeomLine", "GeomVline"), "#60: dashed and dotted line layers")

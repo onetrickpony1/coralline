@@ -98,7 +98,9 @@ thousandsExcepted <- function(title) {
   t <- trimws(title)
   # APA 6.38's exceptions, named by the title: years and dates, page and serial numbers, degrees of freedom,
   # temperatures and acoustic frequencies; a word anywhere else in the title ("Income per Year") is no exception
-  grepl("^(calendar )?(years?|dates?|pages?|page numbers?|serial( numbers?)?|ids?|df|degrees? of freedom|temperature)\\b", t, ignore.case = TRUE, perl = TRUE) ||
+  # (the whole title, with a unit in brackets at most: "Year" and "Year of Birth" are years, "Years of Education" a
+  # count; "Page" numbers pages, "Pages Read" counts them)
+  grepl("^(calendar year|year( of .+)?|date( of .+)?|page( number)?|serial( number)?|id|df|degrees of freedom|temperature)\\s*(\\([^)]*\\))?$", t, ignore.case = TRUE, perl = TRUE) ||
     grepl("\\((hz|khz|hertz|\u00b0\\s*[cf]?|df)\\)\\s*$|\u00b0", t, ignore.case = TRUE, perl = TRUE)
 }
 thousands <- function(l, untitled = TRUE) {
@@ -263,7 +265,8 @@ textWidthIn <- function(v, pt, family = apaFamily) {
   shown <- gsub('italic\\(|bold\\(|paste\\(|\\)$|"|~|\\*', "", v)
   shown <- gsub("\\b(alpha|beta|gamma|delta|theta|rho|tau|mu|sigma|lambda|omega|phi|chi|eta)\\b", "x", shown)
   lines <- strsplit(shown, "\n", fixed = TRUE)
-  w <- tryCatch(systemfonts::string_width(unlist(lines), family = family, size = pt, res = 72) / 72,
+  # (at 720 dpi: string_width gives whole pixels, and at 72 dpi a 10 pt "−20" measured 18 pt instead of 17)
+  w <- tryCatch(systemfonts::string_width(unlist(lines), family = family, size = pt, res = 720) / 720,
     error = function(e) nchar(unlist(lines)) * pt * 0.55 / 72)
   ends <- cumsum(lengths(lines))
   vapply(seq_along(lines), function(i) if (!length(lines[[i]])) 0 else max(w[(ends[i] - length(lines[[i]]) + 1):ends[i]]), 0)
@@ -1439,7 +1442,9 @@ sharedColours <- function(p) {
 # grobs pick up a font the PostScript device lacks, and drawing them later fails with "invalid font type")
 measureDevice <- function(W) {
   f <- tempfile(fileext = ".png")
-  ok <- tryCatch({ ragg::agg_png(f, width = W, height = W, units = "in", res = 72); TRUE }, error = function(e) FALSE)
+  # (288 dpi: at 72, text is measured in whole pixels, a fifth of a 10 pt digit, and a panel came out 0.1 in narrower
+  # than drawn)
+  ok <- tryCatch({ ragg::agg_png(f, width = W, height = W, units = "in", res = 288); TRUE }, error = function(e) FALSE)
   if (!ok) grDevices::pdf(NULL, width = W, height = W)
 }
 # A legend below or above the plot, in one row wider than the picture (MetaAnalysis' risk-of-bias summary cut off its
@@ -1827,7 +1832,7 @@ apaPlot <- function(p) {
       # matrix layouts: little room per panel, so fewer ticks and text in the panels at 9 pt (JASP sizes it for its
       # own, larger panels; "r = .43" and "rho = .46" then overlap)
       if (dataPanels(p) >= 4) {
-        q <- safeStep(q, "fewer ticks and smaller text in a matrix", changes, function(q) thinBreaks(capText(q, 9), changes = changes))
+        q <- safeStep(q, "fewer ticks and smaller text in a matrix", changes, function(q) thinBreaks(capText(q, 9), panelIn = cellIn(i), changes = changes))
         # more room on the right: the last column's end tick label ("800") is centred on the panel's edge
         # (only on panels that draw data: a text-only cell's label fills it, and a margin would cut the label)
         drawsData <- any(!grepl("Text|Label|Blank|RangeFrame", vapply(q$layers, function(l) class(l$geom)[1], "")))
@@ -2115,8 +2120,9 @@ thinBreaks <- function(p, axes = c("x", "y"), panelIn = apaPanelIn, changes = NU
     if (!identical(tr, "identity") || !(inherits(sc$labels, "waiver") || is.function(sc$labels) || is.character(sc$labels) || is.numeric(sc$labels))) next
     # keep JASP's own ticks: both ends (the axis line runs between them) and evenly spaced ones in between
     b <- sc$breaks; n <- length(b)
-    # (a matrix measures every panel alike, the cell less a y axis, so the panels of one column keep the same ticks)
-    geo <- if (a == "x" && is.finite(panelIn)) { if (crowded) xAxisGeometry(p, panelIn) else list(width = max(panelIn - 0.45, 0.3), range = NULL) }
+    # (a matrix measures every panel alike, so the panels of one column keep the same ticks: the cell less room for
+    # a y axis of 5-character labels ("3,000"), the widest the panels of a matrix draw, measured 0.8 in)
+    geo <- if (a == "x" && is.finite(panelIn)) { if (crowded) xAxisGeometry(p, panelIn) else list(width = max(panelIn - 0.8, 0.3), range = NULL) }
     measured <- !is.null(geo)
     # a matrix: more than 5 ticks, or labels that touch ("100200300400")
     if (!crowded && n <= 5 && !(measured && xLabelsTouch(p, sc, b, geo))) next
@@ -2140,10 +2146,11 @@ thinBreaks <- function(p, axes = c("x", "y"), panelIn = apaPanelIn, changes = NU
       keep <- seq(1, n, by = steps[1])
       sc$breaks <- b[keep]; sc$labels <- labelsFor(keep)
     } else if (crowded) {
-      # a single panel's axis stays as long as the data (#53): every k-th tick from the first, the last one left
-      # out when no step lands on it, or the two ends only
-      ks <- Filter(function(k) { kk <- seq(1, n, by = k); length(kk) >= 3 && fits(b[kk], labelsFor(kk)) }, 2:(n - 1))
-      keep <- if (length(ks)) seq(1, n, by = ks[1]) else if (fits(b[c(1, n)], labelsFor(c(1, n)))) c(1, n) else NULL
+      # a single panel's axis stays as long as the data (#53) and keeps both its end ticks, so the axis line ends on
+      # a label: every k-th tick from the first, and the last one (0, 1,000, 2,000, 2,500 or 0, 1,500, 2,500), or the
+      # two ends only
+      ks <- Filter(function(k) { kk <- unique(c(seq(1, n, by = k), n)); length(kk) >= 3 && fits(b[kk], labelsFor(kk)) }, 2:(n - 1))
+      keep <- if (length(ks)) unique(c(seq(1, n, by = ks[1]), n)) else if (fits(b[c(1, n)], labelsFor(c(1, n)))) c(1, n) else NULL
       if (is.null(keep)) next
       sc$breaks <- b[keep]; sc$labels <- labelsFor(keep)
     } else {
