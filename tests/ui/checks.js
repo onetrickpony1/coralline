@@ -223,7 +223,8 @@
 		// the redraw's to-dos about the picture (facts.todos) flash their reminder above it; dashed lines get a note to-do
 		var wideHeading = "shorten the panel heading “Posttreatment” or make the figure wider: at 8 pt it is wider than its panel";
 		var pictured = drawn("Means");
-		pictured.facts = { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomVline"], dashedLines: ["GeomVline"], x: "Group", y: "Score" }], todos: [wideHeading] };
+		var smallPowers = "the exponents of the powers of ten in the plot print at about 7 pt, under 8 pt: give the values in the text or the note";
+		pictured.facts = { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomVline"], dashedLines: ["GeomVline"], x: "Group", y: "Score" }], todos: [wideHeading, smallPowers] };
 		app.showFigures({ figures: [pictured], options: [{}] });
 		var pic = app.state.figureItems[0];
 		if (pic) {
@@ -240,6 +241,13 @@
 				expect(/wider than its panel even at 8 pt/.test(hintOf(pic)) && /delete this reminder/.test(hintOf(pic)), "a picture to-do opens its own help (" + hintOf(pic) + ")");
 				expect(/^\[Shorten the panel heading/.test(flashed(pic)), "a picture to-do flashes its reminder above the picture (" + flashed(pic) + ")");
 			}
+			var powersChip = chipsOf(pic).find(function (b) { return /exponents/.test(b.textContent); });
+			if (powersChip) {
+				powersChip.click();
+				expect(/in your text or in the note/.test(hintOf(pic)), "the small-exponents to-do opens its own help (" + hintOf(pic) + ")");
+			}
+			else
+				expect(false, "the small-exponents to-do has a chip");
 		}
 		else
 			expect(false, "a figure with picture to-dos shown");

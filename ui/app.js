@@ -1252,8 +1252,10 @@
 			p("A panel heading is wider than its panel even at 8 pt, the smallest text APA allows in a figure, so Coralline can't make it fit. Shorten the name in JASP if it is one you chose (a variable or level name), or make the plot wider in JASP by dragging its corner, and save.");
 		else if (/^picture:.*colour alone/.test(kind))
 			p("These groups differ only in colour, and some of the colours are too close to tell apart in a greyscale print or for readers with colour-vision deficiency (APA 7, 7.26). Label each group in the figure, or give the groups patterns, before you hand the figure in.");
+		else if (/^picture:the exponents of the powers of ten/.test(kind))
+			p("The small raised numbers of the powers of ten in the plot (the 44 in 6.22 × 10⁴⁴) print under 8 pt, the smallest text APA allows in a figure. Give these values in your text or in the note instead, for example <i>BF</i><sub>10</sub> = 6.22 × 10<sup>44</sup>.");
 		else if (/^picture:/.test(kind))
-			p("This is about the picture itself, so it can't be fixed in the title or the note. Change the plot in JASP and save, and Coralline redraws it.");
+			p("This is about the picture itself. Change the plot in JASP and save, and Coralline redraws it.");
 		else if (kind === "note:say what the dashed or dotted lines show")
 			p("Say in the note what the dashed or dotted lines mark, in a full sentence, for example <i>The dotted lines mark the estimate and its 95% confidence limits.</i> Only you know what they mean here, so Coralline doesn't guess.");
 		else if (kind === "note:say what the y axis shows")
