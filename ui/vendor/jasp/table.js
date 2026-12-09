@@ -3503,6 +3503,51 @@ function _apaPlotmathText(text) {
 	return out || null;
 }
 
+function _apaFigureAltText(title, facts, variables, figureNumber) {
+	/**
+	 * The picture's alt text (WCAG 1.1.1): the figure's own title, then what the facts say it draws, briefly: the kind
+	 * of plot, the number of panels and the axis titles. "Mean Attractiveness by Alcohol. Bar chart; x: Alcohol, y:
+	 * Mean Attractiveness." Never empty: a figure without a title is named by its number. JASP's own picture (no
+	 * facts) gets its title only, as nothing about it is known for certain.
+	 */
+	let text = (title || "").trim() || i18n("Figure") + " " + figureNumber;
+	text += /[.!?]$/.test(text) ? "" : ".";
+	facts = _apaFigureFacts(facts);
+	if (!facts || facts.plots.length === 0)
+		return text;
+	let geoms = [];
+	for (let plot of facts.plots)
+		geoms = geoms.concat(plot.geoms || []);
+	let has = function (re) { return geoms.some(function (g) { return re.test(g); }); };
+	let kind = has(/Tile|Raster/) ? i18n("Heat map")
+		: has(/Histogram/) ? i18n("Histogram")
+		: has(/Violin/) ? i18n("Violin plot")
+		: has(/Boxplot/) ? i18n("Box plot")
+		: has(/Bar|Col$/) ? i18n("Bar chart")
+		: has(/Density|Area/) && !has(/Point/) ? i18n("Density plot")
+		: has(/Point/) && has(/Errorbar|Pointrange|Linerange|Crossbar/) ? i18n("Point plot with error bars")
+		: has(/Line|Path|Step|Function/) ? i18n("Line chart")
+		: has(/Point/) ? i18n("Scatter plot")
+		: "";
+	let panels = typeof facts.panels === "number" && facts.panels > 1 ? facts.panels : 0;
+	if (panels)
+		kind = (kind || i18n("Plot")) + " " + i18n("in") + " " + panels + " " + i18n("panels");
+	// the first panel's axis titles, written as in the picture and the suggested titles
+	let plot = facts.plots[0];
+	let axis = function (t) {
+		t = typeof t === "string" ? _apaPlotmathText(_apaStripMarkup(t)) : null;
+		return t ? _apaTidyVariableNames(_apaPlain(t), variables || [], apaTitleCase) : null;
+	};
+	let axes = [];
+	let x = axis(plot.x), y = axis(plot.y);
+	if (x)
+		axes.push("x: " + x);
+	if (y)
+		axes.push("y: " + y);
+	let described = [kind, axes.join(", ")].filter(function (part) { return part; }).join("; ");
+	return described ? text + " " + described + "." : text;
+}
+
 function _apaSuggestFigureTitle(facts, info) {
 	/**
 	 * A figure title from what the plot draws: "Heart Rate by Group and Gender" (y by x and the legend), or
@@ -4120,7 +4165,7 @@ function buildAPAFigure(info, figureNumber) {
 	let image = info.image || {};
 	let w = image.widthIn || 5, h = image.heightIn || 3.75;
 	let px = function (inches) { return Math.round(inches * 96); };
-	let img = '<img src="' + _apaAttribute(image.src || "") + '" width="' + px(w) + '" height="' + px(h) + '" style="width: ' + w.toFixed(2) + 'in; height: ' + h.toFixed(2) + 'in;" alt="' + _apaAttribute(title) + '">';
+	let img = '<img src="' + _apaAttribute(image.src || "") + '" width="' + px(w) + '" height="' + px(h) + '" style="width: ' + w.toFixed(2) + 'in; height: ' + h.toFixed(2) + 'in;" alt="' + _apaAttribute(_apaFigureAltText(plainTitle, info.facts, variables, figureNumber)) + '">';
 
 	// Wider than a portrait page's text (6.27 in): the figure keeps its size, so its text stays readable, and a
 	// reminder asks for a landscape page, as for tables. Wider than a landscape page's text (9 in): a reminder

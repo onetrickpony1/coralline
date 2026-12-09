@@ -238,6 +238,12 @@
 		app.showFigures({ figures: [pictured], options: [{}] });
 		var pic = app.state.figureItems[0];
 		if (pic) {
+			// the copy for Word keeps the picture's alt text, which Word shows as its description (#78)
+			var copied = new DOMParser().parseFromString(app.cleanHTML(pic.apa.html, "page"), "text/html").querySelector("img");
+			var shownAlt = pic.card.querySelector(".paper img");
+			var wantAlt = pic.apa.title.replace(/[.!?]$/, "") + ". Scatter plot; x: Group, y: Score.";
+			expect(!!copied && copied.getAttribute("alt") === wantAlt, "the copied figure keeps its alt text: its title and what it draws (" + (copied && copied.getAttribute("alt")) + ")");
+			expect(!!shownAlt && !!shownAlt.getAttribute("alt"), "the figure's picture in the window has an alt text");
 			var pictureChip = chipsOf(pic).find(function (b) { return /panel heading/.test(b.textContent); });
 			var dashedChip = chipsOf(pic).find(function (b) { return /dashed or dotted/.test(b.textContent); });
 			expect(!!pictureChip && !!dashedChip, "a figure has chips for the redraw's to-do and for its dashed lines (" + pic.apa.todo.join("; ") + ")");

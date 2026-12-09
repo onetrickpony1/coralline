@@ -1377,7 +1377,21 @@ function test_buildAPAFigure() {
 	t(note(marginalFig).indexOf("predicted values of exam score,") !== -1, true, "figure: the marginal plot's note writes the dependent variable readably");
 	var quoted = buildAPAFigure({ title: 'Scores "high" & low', plotName: "plot", analysisName: "Descriptives", options: {}, facts: { panels: 1, plots: [] }, variables: [], image: { src: "data:image/png;base64,AAAA\"x", widthIn: 5, heightIn: 3.75 } }, 1);
 	var quotedImg = new DOMParser().parseFromString(quoted.html, "text/html").querySelector("img");
-	t(quotedImg.getAttribute("alt") + " | " + quotedImg.attributes.length + " | " + (quoted.html.indexOf('alt="Scores "') === -1), 'Scores "High" & Low | 5 | true', "figure: quotes in the title can't leave the alt attribute");
+	t(quotedImg.getAttribute("alt") + " | " + quotedImg.attributes.length + " | " + (quoted.html.indexOf('alt="Scores "') === -1), 'Scores "High" & Low. | 5 | true', "figure: quotes in the title can't leave the alt attribute");
+	// alt text: the figure's own title and what the facts say it draws (#78)
+	var altOf = function (fig) { return new DOMParser().parseFromString(fig.html, "text/html").querySelector("img").getAttribute("alt"); };
+	var beer = buildAPAFigure({ title: "", containerTitles: ["Descriptives", "Descriptives Plots"], plotName: "anovaContainer_descriptivesContainer_containerDescriptivesPlots_", analysisName: "Anova", options: {},
+		facts: { panels: 1, plots: [{ geoms: ["GeomBar", "GeomErrorbar"], x: "Alcohol", y: "Mean Attractiveness" }] }, variables: ["Attractiveness", "Alcohol"], image: { src: "data:image/png;base64,AAAA", widthIn: 5, heightIn: 3.75 } }, 2);
+	t(altOf(beer), beer.title + ". Bar chart; x: Alcohol, y: Mean Attractiveness.", "figure alt: the figure's own title, its kind and its axes");
+	t(altOf(beer).indexOf("Descriptives Plots"), -1, "figure alt: not JASP's section names");
+	var untitled = buildAPAFigure({ title: "", containerTitles: [], plotName: "p", analysisName: "Other", options: {}, facts: null, variables: [], image: { src: "data:image/png;base64,AAAA", widthIn: 5, heightIn: 3.75 } }, 4);
+	t(altOf(untitled), "Figure 4.", "figure alt: never empty, a figure without a title is named by its number");
+	var twoPanels = buildAPAFigure({ title: "Distribution of Score", plotName: "p", analysisName: "Descriptives", options: {}, variables: ["Score", "Group"], image: { src: "data:image/png;base64,AAAA", widthIn: 5, heightIn: 3.75 },
+		facts: { panels: 2, plots: [{ geoms: ["GeomHistogram"], x: "Score", y: "Counts" }, { geoms: ["GeomHistogram"], x: "Score", y: "Counts" }] } }, 1);
+	t(altOf(twoPanels), "Distribution of Score. Histogram in 2 panels; x: Score, y: Counts.", "figure alt: the number of panels");
+	var mathAxis = _apaFigureAltText("Prior and Posterior", { panels: 1, plots: [{ geoms: ["GeomLine"], x: "sigma[1]^2 ~ \"Value\"", y: "frac(a, b)" }] }, [], 1);
+	t(mathAxis, "Prior and Posterior. Line chart; x: σ₁² Value.", "figure alt: plotmath axis titles as drawn, ones only R can draw left out");
+	t(_apaFigureAltText("Group Means", { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomErrorbar"], x: "time_of_day", y: null }] }, ["time_of_day"], 1), "Group Means. Point plot with error bars; x: Time of Day.", "figure alt: variable names written readably, a missing axis title left out");
 	t(_apaAttribute("a\"b'c<d&"), "a&quot;b&#39;c&lt;d&amp;", "apa: attribute values escape both quotes");
 	t(_apaPlain('Title<img src="x" onerror="alert(1)">'), "Title", "apa: plain text from HTML without loading or running anything");
 	var two = buildAPAFigure({ title: "Correlation plot", plotName: "matrixPlot", analysisName: "Descriptives", options: { variables: { value: ["sales", "adverts"] } }, facts: { panels: 4, plots: [] }, variables: ["adverts", "sales"] }, 1);
