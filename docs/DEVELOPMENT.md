@@ -88,6 +88,8 @@ CI (`.github/workflows/ci.yml`) runs on every push to `main` and every pull requ
 - shellcheck on `install.sh`, `install.command` and `tools/check-release.sh`, and PSScriptAnalyzer on `install.ps1`;
 - `install.sh` and `install.ps1` install the latest release on a clean runner and uninstall it again, checking that nothing is left and that the Windows user PATH comes back unchanged.
 
+The `figures` job installs JASP 0.99.0 on Windows (the MSI) and macOS (arm64, in /Applications) and checks `coralline --figures` on four files of JASP's Data Library with `tools/check-figures.py` (no errors, at least 75% of the figures trusted); the results are kept as the run's `figures-*` artifacts. It is slow (JASP is 1.3 to 1.6 GB, kept in the Actions cache), so it runs only on pushes to main and from the Actions tab (**Run workflow**). Finding JASP on Windows and macOS (`src-tauri/src/runner.rs`) is also tested on Linux, against unpacked installers when they are in `~/.cache/jasp-installers/x` (or `CORALLINE_TEST_INSTALLERS`): `Windows-0.99.0` and `Windows-0.98.8` (the zips, `7z x`), `msi-0.99.0/ProgramFiles64Folder/JASP` and `mac-0.99.0/JASP-0.99.0.0-macOS-arm64/JASP.app` (`7z x -snld -sns-`).
+
 Not in CI: the R tests (`test-apastyle.R`, `test-engine.R`, `test-readjasp.R`, `test-paths.R`) need JASP's own R from Flathub, which is too heavy for every push, so run them by hand when you change `src-tauri/r/`. The release builds (`--release` for the four targets) only run when a tag is pushed; if one fails, the release stays a draft.
 
 ## Releases

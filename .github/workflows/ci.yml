@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:   # also runs the figures job (JASP on Windows and macOS), which pull requests skip
   workflow_call:   # the Release workflow runs all of this before it releases
 
 # A newer push to the same branch cancels the run it replaces, so the macOS queue only holds the latest commit.
@@ -49,6 +50,12 @@ jobs:
       - name: Clippy (the app)
         if: runner.os == 'Linux' && matrix.rust == 'stable'
         run: cargo clippy --all-targets -- -D warnings
+      # Windows has code of its own (finding JASP, the Job Object, the window's icons): linted there too
+      - name: Clippy on Windows (the reader, the command line and the app)
+        if: runner.os == 'Windows' && matrix.rust == 'stable'
+        run: |
+          cargo clippy --no-default-features --all-targets -- -D warnings
+          cargo clippy --all-targets -- -D warnings
 
   apa:
     name: APA table rules
@@ -76,6 +83,85 @@ jobs:
           HOME="$home" sh install.sh --uninstall
           left=$(find "$home" -path '*coralline*' \( -type f -o -type l \))
           if [ -n "$left" ]; then echo "Left behind: $left"; exit 1; fi
+
+  # Figures with the real JASP on Windows and macOS: installs JASP 0.99.0 as a user would (the MSI on Windows, the
+  # app in /Applications on a Mac), so Coralline finds it the way it does on a user's computer, then reruns a few files
+  # of JASP's own Data Library (two with analyses from two modules) and checks the figures. Slow (JASP is 1.3 to 1.6
+  # GB, kept in the Actions cache), so only on pushes to main and by hand.
+  figures:
+    name: Figures with JASP on ${{ matrix.os }}
+    if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            asset: JASP-0.99.0-Community.msi
+          - os: macos-latest   # arm64
+            asset: JASP-0.99.0.0-MacOS-arm64.dmg
+    env:
+      JASP_TAG: v0.99.0
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          key: figures
+      - name: Build the command line
+        working-directory: src-tauri
+        run: cargo build --release --no-default-features
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/jasp-dl
+          key: jasp-${{ env.JASP_TAG }}-${{ matrix.asset }}
+      - name: Download JASP
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/jasp-dl"
+          [ -f "$RUNNER_TEMP/jasp-dl/${{ matrix.asset }}" ] ||
+            gh release download "$JASP_TAG" -R jasp-stats/jasp-desktop -p '${{ matrix.asset }}' -D "$RUNNER_TEMP/jasp-dl"
+      - name: Install JASP (Windows, the MSI, for all users)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $msi = Join-Path $env:RUNNER_TEMP 'jasp-dl\${{ matrix.asset }}'
+          $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "msiexec ended with $($p.ExitCode)" }
+          "JASP_DATA=$env:ProgramFiles\JASP\resources\Data Sets\Data Library" >> $env:GITHUB_ENV
+      - name: Install JASP (macOS, in /Applications)
+        if: runner.os == 'macOS'
+        run: |
+          mnt="$RUNNER_TEMP/jaspdmg"
+          hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$mnt" "$RUNNER_TEMP/jasp-dl/${{ matrix.asset }}"
+          sudo ditto "$mnt/JASP.app" /Applications/JASP.app
+          hdiutil detach "$mnt"
+          echo "JASP_DATA=/Applications/JASP.app/Contents/Resources/Data Sets/Data Library" >> "$GITHUB_ENV"
+      - name: Redraw the figures of four Data Library files
+        shell: bash
+        run: |
+          bin=src-tauri/target/release/coralline
+          mkdir -p figures-out
+          status=0
+          for f in "22. Miscellaneous/Anscombe's Quartet" "3. ANOVA/Viagra" "19. Survival/Leukemia" "17. Mixed Models/Larks and Owls"; do
+            name=$(basename "$f")
+            start=$(date +%s)
+            "$bin" --figures "$JASP_DATA/$f.jasp" > "figures-out/$name.json" 2> "figures-out/$name.err" || status=1
+            echo "$f: $(( $(date +%s) - start )) s"
+            cat "figures-out/$name.err"
+          done
+          py=python3; [ "$RUNNER_OS" = Windows ] && py=python
+          "$py" tools/check-figures.py figures-out/*.json || status=1
+          exit $status
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: figures-${{ matrix.os }}
+          path: figures-out
+          if-no-files-found: ignore
 
   installer-windows:
     name: Windows installer
