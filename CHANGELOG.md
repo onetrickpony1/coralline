@@ -128,6 +128,13 @@
 - **Copy buttons name what they copy for screen readers**: "Copy APA table: Table 2", "Copy APA figure: Figure 1".
 - A to-do's kind is read from the start of its wording, so a variable whose name has "title" or "heading" in it can't send its chip to the wrong highlight or help.
 - **What changed lists the redraw's changes in plain words**: colours "darkened so they stand out on the white page" or "spaced from dark to light, so they can be told apart in greyscale" instead of contrast ratios, and "panels" instead of "facets".
+- **A figure title no longer repeats its heading.** A plot whose title is the same as the heading above it was titled twice, as in Path Diagram: Path Diagram or Range Chart by Operator: Range Chart by Operator; the title now says it once.
+- **Capital letters that name something keep their case in titles.** Operator A was written Operator a, as if the A were the article; a word written in capitals, such as A or OR (odds ratio), is now left as it is, in tables too.
+- **np, u and c charts keep their statistic's case** in figure and table titles: np Chart, not Np Chart, as p Chart already did.
+- **The process capability probability plot's suggested title is all in title case:** Probability Plot of the Measurements.
+- **Short variable names of one analysis are written alike in figure titles.** When one short name stays as written because only you can write it out (hsm), the analysis's other short lower-case names stay as written too, so a title no longer mixes them: Correlations Among gpa, hsm, hss, hse, satm, and satv instead of Gpa, hsm, hss, Hse, Satm, and Satv.
+- **Meta-analysis figures give the number of studies** in their note, as the tables do: Number of studies = 13, with the number of effects and the total N when they are known.
+- **Circular distribution plots explain their marks:** the note says that the dots are the observed directions, that the dashed bars are a rose diagram of how often the directions fall in each sector, and that the arrow shows the mean direction and the mean resultant length, each only when the plot draws it.
 
 ## 0.3.0 - 2026-11-23
 

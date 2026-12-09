@@ -1119,6 +1119,61 @@ function test_apaPlainFast() {
 	t(_apaCellHtml(twoTexts) === slow(twoTexts) && _apaCellHtml(document.createElement("td")) === "", true, "_apaCellHtml: two text nodes and an empty cell");
 }
 
+// ========== Figure sweep fixes (#81 to #92) ==========
+function test_apaFigureSweep() {
+	_reset();
+	var t = _assertEq;
+	var image = { src: "data:image/png;base64,AAAA", widthIn: 5, heightIn: 3.75 };
+	var noteOf = function (f) { return f.text.split("\n").filter(function (l) { return /^Note\./.test(l); }).join(" "); };
+
+	// #81: a heading that repeats the plot's title is said once
+	var path = buildAPAFigure({ title: "Path Diagram", containerTitles: ["Path Diagram"], plotName: "pathDiagram", analysisName: "SEM", options: {}, variables: [], image: image }, 1);
+	t(path.title, "Path Diagram", "figure titles: a heading repeating the plot's title is left out (#81)");
+	t(path.todo.indexOf("make the title say what the figure shows") !== -1, true, "figure titles: the general title still gets its to-do (#81)");
+	var range = buildAPAFigure({ title: "Range Chart by Operator", containerTitles: ["range chart by operator"], plotName: "rangeChart", analysisName: "msaGaugeRR", options: {}, variables: ["Operator"], image: image }, 1);
+	t(range.title, "Range Chart by Operator", "figure titles: the repeat is found whatever its case (#81)");
+
+	// #82: a lone capital letter is a label, not the article
+	t(apaTitleCase("Operator A"), "Operator A", "apa: a capital letter label keeps its case (#82)");
+	t(apaTitleCase("Odds OR Risk"), "Odds OR Risk", "apa: a minor word written in capitals keeps them (#82)");
+	t(apaTitleCase("analysis of a sample"), "Analysis of a Sample", "apa: the article still goes in lower case (#82)");
+
+	// #83: the whole suggested title in title case
+	t(_apaFigureTitleFromKind({ facts: { panels: 1, plots: [{ geoms: ["GeomLine", "GeomJaspPoint"], x: "", y: "Percent" }] }, plotName: "probabilityContainer_ProbabilityPlot", analysisName: "processCapabilityStudies", containerTitles: [], variables: [] }),
+		"Probability Plot of the Measurements", "figure titles: the fallback words of a suggestion in title case (#83)");
+
+	// #84: an attribute chart's statistic keeps its case
+	t(apaTitleCase("np Chart") + " | " + apaTitleCase("p Chart") + " | " + apaTitleCase("u chart") + " | " + apaTitleCase("c Chart"), "np Chart | p Chart | u Chart | c Chart", "apa: np, p, u and c charts keep the statistic's case (#84)");
+	t(apaTitleCase("np values"), "Np Values", "apa: np only before Chart (#84)");
+
+	// #86: meta-analysis figures give the number of studies
+	var funnel = buildAPAFigure({ title: "Funnel Plot", plotName: "funnelPlot", analysisName: "ClassicalMetaAnalysis", options: {}, variables: [], image: image, dataSampleSize: { meta: { studies: 13 } } }, 1);
+	t(noteOf(funnel).indexOf("Number of studies = 13.") !== -1, true, "figure: a meta-analysis's note gives the number of studies (#86)");
+	var meta3 = buildAPAFigure({ title: "Forest Plot", plotName: "forestPlot", analysisName: "ClassicalMetaAnalysis", options: {}, variables: [], image: image, dataSampleSize: { meta: { studies: 120, effects: 782, total: 52578 } } }, 1);
+	t(noteOf(meta3).indexOf("Number of studies = 120, number of effects = 782, total N = 52,578.") !== -1, true, "figure: studies, effects and total N as in tables (#86)");
+
+	// #88: the circular distribution plot's marks
+	var circ = buildAPAFigure({ title: "July", containerTitles: ["Circular Descriptives Plots", "Wind Direction"], plotName: "Plots_WindDirection_July", analysisName: "CircularStatisticsDescriptives",
+		options: { distributionPlotHistogram: true, distributionPlotMeanVector: true, distributionPlotPointStack: true }, variables: ["WindDirection"], image: image, dataSampleSize: { n: 60 },
+		facts: { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomSegment", "GeomBar"], x: "", y: null, yHidden: true }] } }, 1);
+	var circNote = noteOf(circ);
+	t(/Dots show the observed directions/.test(circNote) && /rose diagram/.test(circNote) && /mean resultant length/.test(circNote), true, "figure: the circular plot's dots, rose diagram and arrow are explained (#88)");
+	var circPlain = buildAPAFigure({ title: "July", plotName: "Plots_WindDirection_July", analysisName: "CircularStatisticsDescriptives", options: {}, variables: ["WindDirection"], image: image,
+		facts: { panels: 1, plots: [{ geoms: ["GeomPoint", "GeomSegment"], x: "", y: null, yHidden: true }] } }, 1);
+	t(/rose diagram|arrow/.test(noteOf(circPlain)), false, "figure: only the marks the options draw are explained (#88)");
+
+	// #89: the short names of one analysis are written alike
+	var college = ["gpa", "hsm", "hss", "hse", "satm", "satv"];
+	t(_apaTidyVariableNames("Correlations Among gpa, hsm, hss, hse, satm, and satv", college, apaTitleCase), "Correlations Among gpa, hsm, hss, hse, satm, and satv", "figure titles: short names stay alike when one is kept (#89)");
+	t(_apaTidyVariableNames("Residuals vs. hse", college, apaTitleCase), "Residuals vs. hse", "figure titles: also in a title naming only one of them (#89)");
+	t(_apaTidyVariableNames("Mean age by group", ["age", "group"], apaTitleCase), "Mean Age by Group", "figure titles: short names are words when none is kept (#89)");
+
+	// #92: the note writes one-sided Bayes factors with subscript signs, whatever the picture's plotmath
+	var zombies = buildAPAFigure({ title: "Prior and Posterior", plotName: "priorposterior", analysisName: "BinomialTestBayesian", options: {}, variables: ["Outcome"], image: image,
+		facts: { panels: 1, plots: [{ geoms: ["GeomLine"], x: "Population proportion", y: "Density", text: ["\"BF[0]['-'] == 7.000\"", "\"BF['-'][0] == 0.143\""] }] } }, 1);
+	t(/BF₀₋ = Bayes factor in favour of the null hypothesis over a negative effect/.test(noteOf(zombies)) && /BF₋₀ = /.test(noteOf(zombies)), true, "figure: one-sided Bayes factors in the note with subscript signs (#92)");
+}
+
 // ========== Run all tests ==========
 // ========== buildAPAFigure ==========
 function test_buildAPAFigure() {
@@ -1691,6 +1746,7 @@ function runAllUtilTests() {
 	test_buildAPAFigure();
 	test_apaFigurePlotmath();
 	test_apaPlainFast();
+	test_apaFigureSweep();
 	test_apaChangeLog();
 	test_apaMixedDf();
 	test_apaGroupsAndNotes();

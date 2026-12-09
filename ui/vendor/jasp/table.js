@@ -1239,8 +1239,10 @@ function apaTitleCase(text) {
 	return words.map(function (word, i) {
 		let previous = i > 0 ? words[i - 1] : "";
 		let afterBreak = i === 0 || /[:\u2013\u2014-]$/.test(previous) || previous === "-";
-		// minor words, also in brackets ("(per cent)")
-		if (!afterBreak && apaTitleMinorWords.indexOf(word.replace(/^[(\[]+/, "").toLowerCase()) !== -1 && /^[(\[]*[A-Za-z]+\.?$/.test(word))
+		// minor words, also in brackets ("(per cent)"); not words written in capitals, which are labels or abbreviations
+		// ("Operator A", "OR" for an odds ratio)
+		if (!afterBreak && apaTitleMinorWords.indexOf(word.replace(/^[(\[]+/, "").toLowerCase()) !== -1 && /^[(\[]*[A-Za-z]+\.?$/.test(word)
+			&& !/^[(\[]*[A-Z]+\.?$/.test(word))
 			return word.toLowerCase();
 		// statistical symbols keep their case: "r: Skill-Practice Correlation", not "R:"; so do other single letters in
 		// brackets, codes such as "(a)"
@@ -1248,6 +1250,9 @@ function apaTitleCase(text) {
 		if (/^[(\[][a-z][)\]][.,:;]*$/.test(word))
 			return word;
 		if (apaItalicSymbols.indexOf(core) !== -1 && core.length <= 2 && core === core.toLowerCase())
+			return word;
+		// the statistic an attribute control chart is named by: "np Chart", "u Chart", "c Chart" (as "p Chart")
+		if (/^(np|p|u|c)$/.test(core) && /^charts?\b/i.test(i + 1 < words.length ? words[i + 1] : ""))
 			return word;
 		// units in brackets: "(ms)", "(mg/L)", "(cm²)"
 		if (/^[(\[]|[)\]][.,:;]*$/.test(word) && core && core.split("/").every(function (part) { return apaUnitSymbols.indexOf(part.replace(/[²³⁻¹^0-9]/g, "")) !== -1; }))
@@ -1552,9 +1557,12 @@ function _apaTidyVariableNames(text, variables, finish, sentence) {
 	let names = (variables || []).filter(function (v) { return typeof v === "string" && v.length >= 2; })
 		.sort(function (a, b) { return b.length - a.length; });
 	let held = [];
+	// names of one analysis are written alike: when one short name stays as written ("hsm"), the other short lower-case
+	// names stay too ("gpa", "satm"), so a title doesn't mix "hsm" with "Gpa"
+	let shortKept = names.some(_apaUnclearName);
 	let render = function (name) {
 		// "drp"; codes with digits ("y1") as titles leave them; a name that is a minor word ("in")
-		if (_apaUnclearName(name) || /^[\p{L}\p{N}]*\p{N}[\p{L}\p{N}]*$/u.test(name) || apaTitleMinorWords.indexOf(name) !== -1)
+		if (_apaUnclearName(name) || (shortKept && /^[a-zà-ÿ]{2,4}$/.test(name)) || /^[\p{L}\p{N}]*\p{N}[\p{L}\p{N}]*$/u.test(name) || apaTitleMinorWords.indexOf(name) !== -1)
 			return name;
 		let tidy = apaTidyLabel(name, !sentence);
 		// a name tidying doesn't split that isn't plain lower-case words ("iPhone", "BMI (kg/m²)") stays as written
@@ -2749,18 +2757,8 @@ function buildAPATable(tableElement, info, tableNumber) {
 		sample = fromData;
 	let count = function (n) { return n >= 1000 ? n.toLocaleString("en") : String(n); };
 	let generalBefore = notes.general.length;
-	if (sample.meta) {
-		// Meta-analyses count studies, not people (APA: "Number of studies = 120, number of effects = 782, total N = 52,578.")
-		let parts = [];
-		if (sample.meta.studies !== undefined)
-			parts.push(i18n("number of studies") + " = " + count(sample.meta.studies));
-		if (sample.meta.effects !== undefined)
-			parts.push(i18n("number of effects") + " = " + count(sample.meta.effects));
-		if (sample.meta.total !== undefined)
-			parts.push(i18n("total") + " <i>N</i> = " + count(sample.meta.total));
-		let text = parts.join(", ");
-		notes.general.unshift(text.charAt(0).toUpperCase() + text.slice(1) + ".");
-	}
+	if (sample.meta)
+		notes.general.unshift(_apaMetaSampleText(sample.meta, count));
 	else if (sample.none)
 		;
 	else if (sample.n !== undefined)
@@ -3223,6 +3221,17 @@ var apaFigureKinds = [
 		note: function (c) {
 			return [i18n("The horizontal lines show the mean difference and the limits of agreement.")].concat(c.has(/Rect/) ? [i18n("Shaded bands show the confidence intervals of these lines.")] : []);
 		} },
+	// jaspCircular's distribution plot: the data as dots on the unit circle, a dashed rose diagram (distributionPlotHistogram)
+	// and the mean resultant vector as an arrow (distributionPlotMeanVector)
+	{	analysis: /^CircularStatisticsDescriptives$/, name: /^Plots_/, explains: "lines",
+		note: function (c) {
+			let sentences = [c.options.distributionPlotPointStack ? i18n("Dots show the observed directions around the circle, stacked where they fall close together.") : i18n("Dots show the observed directions around the circle.")];
+			if (c.options.distributionPlotHistogram && (!c.facts || c.has(/Bar|Histogram/)))
+				sentences.push(i18n("The dashed bars are a rose diagram of how often the directions fall in each of 20 equal sectors; their length grows with the square root of the count."));
+			if (c.options.distributionPlotMeanVector)
+				sentences.push(i18n("The arrow points in the mean direction, and its length shows the mean resultant length."));
+			return sentences;
+		} },
 	{	name: /aoqCurve/i, explains: "lines",
 		note: function (c) { return c.has(/Hline/) ? i18n("The horizontal line marks the average outgoing quality limit.") : []; } },
 	{	name: /capabilityPlot/i, explains: "lines",
@@ -3661,7 +3670,7 @@ function _apaFigureTitleFromKind(info) {
 	if (/^LD/.test(analysis) && /estPDF|estPMF/.test(name))
 		return apaTitleCase(i18n("Observed and fitted distributions"));
 	if (/probabilityContainer|ProbabilityPlot/.test(name) && /processCapability/.test(analysis))
-		return apaTitleCase(i18n("Probability plot of")) + " " + (axisX || i18n("the measurements"));
+		return axisX ? apaTitleCase(i18n("Probability plot of")) + " " + axisX : apaTitleCase(i18n("Probability plot of the measurements"));
 	// control charts without a title of their own: what they chart
 	if (/chart/i.test(name) && !/traffic|report/i.test(name) && !(info.title || "").trim() && axisY && /Charts|msaGauge|msaTestRetest|rareEvent|processCapability/.test(analysis))
 		return apaTitleCase(i18n("Control chart of")) + " " + axisY;
@@ -3821,6 +3830,20 @@ function _apaGroupWord(group, n) {
 	return one ? i18n("group") : i18n("groups");
 }
 
+function _apaMetaSampleText(meta, count) {
+	// Meta-analyses count studies, not people (APA: "Number of studies = 120, number of effects = 782, total N = 52,578."),
+	// in tables and figures alike
+	let parts = [];
+	if (meta.studies !== undefined)
+		parts.push(i18n("number of studies") + " = " + count(meta.studies));
+	if (meta.effects !== undefined)
+		parts.push(i18n("number of effects") + " = " + count(meta.effects));
+	if (meta.total !== undefined)
+		parts.push(i18n("total") + " <i>N</i> = " + count(meta.total));
+	let text = parts.join(", ");
+	return text ? text.charAt(0).toUpperCase() + text.slice(1) + "." : "";
+}
+
 function _apaSampleSizeText(sample, count) {
 	// "N = 48." or, for multilevel data (a mixed model's observations grouped by participant or another factor), both
 	// levels: "N = 130 participants (260 observations).", "N = 40 schools (1,200 observations)." (APA 7, 6.43: summary
@@ -3837,7 +3860,7 @@ function buildAPAFigure(info, figureNumber) {
 	 * text lands at 8 to 14 pt, and a note (APA 7, 7.22 to 7.28).
 	 * @param info	{ title, containerTitles, image: { src, widthIn, heightIn }, options, analysisName, plotName,
 	 *				facts (what the plot draws, from the external tool), variables (the analysis's variable names),
-	 *				dataSampleSize ({ n }, { n, observations, group } or { range }), earlierTitles (the figures before
+	 *				dataSampleSize ({ n }, { n, observations, group }, { meta: { studies, effects, total } } or { range }), earlierTitles (the figures before
 	 *				it: [{ number, title, containers }]), sameTitle (the other figures whose title, built without
 	 *				earlierTitles and sameTitle, is the same as this one's: [{ number, title, containers }]) }
 	 * @param figureNumber	number shown in "Figure N" (figures are numbered apart from tables)
@@ -3852,6 +3875,9 @@ function buildAPAFigure(info, figureNumber) {
 	// Title: JASP's plot title, with the container's when the plot has none or only names a level ("Gender: Male").
 	// Markup from ggtext titles ("*M*<sub>diff</sub>") is dropped: the title is plain italic text.
 	let parts = (info.containerTitles || []).concat(info.title ? [info.title] : []).map(_apaStripMarkup).map(_apaPlain).filter(function (t) { return t.trim() !== ""; });
+	// a heading that only repeats the title under it ("Path Diagram" over "Path Diagram") is said once
+	let same = function (a, b) { return a.trim().toLowerCase() === b.trim().toLowerCase(); };
+	parts = parts.filter(function (t, k) { return k === parts.length - 1 || !same(t, parts[k + 1]); });
 	let variables = info.variables || [];
 	// A plot without a title of its own whose name ends in a label ("Plots_WindDirection_August"): the label tells it
 	// apart from its neighbours, so it joins the title
@@ -3890,6 +3916,7 @@ function buildAPAFigure(info, figureNumber) {
 	let plotName = info.plotName || "";
 	let ownParts = (info.containerTitles || []).map(function (t) { return { text: _apaPlain(_apaStripMarkup(t)).trim(), container: true }; })
 		.concat([{ text: _apaPlain(_apaStripMarkup(info.title || "")).trim(), container: false }]);
+	ownParts = ownParts.filter(function (p, k) { return k === ownParts.length - 1 || ownParts[k + 1].text === "" || !same(p.text, ownParts[k + 1].text); });
 	if (parts.length > 0 && parts[parts.length - 1] === lastName && ownParts.every(function (p) { return p.text !== lastName; }))
 		ownParts.push({ text: lastName, container: false });
 	// each piece: a section name, a name, a level (`of` its variable, when known), or other words
@@ -4123,7 +4150,9 @@ function buildAPAFigure(info, figureNumber) {
 	}
 	let sample = info.dataSampleSize;
 	let count = function (n) { return n >= 1000 ? n.toLocaleString("en") : String(n); };
-	if (sample && sample.n !== undefined)
+	if (sample && sample.meta && _apaMetaSampleText(sample.meta, count))
+		notes.push(_apaMetaSampleText(sample.meta, count));
+	else if (sample && sample.n !== undefined)
 		notes.push(_apaSampleSizeText(sample, count));
 	else if (sample && sample.range)
 		notes.push("<i>N</i>s range from " + count(sample.range.min) + " to " + count(sample.range.max) + " because of missing values.");
