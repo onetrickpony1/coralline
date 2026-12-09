@@ -11,15 +11,13 @@ pub use app::{install_desktop_entry, run};
 /// `coralline --open-bytes=HEX`: a file whose path isn't UTF-8, as the hex of its bytes (Linux)
 pub const OPEN_BYTES: &str = "--open-bytes=";
 
-/// The path in `--open-bytes=HEX`; None when the hex isn't valid or the system has no byte paths
+/// The path in `--open-bytes=HEX` (as given: it may be relative); None when the hex isn't valid (only hex digits,
+/// two per byte, no NUL) or the system has no byte paths
 pub fn from_hex(hex: &str) -> Option<std::path::PathBuf> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStringExt;
-        if hex.is_empty() || !hex.len().is_multiple_of(2) {
-            return None;
-        }
-        let bytes = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect::<Option<Vec<u8>>>()?;
+        let bytes = paths::hex_bytes(hex).filter(|b| !b.is_empty() && !b.contains(&0))?;
         Some(std::path::PathBuf::from(std::ffi::OsString::from_vec(bytes)))
     }
     #[cfg(not(unix))]

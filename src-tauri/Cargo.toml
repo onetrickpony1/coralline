@@ -34,6 +34,9 @@ tauri = { version = "2", features = ["image-png"], optional = true }
 tauri-plugin-dialog = { version = "2", optional = true }
 arboard = { version = "3", default-features = false, features = ["wayland-data-control", "image-data"], optional = true }  # image-data: "Copy picture only" for figures
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"  # O_NONBLOCK: opening a named pipe or a device given as a file must not wait forever
+
 [target.'cfg(windows)'.dependencies]
 # The same version Tauri uses: the taskbar icon (WM_SETICON) and the Start menu shortcut's icon follow the theme
 windows = { version = "0.62", optional = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Com", "Win32_UI_Shell"] }

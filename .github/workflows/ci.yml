@@ -97,6 +97,10 @@ jobs:
           # JASP's own default for .jasp files, which Coralline must leave alone
           New-Item -Path 'HKCU:\Software\Classes\.jasp' -Force | Out-Null
           Set-Item -Path 'HKCU:\Software\Classes\.jasp' -Value 'JASP.File'
+          # Another program's Open With entry for .jasp, which must survive installing and uninstalling
+          New-Item -Path 'HKCU:\Software\Classes\.jasp\OpenWithProgids' | Out-Null
+          New-ItemProperty -Path 'HKCU:\Software\Classes\.jasp\OpenWithProgids' -Name 'OtherApp.jasp' -Value '' -PropertyType String | Out-Null
+          $others = { if ((Get-Item 'HKCU:\Software\Classes\.jasp\OpenWithProgids').GetValueNames() -notcontains 'OtherApp.jasp') { throw "another program's Open With entry for .jasp is gone ($args)" } }
           Get-Content install.ps1 -Raw | Invoke-Expression
           $dir = Join-Path $env:LOCALAPPDATA 'Programs\coralline'
           foreach ($file in "$dir\coralline.exe", "$dir\uninstall.ps1", (Join-Path ([Environment]::GetFolderPath('Programs')) 'Coralline.lnk'), 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline') {
@@ -108,11 +112,20 @@ jobs:
           if (-not (Test-Path 'HKCU:\Software\Classes\Coralline.jasp\shell\open\command')) { throw 'no Open With command for .jasp' }
           if ((Get-Item 'HKCU:\Software\Classes\.jasp\OpenWithProgids').GetValueNames() -notcontains 'Coralline.jasp') { throw 'Coralline is not in Open With for .jasp' }
           if ((Get-Item 'HKCU:\Software\Classes\.jasp').GetValue('') -ne 'JASP.File') { throw 'the default app for .jasp changed' }
+          & $others 'after installing'
           & ([scriptblock]::Create((Get-Content install.ps1 -Raw))) -Uninstall
           foreach ($file in $dir, (Join-Path $env:LOCALAPPDATA 'coralline'), 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline', 'HKCU:\Software\Classes\Coralline.jasp', 'HKCU:\Software\Classes\Applications\coralline.exe') {
             if (Test-Path $file) { throw "left after uninstall: $file" }
           }
           if ((Get-Item 'HKCU:\Software\Classes\.jasp\OpenWithProgids').GetValueNames() -contains 'Coralline.jasp') { throw 'Coralline is still in Open With for .jasp' }
           if ((Get-Item 'HKCU:\Software\Classes\.jasp').GetValue('') -ne 'JASP.File') { throw 'the default app for .jasp changed' }
+          & $others 'after uninstalling'
+          # Without any .jasp keys: install, update (install again), uninstall leaves no .jasp key behind
+          Remove-Item -Path 'HKCU:\Software\Classes\.jasp' -Recurse -Force
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          Get-Content install.ps1 -Raw | Invoke-Expression
+          if ((Get-Item 'HKCU:\Software\Classes\.jasp\OpenWithProgids').GetValueNames() -notcontains 'Coralline.jasp') { throw 'Coralline is not in Open With for .jasp' }
+          & ([scriptblock]::Create((Get-Content install.ps1 -Raw))) -Uninstall
+          if (Test-Path 'HKCU:\Software\Classes\.jasp') { throw 'the .jasp key the installer made is left after uninstall' }
           $after = (Get-Item HKCU:\Environment).GetValue('Path', '', 'DoNotExpandEnvironmentNames')
           if ($after -ne $before) { throw "the user PATH changed: '$before' became '$after'" }

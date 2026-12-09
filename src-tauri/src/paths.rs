@@ -6,9 +6,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 /// A file name that isn't UTF-8 (possible on Linux, and on Windows with a lone surrogate) can't go to the page and
-/// back as text. The page gets a readable version (bad bytes as U+FFFD), and the commands map that text back to the
-/// real path. The map is also kept in a small file (`page-names.json` in the cache folder, the last 50 names), so
-/// such a file still opens from the recent files after a restart.
+/// back as text. The page gets a readable version (bad bytes as U+FFFD) with the file's own id after it (`MARK`, a
+/// hash of the real name, which the page leaves out when it shows the name), and the commands map that text back to
+/// the real path. Names that are UTF-8 but have a U+FFFD in them get an id too, so every text with a U+FFFD is one
+/// of these and every other text is the path itself: two files never share a text. The map is also kept in a small
+/// file (`page-names.json` in the cache folder) for the files in the recent list, so such a file still opens from
+/// there after a restart.
 pub struct PageNames {
     names: Mutex<HashMap<String, PathBuf>>,
     file: Option<PathBuf>,
@@ -20,8 +23,11 @@ impl Default for PageNames {
     }
 }
 
-/// The most names kept in the file
+/// The most names kept in the file (the page also tells which ones its recent list still has: `keep_only`)
 const KEPT_NAMES: usize = 50;
+
+/// Starts the id after the readable name: a word joiner (invisible) and `[`, then 16 hex digits and `]`
+pub const MARK: &str = "\u{2060}[";
 
 impl PageNames {
     /// Names kept in `file` (none: only while the app runs)
@@ -31,37 +37,68 @@ impl PageNames {
 
     /// The path as text for the page
     pub fn to_page(&self, path: &Path) -> String {
-        if let Some(text) = path.to_str() {
-            return text.to_string();
-        }
-        let text = path.to_string_lossy().into_owned();
+        let Some(text) = page_text(path) else {
+            return path.to_string_lossy().into_owned();
+        };
         if let Ok(mut names) = self.names.lock() {
             names.insert(text.clone(), path.to_path_buf());
         }
         if let (Some(file), Some(encoded)) = (&self.file, encode(path)) {
             let mut kept: Vec<(String, String)> = read_kept(file).into_iter().filter(|(t, _)| *t != text).collect();
             kept.push((text.clone(), encoded));
-            let from = kept.len().saturating_sub(KEPT_NAMES);
-            if let Ok(json) = serde_json::to_string(&kept[from..]) {
-                let _ = std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
-                let _ = std::fs::write(file, json);
-            }
+            write_kept(file, &kept);
         }
         text
     }
 
-    /// The real path for text the page sends
-    pub fn real_path(&self, text: &str) -> PathBuf {
+    /// The real path for text the page sends. A text with a U+FFFD that isn't known (any more) is refused: it can't
+    /// be the path itself.
+    pub fn real_path(&self, text: &str) -> Result<PathBuf, String> {
+        if !text.contains('\u{fffd}') {
+            return Ok(PathBuf::from(text));
+        }
         if let Some(path) = self.names.lock().ok().and_then(|names| names.get(text).cloned()) {
-            return path;
+            return Ok(path);
         }
         // a name shown before a restart
-        if text.contains('\u{fffd}') {
-            if let Some(path) = self.file.as_deref().and_then(|f| read_kept(f).into_iter().rev().find(|(t, _)| t == text)).and_then(|(_, e)| decode(&e)) {
-                return path;
-            }
+        self.file
+            .as_deref()
+            .and_then(|f| read_kept(f).into_iter().find(|(t, _)| t == text))
+            .and_then(|(_, e)| decode(&e))
+            .filter(|path| page_text(path).as_deref() == Some(text))
+            .ok_or_else(|| "Coralline doesn't know this file's name any more (it has characters that need a special look-up). Open it again from its folder.".to_string())
+    }
+
+    /// Keeps in the file only the names the page still has (its recent files and the open file)
+    pub fn keep_only(&self, texts: &[String]) {
+        let Some(file) = &self.file else { return };
+        let kept = read_kept(file);
+        let left: Vec<(String, String)> = kept.iter().filter(|(t, _)| texts.contains(t)).cloned().collect();
+        if left.len() != kept.len() {
+            write_kept(file, &left);
         }
-        PathBuf::from(text)
+    }
+}
+
+/// The page text of a path that needs an id (not UTF-8, or UTF-8 with a U+FFFD), or None for one that is its text
+fn page_text(path: &Path) -> Option<String> {
+    if path.to_str().is_some_and(|t| !t.contains('\u{fffd}')) {
+        return None;
+    }
+    let id = encode(path).map(|hex| fnv1a(hex.as_bytes())).unwrap_or(0);
+    Some(format!("{}{MARK}{id:016x}]", path.to_string_lossy()))
+}
+
+/// 64-bit FNV-1a: an id that stays the same across runs and versions
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h: u64, b| (h ^ u64::from(*b)).wrapping_mul(0x0000_0100_0000_01b3))
+}
+
+fn write_kept(file: &Path, kept: &[(String, String)]) {
+    let from = kept.len().saturating_sub(KEPT_NAMES);
+    if let Ok(json) = serde_json::to_string(&kept[from..]) {
+        let _ = std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")));
+        let _ = std::fs::write(file, json);
     }
 }
 
@@ -93,17 +130,29 @@ fn encode(path: &Path) -> Option<String> {
     }
 }
 
+/// Bytes from hex digits (two per byte); None for anything else, `+` and `-` included (which `from_str_radix` takes)
+pub fn hex_bytes(hex: &str) -> Option<Vec<u8>> {
+    if !hex.bytes().all(|b| b.is_ascii_hexdigit()) || !hex.len().is_multiple_of(2) {
+        return None;
+    }
+    let digit = |b: u8| (b as char).to_digit(16).map(|d| d as u8);
+    hex.as_bytes().chunks(2).map(|c| Some(digit(c[0])? * 16 + digit(c[1])?)).collect()
+}
+
 fn decode(hex: &str) -> Option<PathBuf> {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStringExt;
-        let bytes = (0..hex.len()).step_by(2).map(|i| hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok())).collect::<Option<Vec<u8>>>()?;
-        Some(PathBuf::from(std::ffi::OsString::from_vec(bytes)))
+        Some(PathBuf::from(std::ffi::OsString::from_vec(hex_bytes(hex)?)))
     }
     #[cfg(windows)]
     {
         use std::os::windows::ffi::OsStringExt;
-        let units = (0..hex.len()).step_by(4).map(|i| hex.get(i..i + 4).and_then(|h| u16::from_str_radix(h, 16).ok())).collect::<Option<Vec<u16>>>()?;
+        let bytes = hex_bytes(hex)?;
+        if !bytes.len().is_multiple_of(2) {
+            return None;
+        }
+        let units: Vec<u16> = bytes.chunks(2).map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
         Some(PathBuf::from(std::ffi::OsString::from_wide(&units)))
     }
     #[cfg(not(any(unix, windows)))]
@@ -111,6 +160,12 @@ fn decode(hex: &str) -> Option<PathBuf> {
         let _ = hex;
         None
     }
+}
+
+/// An XDG base folder from its variable (XDG_DATA_HOME, XDG_CACHE_HOME): None when it is unset, empty or relative,
+/// which the XDG Base Directory Specification says to ignore
+pub fn xdg_dir(variable: &str) -> Option<PathBuf> {
+    std::env::var_os(variable).map(PathBuf::from).filter(|dir| dir.is_absolute())
 }
 
 /// The program the launcher should start. When an update has replaced the program file while it runs (install.sh
@@ -131,7 +186,8 @@ pub fn launcher_program(exe: &Path) -> Option<String> {
 
 /// The Exec line's command for a program and the file argument, escaped as the Desktop Entry Specification asks:
 /// the path in double quotes with `"`, `` ` ``, `$` and `\` escaped by a backslash and `%` doubled, then the
-/// string escapes of every value (a literal backslash ends up as four). A path with a `%` is started through `env`.
+/// string escapes of every value (a literal backslash ends up as four). A path with a `%` can't be used: see
+/// `launcher_script`.
 pub fn exec_value(program: &str) -> String {
     let mut quoted = String::from("\"");
     for c in program.chars() {
@@ -145,10 +201,22 @@ pub fn exec_value(program: &str) -> String {
         }
     }
     quoted.push('"');
-    // GLib (GNOME, gio) checks that the program exists before it turns %% back into %, so it refuses the entry when
-    // the path has a %; through env the first word is a program it finds
-    let env = if program.contains('%') { "env " } else { "" };
-    format!("{env}{} %f", entry_string(&quoted))
+    format!("{} %f", entry_string(&quoted))
+}
+
+/// Whether the program has to be started through `launcher_script`: GLib (GNOME, gio) looks for the Exec line's
+/// program before it turns `%%` back into `%`, so it refuses an entry whose program path has a `%` in it. (Starting
+/// it through `env` instead would read a path that also has a `=` as a variable, and run the opened file.)
+pub fn needs_launcher_script(program: &str) -> bool {
+    program.contains('%')
+}
+
+/// A shell script that starts the program with the launcher's arguments, for a program path the Exec line can't hold
+pub fn launcher_script(program: &str) -> String {
+    format!(
+        "#!/bin/sh\n# Starts Coralline for its launcher entry: the program's folder has a name the entry can't hold\nexec '{}' \"$@\"\n",
+        program.replace('\'', "'\\''")
+    )
 }
 
 /// A desktop entry string value: backslash, newline, tab and carriage return escaped
@@ -168,7 +236,8 @@ pub fn entry_string(text: &str) -> String {
 
 /// The value of an existing entry's Exec line, kept when the program's own path can't be used
 pub fn existing_exec(entry: &str) -> Option<String> {
-    entry.lines().find_map(|line| line.strip_prefix("Exec=")).map(str::to_string).filter(|v| !v.trim().is_empty())
+    // (not one that starts the program through env, which earlier builds wrote and which can run the opened file)
+    entry.lines().find_map(|line| line.strip_prefix("Exec=")).map(str::to_string).filter(|v| !v.trim().is_empty() && !v.starts_with("env "))
 }
 
 #[cfg(test)]
@@ -179,7 +248,8 @@ mod tests {
     fn exec_lines_are_escaped() {
         assert_eq!(exec_value("/home/me/.local/share/coralline/coralline"), r#""/home/me/.local/share/coralline/coralline" %f"#);
         assert_eq!(exec_value("/home/my apps/coralline"), r#""/home/my apps/coralline" %f"#);
-        assert_eq!(exec_value(r#"/a/100% "b" $c `d`/coralline"#), r#"env "/a/100%% \\"b\\" \\$c \\`d\\`/coralline" %f"#);
+        assert_eq!(exec_value(r#"/a/100% "b" $c `d`/coralline"#), r#""/a/100%% \\"b\\" \\$c \\`d\\`/coralline" %f"#);
+        assert!(needs_launcher_script("/x/a=b%/coralline") && !needs_launcher_script("/x/a=b/coralline"));
         assert_eq!(exec_value(r"/a\b/coralline"), r#""/a\\\\b/coralline" %f"#);
     }
 
@@ -196,6 +266,7 @@ mod tests {
         assert_eq!(launcher_program(&exe), None);
         assert_eq!(existing_exec("[Desktop Entry]\nExec=\"/x/coralline\" %f\nIcon=a\n").as_deref(), Some("\"/x/coralline\" %f"));
         assert_eq!(existing_exec("[Desktop Entry]\nIcon=a\n"), None);
+        assert_eq!(existing_exec("[Desktop Entry]\nExec=env \"/x/a=b%%/coralline\" %f\n"), None);
     }
 
     #[cfg(unix)]
@@ -207,20 +278,65 @@ mod tests {
         let names = PageNames::kept_in(Some(kept.clone()));
         let odd = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/caf\xe9.jasp"));
         let text = names.to_page(odd);
-        assert_eq!(text, "/tmp/caf\u{fffd}.jasp");
-        assert_eq!(names.real_path(&text), odd);
-        assert_eq!(names.real_path("/tmp/plain.jasp"), PathBuf::from("/tmp/plain.jasp"));
+        assert!(text.starts_with("/tmp/caf\u{fffd}.jasp\u{2060}["), "{text}");
+        assert_eq!(text, names.to_page(odd), "the same file always gets the same text");
+        assert_eq!(names.real_path(&text).unwrap(), odd);
+        assert_eq!(names.real_path("/tmp/plain.jasp").unwrap(), PathBuf::from("/tmp/plain.jasp"));
         assert_eq!(names.to_page(Path::new("/tmp/plain.jasp")), "/tmp/plain.jasp");
-        // after a restart (a new map), from the kept file; a newer file with the same text wins
-        assert_eq!(PageNames::kept_in(Some(kept.clone())).real_path(&text), odd);
+        // after a restart (a new map), from the kept file
+        assert_eq!(PageNames::kept_in(Some(kept.clone())).real_path(&text).unwrap(), odd);
+        // names that differ only in bytes that aren't UTF-8 get texts of their own
         let other = Path::new(std::ffi::OsStr::from_bytes(b"/tmp/caf\xe8.jasp"));
-        names.to_page(other);
-        assert_eq!(PageNames::kept_in(Some(kept.clone())).real_path(&text), other);
+        let other_text = names.to_page(other);
+        assert_ne!(other_text, text);
+        let restarted = PageNames::kept_in(Some(kept.clone()));
+        assert_eq!(restarted.real_path(&text).unwrap(), odd);
+        assert_eq!(restarted.real_path(&other_text).unwrap(), other);
+        // a real UTF-8 name with a U+FFFD in it: its own text too, never the other file's
+        let replaced = Path::new("/tmp/caf\u{fffd}.jasp");
+        let replaced_text = names.to_page(replaced);
+        assert!(replaced_text != text && replaced_text != other_text);
+        assert_eq!(names.real_path(&replaced_text).unwrap(), replaced);
+        // the bare readable text (no id) is nobody's: refused, not opened as some file
+        assert!(names.real_path("/tmp/caf\u{fffd}.jasp").is_err());
+        assert!(restarted.real_path(&format!("/tmp/caf\u{fffd}.jasp{MARK}0000000000000000]")).is_err());
+        // only the names the page still has stay in the file
+        names.keep_only(&[other_text.clone(), "/tmp/plain.jasp".into()]);
+        let restarted = PageNames::kept_in(Some(kept.clone()));
+        assert!(restarted.real_path(&text).is_err(), "gone from the recent files, gone from the file");
+        assert_eq!(restarted.real_path(&other_text).unwrap(), other);
         for i in 0..60u8 {
             names.to_page(Path::new(std::ffi::OsStr::from_bytes(&[b'/', 0xff, i])));
         }
         assert_eq!(read_kept(&kept).len(), KEPT_NAMES);
         std::fs::write(&kept, b"damaged").unwrap();
-        assert_eq!(PageNames::kept_in(Some(kept)).real_path(&text), PathBuf::from(&text), "a damaged file is ignored");
+        assert!(PageNames::kept_in(Some(kept)).real_path(&other_text).is_err(), "a damaged file is ignored");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_launcher_script_starts_the_program_with_its_arguments() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join(r#"a=b% 'q' $x "y" `z` \w"#);
+        std::fs::create_dir(&folder).unwrap();
+        let program = folder.join("coralline");
+        let out = dir.path().join("args");
+        std::fs::write(&program, format!("#!/bin/sh\nprintf '%s|' \"$0\" \"$@\" > '{}'\n", out.display())).unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let script = dir.path().join("launch");
+        std::fs::write(&script, launcher_script(program.to_str().unwrap())).unwrap();
+        let status = std::process::Command::new("sh").arg(&script).arg("x=1 y.jasp").status().unwrap();
+        assert!(status.success());
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), format!("{}|x=1 y.jasp|", program.display()));
+    }
+
+    #[test]
+    fn hex_is_only_hex() {
+        assert_eq!(hex_bytes("2f61"), Some(vec![0x2f, 0x61]));
+        assert_eq!(hex_bytes("2F61"), Some(vec![0x2f, 0x61]));
+        for bad in ["+f", "-1", "2f6", " 2f", "2f\n", "zz", "\u{0663}\u{0663}"] {
+            assert_eq!(hex_bytes(bad), None, "{bad:?}");
+        }
     }
 }

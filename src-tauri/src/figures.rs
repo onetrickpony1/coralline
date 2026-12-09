@@ -384,7 +384,7 @@ fn skipped_analyses(jasp: &Path) -> Vec<usize> {
 
 /// The file's analyses.json, or null
 fn saved_analyses(jasp: &Path) -> serde_json::Value {
-    std::fs::File::open(jasp)
+    crate::jasp::open_file(jasp)
         .ok()
         .and_then(|f| zip::ZipArchive::new(f).ok())
         .and_then(|mut a| crate::jasp::read_entry(&mut a, "analyses.json").ok().flatten())
@@ -568,7 +568,7 @@ fn same_tables_except(saved: &serde_json::Value, rerun: &serde_json::Value, skip
 /// the same scale as the redrawn ones): used when the rerun can't be trusted. A plot the file has but the rerun
 /// didn't draw (the analysis failed, or drew a different set) is added with only JASP's picture, so no plot is lost.
 fn add_originals(jasp: &Path, figures: &mut serde_json::Value) {
-    let Ok(file) = std::fs::File::open(jasp) else { return };
+    let Ok(file) = crate::jasp::open_file(jasp) else { return };
     let Ok(mut archive) = zip::ZipArchive::new(file) else { return };
     let analyses: serde_json::Value = match crate::jasp::read_entry(&mut archive, "analyses.json") {
         Ok(Some(bytes)) => crate::jasp::parse_results(&bytes).unwrap_or_default(),

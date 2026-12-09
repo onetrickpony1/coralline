@@ -466,8 +466,9 @@ impl Strip {
 /// libarchive, which takes a tar, gzip or bzip2 stream it finds at the start of a file over the zip around it. The
 /// fresh zip starts with a fixed entry of Coralline's own, so its first bytes can't be read as anything else.
 pub fn rewrite(from: &Path, to: &Path) -> Result<(), Error> {
+    let input = open_file(from)?;
     let out = std::fs::File::create(to)?;
-    rewrite_within(std::fs::File::open(from)?, LIMITS, out)
+    rewrite_within(input, LIMITS, out)
 }
 
 fn rewrite_within<R: Read + Seek, W: std::io::Write + Seek>(reader: R, limits: Limits, out: W) -> Result<(), Error> {
@@ -549,9 +550,7 @@ fn open_archive<R: Read + Seek>(mut reader: R) -> Result<zip::ZipArchive<R>, Err
 /// which is memory)
 pub fn cache_dir() -> std::path::PathBuf {
     use std::path::PathBuf;
-    let base = std::env::var_os("XDG_CACHE_HOME")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
+    let base = crate::paths::xdg_dir("XDG_CACHE_HOME")
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from))
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .unwrap_or_else(std::env::temp_dir);
@@ -584,7 +583,31 @@ pub struct JaspFile {
 }
 
 pub fn read_path(path: &Path) -> Result<JaspFile, Error> {
-    read(std::fs::File::open(path)?)
+    read(open_file(path)?)
+}
+
+/// Opens a file to read, only when it is a regular file. A named pipe, a terminal or another device would make the
+/// open (or the reads) wait forever: on Unix the open doesn't wait (`O_NONBLOCK`, which reading a regular file
+/// ignores), and what was opened is then checked, so a link or a file swapped in after a check can't get past it.
+pub fn open_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let not_regular = || std::io::Error::new(std::io::ErrorKind::InvalidInput, "it isn't a file (a folder, named pipe or device)");
+    #[cfg(unix)]
+    let file = {
+        use std::os::unix::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOCTTY).open(path)?
+    };
+    #[cfg(not(unix))]
+    let file = {
+        // Windows: named pipes and devices have their own paths (\\.\pipe\..., \\.\COM1), which aren't files
+        if !std::fs::metadata(path)?.is_file() {
+            return Err(not_regular());
+        }
+        std::fs::File::open(path)?
+    };
+    if !file.metadata()?.is_file() {
+        return Err(not_regular());
+    }
+    Ok(file)
 }
 
 pub fn read<R: Read + Seek>(reader: R) -> Result<JaspFile, Error> {
@@ -724,6 +747,34 @@ fn collect(container: &Map<String, Value>, meta: Option<&Vec<Value>>, out: &mut 
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_regular_files_are_opened() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = super::read_path(dir.path()).unwrap_err().to_string();
+        assert!(folder.contains("isn't a file"), "{folder}");
+        #[cfg(unix)]
+        {
+            // a named pipe with no writer: opening it the usual way would wait forever
+            let pipe = dir.path().join("pipe.jasp");
+            let name = std::ffi::CString::new(pipe.to_str().unwrap()).unwrap();
+            assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+            let (send, receive) = std::sync::mpsc::channel();
+            let p = pipe.clone();
+            std::thread::spawn(move || {
+                let _ = send.send(super::read_path(&p).map(|_| ()).map_err(|e| e.to_string()));
+            });
+            let got = receive.recv_timeout(std::time::Duration::from_secs(5)).expect("reading a named pipe returned at once");
+            assert!(got.unwrap_err().contains("isn't a file"));
+            let out = dir.path().join("out.jasp");
+            assert!(super::rewrite(&pipe, &out).is_err());
+            assert!(!out.exists(), "nothing is written for a file that can't be read");
+            // a link to the pipe is the pipe
+            let link = dir.path().join("link.jasp");
+            std::os::unix::fs::symlink(&pipe, &link).unwrap();
+            assert!(super::open_file(&link).is_err());
+        }
+    }
+
     use super::*;
     use serde_json::json;
     use std::io::{Cursor, Write};

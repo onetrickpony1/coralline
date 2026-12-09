@@ -72,11 +72,22 @@ function Remove-Coralline {
 		}
 	}
 	Update-UserPath -remove $folder
-	Remove-Item -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline' -Recurse -Force -ErrorAction SilentlyContinue
-	# Open With for .jasp files: only Coralline's own keys and value, JASP's stay
+	$entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline'
+	# The shared .jasp keys the installer had to create (recorded in the uninstall entry), read before it goes
+	$created = @((Get-ItemProperty -LiteralPath $entry -Name 'CorallineCreatedKeys' -ErrorAction SilentlyContinue).CorallineCreatedKeys -split ';' | Where-Object { $_ })
+	Remove-Item -Path $entry -Recurse -Force -ErrorAction SilentlyContinue
+	# Open With for .jasp files: only Coralline's own keys and value, JASP's and other programs' stay
 	Remove-Item -Path 'HKCU:\Software\Classes\Coralline.jasp' -Recurse -Force -ErrorAction SilentlyContinue
 	Remove-Item -Path 'HKCU:\Software\Classes\Applications\coralline.exe' -Recurse -Force -ErrorAction SilentlyContinue
 	Remove-ItemProperty -Path 'HKCU:\Software\Classes\.jasp\OpenWithProgids' -Name 'Coralline.jasp' -Force -ErrorAction SilentlyContinue
+	# A shared key goes only when the installer created it and nothing else is in it now
+	foreach ($key in '.jasp\OpenWithProgids', '.jasp') {
+		$path = "HKCU:\Software\Classes\$key"
+		if ($created -contains $key -and (Test-Path -LiteralPath $path)) {
+			$item = Get-Item -LiteralPath $path
+			if ($item.ValueCount -eq 0 -and $item.SubKeyCount -eq 0) { Remove-Item -LiteralPath $path -Force }
+		}
+	}
 	Write-Host 'Coralline is uninstalled.'
 }
 
@@ -168,8 +179,18 @@ New-ItemProperty -Path "$classes\Coralline.jasp" -Name 'FriendlyTypeName' -Value
 New-Item -Path "$classes\Coralline.jasp\DefaultIcon" -Force | Out-Null
 Set-Item -Path "$classes\Coralline.jasp\DefaultIcon" -Value "`"$exe`",0"
 Set-Item -Path "$classes\Coralline.jasp\shell\open\command" -Value $open
-New-Item -Path "$classes\.jasp\OpenWithProgids" -Force | Out-Null
-New-ItemProperty -Path "$classes\.jasp\OpenWithProgids" -Name 'Coralline.jasp' -Value '' -PropertyType String -Force | Out-Null
+# .jasp and .jasp\OpenWithProgids are shared with JASP and other programs: made only when missing (New-Item -Force
+# would delete an existing key with every value in it), and remembered, so uninstalling removes only those, and only
+# when they are empty again. Coralline's own keys above and below are simply rewritten.
+$entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline'
+$created = @((Get-ItemProperty -LiteralPath $entry -Name 'CorallineCreatedKeys' -ErrorAction SilentlyContinue).CorallineCreatedKeys -split ';' | Where-Object { $_ })
+foreach ($key in '.jasp', '.jasp\OpenWithProgids') {
+	if (-not (Test-Path -LiteralPath "$classes\$key")) {
+		New-Item -Path "$classes\$key" | Out-Null
+		if ($created -notcontains $key) { $created += $key }
+	}
+}
+New-ItemProperty -LiteralPath "$classes\.jasp\OpenWithProgids" -Name 'Coralline.jasp' -Value '' -PropertyType String -Force | Out-Null
 New-Item -Path "$classes\Applications\coralline.exe\shell\open\command" -Force | Out-Null
 New-ItemProperty -Path "$classes\Applications\coralline.exe" -Name 'FriendlyAppName' -Value 'Coralline' -PropertyType String -Force | Out-Null
 Set-Item -Path "$classes\Applications\coralline.exe\shell\open\command" -Value $open
@@ -180,7 +201,6 @@ New-ItemProperty -Path "$classes\Applications\coralline.exe\SupportedTypes" -Nam
 $uninstaller = Join-Path $dir 'uninstall.ps1'
 $script = "function Update-UserPath {$(${function:Update-UserPath})}`r`nfunction Remove-Coralline {$(${function:Remove-Coralline})}`r`nRemove-Coralline`r`nRead-Host 'Press Enter to close'`r`n"
 Set-Content -LiteralPath $uninstaller -Encoding UTF8 -Value $script
-$entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline'
 New-Item -Path $entry -Force | Out-Null
 $version = (Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
 $values = @{
@@ -191,6 +211,7 @@ $values = @{
 	URLInfoAbout = "https://github.com/$repo"
 }
 if ($version) { $values.DisplayVersion = $version }
+if ($created.Count -gt 0) { $values.CorallineCreatedKeys = $created -join ';' }
 foreach ($name in $values.Keys) { New-ItemProperty -Path $entry -Name $name -Value $values[$name] -PropertyType String -Force | Out-Null }
 foreach ($name in 'NoModify', 'NoRepair') { New-ItemProperty -Path $entry -Name $name -Value 1 -PropertyType DWord -Force | Out-Null }
 New-ItemProperty -Path $entry -Name 'EstimatedSize' -Value ([int]((Get-Item -LiteralPath $exe).Length / 1KB)) -PropertyType DWord -Force | Out-Null

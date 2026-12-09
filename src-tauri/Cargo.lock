@@ -588,6 +588,7 @@ version = "0.3.0"
 dependencies = [
  "arboard",
  "gtk",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

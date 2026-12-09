@@ -142,6 +142,12 @@ if [ "${1:-}" = "--driver" ]; then
 			fail "the launcher entry's icon didn't turn dark: $(grep '^Icon=' "$apps/coralline.desktop" 2>/dev/null)"
 		fi
 		note "launcher entry: $(grep '^Exec=' "$apps/coralline.desktop" 2>/dev/null)"
+		# The program's folder has a % (and a =): the entry starts it through a script in Coralline's own folder
+		if grep -qx "Exec=\"$XDG_DATA_HOME/coralline/coralline-launch\" %f" "$apps/coralline.desktop" && [ -x "$XDG_DATA_HOME/coralline/coralline-launch" ]; then
+			pass "the launcher entry starts the program through coralline-launch"
+		else
+			fail "the launcher entry's Exec line: $(grep '^Exec=' "$apps/coralline.desktop" 2>/dev/null)"
+		fi
 		if grep -qx 'MimeType=application/x-jaspstats-jasp;' "$apps/coralline.desktop" 2>/dev/null && [ "$(grep -l '^MimeType=' "$apps"/coralline*.desktop | wc -l)" = 1 ]; then
 			pass "only the launcher entry is offered for .jasp files"
 		else
@@ -173,6 +179,13 @@ if [ "${1:-}" = "--driver" ]; then
 			fail "the minimised window stayed minimised"
 		fi
 		note "active window after the second launch: $(xdotool getactivewindow 2>&1) (Coralline's: $win, before: $active_before)"
+		# An executable file ending in .jasp, opened through the launcher, must reach Coralline (which refuses it), not run
+		evil="$out/$mode-evil.jasp"
+		printf '#!/bin/sh\ntouch "%s"\n' "$out/$mode-evil-ran" > "$evil"
+		chmod +x "$evil"
+		gio launch "$apps/coralline.desktop" "$evil" >> "$out/$mode-second.log" 2>&1 || true
+		expect 15 "toast: Couldn't open $mode-evil.jasp" "an executable .jasp opened through the launcher went to Coralline"
+		if [ -e "$out/$mode-evil-ran" ]; then fail "the launcher ran the opened file"; else pass "the launcher didn't run the opened file"; fi
 		windows=$(xdotool search --name ' – Coralline$' | wc -l)
 		if [ "$windows" = 1 ]; then pass "one Coralline window"; else fail "$windows Coralline windows"; fi
 		hand_over "$SMOKE_ODD2" "a second launch with a name that isn't UTF-8" "" "$SMOKE_ODD2_SHOWN"
@@ -229,7 +242,7 @@ cp "$file" "$odd_file"
 cp "$file2" "$odd2_file"
 
 # The X11 run's program, in a folder whose name has every character a desktop entry's Exec line must escape
-odd_bin_dir="$out/$(printf 'prog dir $HOME "q" `b` 50%% \\x')"
+odd_bin_dir="$out/$(printf 'prog dir a=b $HOME "q" `b` 50%% \\x')"
 mkdir -p "$odd_bin_dir"
 cp "$bin" "$odd_bin_dir/coralline"
 

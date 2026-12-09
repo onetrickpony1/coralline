@@ -510,7 +510,9 @@
 		toastTimer = setTimeout(function () { node.classList.remove("show"); }, bad ? 6000 : 3200);
 	}
 
-	function baseName(path) { return String(path).split(/[\\/]/).pop(); }
+	// A name the app gave an id (a file name that isn't plain text, see PageNames in paths.rs) is shown without it
+	function shownPath(path) { return String(path).replace(/\u2060\[[0-9a-f]{16}\]$/, ""); }
+	function baseName(path) { return shownPath(path).split(/[\\/]/).pop(); }
 	function folderOf(path) { const parts = String(path).split(/[\\/]/); parts.pop(); return parts.join("/"); }
 
 	// ---- Themes ----
@@ -573,7 +575,7 @@
 		$id("sideButton").hidden = false;
 		$id("searchWrap").hidden = false;
 		$id("fileName").textContent = state.name;
-		$id("fileName").title = state.path || state.name;
+		$id("fileName").title = state.path ? shownPath(state.path) : state.name;
 		document.title = state.name ? state.name + " – Coralline" : "Coralline";
 		if (tauri && tauri.window && tauri.window.getCurrentWindow)
 			tauri.window.getCurrentWindow().setTitle(document.title).catch(function () {});
@@ -2040,12 +2042,20 @@
 		state.recent = [path].concat(state.recent.filter(function (p) { return p !== path; })).slice(0, 8);
 		settings.write("recent", state.recent);
 		drawRecent();
+		keepNames();
+	}
+
+	// The app keeps the real paths of names it gave an id only for files the page still has
+	function keepNames() {
+		if (tauri)
+			tauri.core.invoke("keep_page_names", { paths: state.recent.concat(state.path ? [state.path] : []) }).catch(function () {});
 	}
 
 	function forget(path) {
 		state.recent = state.recent.filter(function (p) { return p !== path; });
 		settings.write("recent", state.recent);
 		drawRecent();
+		keepNames();
 	}
 
 	// Back to the start screen
@@ -2083,7 +2093,7 @@
 		const others = state.recent.filter(function (p) { return p !== state.path; }).slice(0, 5);
 		$id("menuRecent").hidden = !tauri || others.length === 0;
 		for (const path of others) {
-			const open = el("button", { type: "button", title: path }, [el("span", { text: baseName(path) }), el("small", { text: folderOf(path) })]);
+			const open = el("button", { type: "button", title: shownPath(path) }, [el("span", { text: baseName(path) }), el("small", { text: folderOf(path) })]);
 			open.addEventListener("click", function () { toggleMenu(false); openPath(path); });
 			menuList.appendChild(open);
 		}
@@ -2091,7 +2101,7 @@
 		list.textContent = "";
 		$id("recent").hidden = !tauri || state.recent.length === 0;
 		for (const path of state.recent) {
-			const open = el("button", { type: "button", class: "open-recent", title: path }, [el("strong", { text: baseName(path) }), el("span", { text: folderOf(path) })]);
+			const open = el("button", { type: "button", class: "open-recent", title: shownPath(path) }, [el("strong", { text: baseName(path) }), el("span", { text: folderOf(path) })]);
 			open.addEventListener("click", function () { openPath(path); });
 			const remove = el("button", { type: "button", class: "icon-btn forget", title: "Remove from this list", "aria-label": "Remove " + baseName(path) + " from recent files" }, [svgIcon(["M6 6l8 8M14 6l-8 8"])]);
 			remove.addEventListener("click", function () { forget(path); });
@@ -2417,7 +2427,7 @@
 				const paths = Array.isArray(event.payload) ? event.payload : [];
 				if (paths.length === 0)
 					return;
-				const path = paths.find(function (p) { return /\.jasp$/i.test(p); });
+				const path = paths.find(function (p) { return /\.jasp$/i.test(shownPath(p)); });
 				if (path)
 					openPath(path);
 				else

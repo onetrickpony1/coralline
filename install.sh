@@ -8,14 +8,21 @@ set -eu
 repo="onetrickpony1/coralline"
 # CORALLINE_DOWNLOAD_URL: a folder with the release's files instead of the latest release (for testing the installer)
 download="${CORALLINE_DOWNLOAD_URL:-https://github.com/$repo/releases/latest/download}"
-data="${XDG_DATA_HOME:-$HOME/.local/share}"
+# XDG folders count only when they are full paths, as the XDG Base Directory Specification says (so does the app)
+case "${XDG_DATA_HOME:-}" in
+	/*) data="$XDG_DATA_HOME" ;;
+	*) data="$HOME/.local/share" ;;
+esac
 dir="$data/coralline"
 bin="$HOME/.local/bin"
 id="io.github.onetrickpony1.coralline"
 
 # Everything Coralline and this installer write, including the settings
 uninstall() {
-	cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+	case "${XDG_CACHE_HOME:-}" in
+		/*) cache="$XDG_CACHE_HOME" ;;
+		*) cache="$HOME/.cache" ;;
+	esac
 	set -- "$dir" "$cache/coralline" "$data/$id" "$cache/$id"
 	for variant in "" -blue -dark -pink -green; do
 		set -- "$@" "$data/applications/coralline$variant.desktop"

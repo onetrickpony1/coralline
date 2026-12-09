@@ -8,6 +8,11 @@
 - **A Coralline app on the Mac.** The installer puts **Coralline** in the Applications folder of your home folder, so it opens from Finder, Launchpad and Spotlight instead of only from Terminal.
 
 ### Fixes
+- **Opening a named pipe or a device no longer leaves Coralline waiting forever.** It says the file isn't a file, in the window and with `--json`. A file that takes more than 2 minutes to read (a network folder that stopped answering) also gets a message instead of nothing.
+- **Files whose names aren't valid UTF-8 can't be mixed up any more.** Two such names that differ only in those bytes, or a name that really contains the replacement character �, each open their own file, with their own recent-files entry and settings. Coralline keeps such paths only while they are in the recent files.
+- **The Linux launcher entry never runs the file being opened.** For a program in a folder with a % in its name, the entry starts Coralline through a small script in Coralline's own folder; the way an earlier build of this change used could run the opened file when the folder's name also had a =.
+- **Windows: installing keeps other programs' Open With entries for .jasp files.** The installer rewrote the shared `.jasp\OpenWithProgids` key, deleting the entries in it. Uninstalling now also removes the `.jasp` keys the installer made, when nothing else is in them.
+- Relative `XDG_DATA_HOME` and `XDG_CACHE_HOME` folders are ignored, as the XDG specification says, by the app and install.sh.
 - **One Coralline window on Linux and Windows.** Opening a `.jasp` file while Coralline runs (Open With, a double-click, `coralline file.jasp`) opens it in the window already open, which comes back if it was minimised, like a file opened from the window. Before, every file started another Coralline.
 - **The Linux launcher entry works when Coralline's folder has a % in its name.** GNOME's file manager and other apps that use GLib refused the entry.
 - **Tables JASP left empty or couldn't compute are no longer shown in red.** Their card says "Empty in JASP" or "Not computed in JASP" with a small information mark, in the list too, because nothing went wrong in Coralline. Red stays for real problems.

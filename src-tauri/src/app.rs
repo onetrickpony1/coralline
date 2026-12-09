@@ -49,7 +49,8 @@ fn second_launch(app: &tauri::AppHandle, args: Vec<String>, folder: String) {
 fn handed_over_file(args: &[String], folder: &str) -> Option<PathBuf> {
     let arg = args.iter().skip(1).find(|a| !a.starts_with("-psn_"))?;
     if let Some(hex) = arg.strip_prefix(crate::OPEN_BYTES) {
-        return crate::from_hex(hex);
+        // main passes on a full path; a relative one is taken from the second launch's folder, like a plain name
+        return crate::from_hex(hex).map(|path| std::path::Path::new(folder).join(path));
     }
     if arg.starts_with('-') {
         return None;
@@ -57,13 +58,26 @@ fn handed_over_file(args: &[String], folder: &str) -> Option<PathBuf> {
     Some(std::path::Path::new(folder).join(arg))
 }
 
+/// The longest the window waits for a file to be read. The largest files Coralline takes are read in well under a
+/// minute; a file that takes longer (a network folder that stopped answering) gets a message instead of nothing.
+const OPEN_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
 /// Reads a file off the window's thread, so a large one doesn't freeze the window
 #[tauri::command]
 async fn open_jasp(path: String, names: State<'_, PageNames>) -> Result<jasp::JaspFile, String> {
-    let path = names.real_path(&path);
-    tauri::async_runtime::spawn_blocking(move || jasp::read_path(&path).map_err(|e| e.to_string()))
-        .await
-        .map_err(|e| e.to_string())?
+    let path = names.real_path(&path)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        // The reading thread is left behind if it never ends; the window gets its answer either way
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = send.send(jasp::read_path(&path).map_err(|e| e.to_string()));
+        });
+        receive.recv_timeout(OPEN_LIMIT).unwrap_or_else(|_| {
+            Err(format!("reading the file took more than {} minutes, so Coralline stopped waiting (is it on a folder that stopped answering?)", OPEN_LIMIT.as_secs() / 60))
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Whether plots can be redrawn as APA figures here (JASP installed in a way Coralline can use)
@@ -76,7 +90,7 @@ fn figures_available() -> bool {
 /// seconds to minutes, so it runs off the window's thread.
 #[tauri::command]
 async fn make_figures(path: String, names: State<'_, PageNames>) -> Result<serde_json::Value, String> {
-    let path = names.real_path(&path);
+    let path = names.real_path(&path)?;
     tauri::async_runtime::spawn_blocking(move || crate::figures::render(&path).map_err(|e| e.to_string()))
         .await
         .map_err(|e| e.to_string())?
@@ -165,16 +179,27 @@ fn dropped(webview: &tauri::Webview, event: &tauri::WebviewEvent) {
     use tauri::{Emitter, Manager};
     if let tauri::WebviewEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) = event {
         let names = webview.state::<PageNames>();
-        let paths: Vec<String> = paths.iter().map(|p| names.to_page(p)).collect();
+        // Only .jasp files get a name the page can open with; the others only tell the page what was dropped
+        let paths: Vec<String> = paths
+            .iter()
+            .map(|p| if p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jasp")) { names.to_page(p) } else { p.to_string_lossy().into_owned() })
+            .collect();
         let _ = webview.emit_to(tauri::EventTarget::webview(webview.label()), "coralline-drop", paths);
     }
+}
+
+/// The page's recent files and open file: names of files that need a look-up (`PageNames`) and are no longer among
+/// them are forgotten
+#[tauri::command]
+fn keep_page_names(paths: Vec<String>, names: State<PageNames>) {
+    names.keep_only(&paths);
 }
 
 /// When the file was last saved (milliseconds), so the window can reload it after JASP saves again.
 /// None when the file is gone or unreadable.
 #[tauri::command]
 fn file_stamp(path: String, names: State<PageNames>) -> Option<u64> {
-    let modified = std::fs::metadata(names.real_path(&path)).ok()?.modified().ok()?;
+    let modified = std::fs::metadata(names.real_path(&path).ok()?).ok()?.modified().ok()?;
     Some(modified.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64)
 }
 
@@ -340,9 +365,9 @@ mod windows_icon {
 /// the current colour. Files are only rewritten when they change.
 #[cfg(target_os = "linux")]
 fn desktop_entries(variant: &str) -> std::io::Result<()> {
-    let data = match std::env::var_os("XDG_DATA_HOME") {
-        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
-        _ => PathBuf::from(std::env::var_os("HOME").ok_or_else(|| std::io::Error::other("no home folder"))?).join(".local/share"),
+    let data = match crate::paths::xdg_dir("XDG_DATA_HOME") {
+        Some(dir) => dir,
+        None => PathBuf::from(std::env::var_os("HOME").ok_or_else(|| std::io::Error::other("no home folder"))?).join(".local/share"),
     };
     let icons = data.join("coralline");
     let apps = data.join("applications");
@@ -351,8 +376,22 @@ fn desktop_entries(variant: &str) -> std::io::Result<()> {
     // The program's own path; after an update replaced it (its path then ends in " (deleted)"), the new program at
     // the plain path; failing both, the Exec line the launcher already has, so it never points at a deleted file
     let launcher = apps.join("coralline.desktop");
+    let script = icons.join("coralline-launch");
     let exec = match crate::paths::launcher_program(&std::env::current_exe()?) {
-        Some(program) => crate::paths::exec_value(&program),
+        // a path the Exec line can't hold: started through a small script in Coralline's own folder
+        Some(program) if crate::paths::needs_launcher_script(&program) => {
+            let path = script.to_str().filter(|p| !crate::paths::needs_launcher_script(p)).ok_or_else(|| {
+                std::io::Error::other(format!("the app menu can't start Coralline from {} (a % in the folder names): move it to a folder without one", script.display()))
+            })?;
+            write_if_changed(&script, crate::paths::launcher_script(&program).as_bytes())?;
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))?;
+            crate::paths::exec_value(path)
+        }
+        Some(program) => {
+            let _ = std::fs::remove_file(&script);
+            crate::paths::exec_value(&program)
+        }
         None => std::fs::read_to_string(&launcher)
             .ok()
             .and_then(|old| crate::paths::existing_exec(&old))
@@ -574,9 +613,9 @@ fn move_old_name() {
     const NEW: &str = "io.github.onetrickpony1.coralline";
     let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from);
     let mut bases: Vec<PathBuf> = Vec::new();
-    match std::env::var_os("XDG_DATA_HOME") {
-        Some(dir) if !dir.is_empty() => bases.push(PathBuf::from(dir)),
-        _ => bases.extend(home.iter().map(|h| h.join(".local/share"))),
+    match crate::paths::xdg_dir("XDG_DATA_HOME") {
+        Some(dir) => bases.push(dir),
+        None => bases.extend(home.iter().map(|h| h.join(".local/share"))),
     }
     bases.extend(std::env::var_os("LOCALAPPDATA").map(PathBuf::from));
     bases.extend(std::env::var_os("APPDATA").map(PathBuf::from));
@@ -659,7 +698,7 @@ pub fn run(file: Option<PathBuf>) {
             let _ = app;
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![open_jasp, figures_available, make_figures, copy_picture, initial_file, pick_file, copy_apa, copy_text, file_stamp, set_app_icon, open_link, app_info])
+        .invoke_handler(tauri::generate_handler![open_jasp, figures_available, make_figures, copy_picture, initial_file, pick_file, keep_page_names, copy_apa, copy_text, file_stamp, set_app_icon, open_link, app_info])
         .build(tauri::generate_context!())
         .expect("the app window couldn't start")
         .run(|_app, _event| {
@@ -693,7 +732,8 @@ mod tests {
             assert_eq!(arg, "--open-bytes=2f746d702f636166e92e6a617370");
             assert_eq!(handed_over_file(&args(&["coralline", &arg]), "/elsewhere"), Some(odd));
             assert_eq!(crate::to_hex(std::path::Path::new("/tmp/café.jasp")), None);
-            for bad in ["", "2", "zz", "2f7"] {
+            assert_eq!(handed_over_file(&args(&["coralline", "--open-bytes=636166e9"]), "/home/me"), Some(PathBuf::from(std::ffi::OsStr::from_bytes(b"/home/me/caf\xe9"))));
+            for bad in ["", "2", "zz", "2f7", "+f2f", "2f+f", "-1", " 2f", "2f00", "00"] {
                 assert_eq!(crate::from_hex(bad), None, "{bad}");
             }
         }

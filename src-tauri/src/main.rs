@@ -40,7 +40,7 @@ fn main() {
         }
         // A path that isn't UTF-8, as main itself passes it on (see open_app)
         Some(a) if a.starts_with(coralline_lib::OPEN_BYTES) => match coralline_lib::from_hex(&a[coralline_lib::OPEN_BYTES.len()..]) {
-            Some(path) => open_app(Some(path), false),
+            Some(path) => open_app(Some(absolute(&path)), false),
             None => {
                 eprintln!("{USAGE}");
                 std::process::exit(2);
