@@ -1,6 +1,6 @@
 # Tests for the text helpers in apastyle.R. Run with JASP's R:
-#   flatpak run --command=Rscript --filesystem="$PWD" org.jaspstats.JASP test-apastyle.R
-libs <- list.dirs("/app/Modules/module_libs", recursive = FALSE); .libPaths(c(libs, .libPaths()))
+#   flatpak run --command=Rscript --filesystem="$(dirname "$PWD")" org.jaspstats.JASP test-apastyle.R
+source("paths.R"); libs <- list.dirs(jaspModuleLibs(), recursive = FALSE); .libPaths(c(libs, .libPaths()))
 suppressPackageStartupMessages(library(ggplot2))
 source("apastyle.R")
 check <- function(got, want, what) if (!identical(got, want)) { cat("FAIL", what, "\n  got: ", deparse(got), "\n  want:", deparse(want), "\n"); failed <<- failed + 1 }
@@ -976,4 +976,27 @@ devBefore <- list(grDevices::dev.cur(), grDevices::dev.list())
 invisible(apaPlot(fw))
 check(list(grDevices::dev.cur(), grDevices::dev.list()), devBefore, "apaPlot keeps the caller's devices and current device")
 while (grDevices::dev.cur() > 1) grDevices::dev.off()
+
+# fontLiberation's Liberation Sans and the Noto Sans Coralline ships (src-tauri/fonts), last: registered fonts stay for the session
+fontDir <- normalizePath(file.path("..", "fonts"))
+glyphsBF <- function() plotGlyphs(ggplot(data.frame(x = 1:2, y = 1:2), aes(x, y)) + geom_point() + labs(y = "BF₀₋"))
+check(apaUseFonts(fontDir), character(), "fonts the system has: none registered")
+check(is.na(apaBundledFallback), TRUE, "the system's Liberation Sans: the system's fallback")
+check(glyphsBF()$family != "Noto Sans" || "Noto Sans" %in% systemfonts::system_fonts()$family, TRUE, "and its fallback font for the subscript minus")
+check(apaUseFonts("", installed = "Liberation Sans", as = c("Liberation Sans", "Test Noto Sans 0")), character(), "no fonts folder")
+check(apaUseFonts(file.path(tempdir(), "none"), installed = "Liberation Sans", as = c("Liberation Sans", "Test Noto Sans 0")), character(), "a fonts folder that isn't there")
+check(nzchar(system.file("fonts", "liberation-fonts", "LiberationSans-Regular.ttf", package = "fontLiberation")), TRUE, "JASP's R has Liberation Sans in fontLiberation")
+apaFamily <- "Test Liberation Sans"   # a system with Liberation Sans can't register another under its name
+check(apaUseFonts(fontDir, installed = "Arial", as = c(apaFamily, "Test Noto Sans")), c(apaFamily, "Test Noto Sans"), "a system without them: both registered")
+check(dirname(systemfonts::match_fonts(apaFamily)$path), system.file("fonts", "liberation-fonts", package = "fontLiberation"), "fontLiberation's folder")
+check(basename(systemfonts::match_fonts(apaFamily)$path), "LiberationSans-Regular.ttf", "Liberation Sans from fontLiberation")
+check(basename(systemfonts::match_fonts(apaFamily, weight = "bold")$path), "LiberationSans-Bold.ttf", "its bold face")
+check(basename(systemfonts::match_fonts(apaFamily, italic = TRUE)$path), "LiberationSans-Italic.ttf", "its italic face")
+check(all(systemfonts::glyph_info(c("ħ", "ż", "χ", "−", "≤"), family = apaFamily)$index != 0), TRUE, "Maltese, Greek and maths letters")
+check(apaBundledFallback, "Test Noto Sans", "the shipped fallback")
+check(glyphsBF()[c("family", "missing", "found")], list(family = "Test Noto Sans", missing = c("₀", "₋"), found = TRUE), "subscripts fontLiberation lacks: the shipped Noto Sans")
+check(all(systemfonts::glyph_info(c("₀", "₋", "₊", "⁻", "⁰", "B", "F", "ħ"), family = "Test Noto Sans")$index != 0), TRUE, "Noto Sans has the characters Liberation Sans lacks")
+check(plotGlyphs(cjk)$family != "Test Noto Sans", TRUE, "CJK: not the shipped Noto Sans, which hasn't them")
+apaFamily <- "Liberation Sans"
+apaBundledFallback <- NA_character_
 cat(if (failed) paste(failed, "failed\n") else "all passed\n"); quit(status = failed > 0)

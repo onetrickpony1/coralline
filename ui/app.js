@@ -843,14 +843,18 @@
 		return groups;
 	}
 
-	// Where figures are made and where they aren't: said when a file has plots that can't become figures here
-	const whereFigures = "Coralline redraws plots as APA figures only on Linux, with JASP installed from Flathub.";
+	// Where figures are made and where they aren't: said when a file has plots that can't become figures here, with
+	// the reason the app gave (figures.why: JASP not found, or a JASP too old), which already says where they work
+	const figuresWhere = "Coralline redraws plots as APA figures with JASP installed: on Linux from Flathub, on Windows 0.98.8 or later, on a Mac 0.99.0 or later.";
+	function whereFigures() {
+		return figures.why ? "Plots aren't redrawn as APA figures on this computer: " + figures.why : figuresWhere;
+	}
 	// A file whose analyses only make plots. Whether figures can be made here is known only after the app was asked
 	// (startFigures), so renderFigures writes it again then.
 	function plotsOnlyText() {
 		const n = (state.file.analyses || []).length;
 		return "This file has " + plural(n, "analysis", "analyses") + ", but " + (n === 1 ? "it only makes" : "they only make") + " plots."
-			+ (figures.available ? " Its plots are below, as APA figures." : " " + whereFigures);
+			+ (figures.available ? " Its plots are below, as APA figures." : " " + whereFigures());
 	}
 	// How many plots the file saved (`plots` per analysis, from the app)
 	function savedPlots() {
@@ -1880,7 +1884,7 @@
 	// The app reruns the analyses in JASP's own R (src-tauri/src/figures.rs) and gets back each plot redrawn in
 	// APA style, or JASP's own picture when the rerun can't be trusted. Figures are numbered apart from tables.
 
-	const figures = { token: 0, key: null, status: "idle", data: null, error: null, available: null };
+	const figures = { token: 0, key: null, status: "idle", data: null, error: null, available: null, why: "", asked: null };
 
 	function resetFigures() {
 		figures.token++;
@@ -1919,9 +1923,16 @@
 				renderFigures();
 			});
 		};
-		if (figures.available === null)
-			tauri.core.invoke("figures_available").then(function (ok) { figures.available = ok; if (ok) go(); else renderFigures(); }, function () { figures.available = false; renderFigures(); });
-		else if (figures.available)
+		// asked again for each file or saved version while figures can't be made, so a JASP installed (or, on a Mac,
+		// opened once) since counts
+		if (figures.available !== true) {
+			if (figures.asked === key)
+				return;
+			figures.asked = key;
+			tauri.core.invoke("figures_available").then(function (ok) { figures.available = ok === true; if (figures.available) go(); else renderFigures(); },
+				function (why) { figures.available = false; figures.why = typeof why === "string" ? why : ""; renderFigures(); });
+		}
+		else
 			go();
 	}
 
@@ -2128,7 +2139,7 @@
 			// figures can't be made on this computer: the plots aren't lost without a word
 			const n = savedPlots();
 			tables.appendChild(el("section", { id: "figures", class: "figures", "aria-label": "Figures" }, [el("h2", { class: "analysis-title", text: "Figures" }),
-				el("p", { class: "figure-status", text: "This file has " + plural(n, "plot", "plots") + ". " + whereFigures }) ]));
+				el("p", { class: "figure-status", text: "This file has " + plural(n, "plot", "plots") + ". " + whereFigures() }) ]));
 		}
 		if (!state.file || figures.status === "idle") {
 			if (state.file)
@@ -2855,8 +2866,10 @@
 	// For tests/ui: the state, forgetting the APA tables kept from the last render, and figures shown as if a run had just ended (null clears them; { status: "running" } or { status: "error", error } show the status line)
 	const showFigures = function (data) {
 		resetFigures();
-		if (data && data.available !== undefined)   // { available: false }: as on a computer where figures can't be made
+		if (data && data.available !== undefined) {   // { available: false, why }: as on a computer where figures can't be made
 			figures.available = data.available;
+			figures.why = data.why || "";
+		}
 		else if (data && data.status) {   // { status: "running" } or { status: "error", error }
 			figures.status = data.status;
 			figures.error = data.error || null;

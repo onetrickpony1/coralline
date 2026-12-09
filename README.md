@@ -42,14 +42,18 @@ powershell -ExecutionPolicy ByPass -c "irm https://raw.githubusercontent.com/one
 
 This removes Coralline and your Coralline settings (theme, recent files). To remove it by hand instead, delete:
 
-- Windows: `%LOCALAPPDATA%\Programs\coralline` (the program), `Coralline.lnk` in the Start menu's Programs folder (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`) and in the taskbar pins if you pinned it, `%LOCALAPPDATA%\coralline` (theme icons and figure work files), `%LOCALAPPDATA%\io.github.onetrickpony1.coralline` (settings), the `...\Programs\coralline` entry in your user PATH, the registry keys `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline`, `HKCU\Software\Classes\Coralline.jasp` and `HKCU\Software\Classes\Applications\coralline.exe`, and the `Coralline.jasp` value in `HKCU\Software\Classes\.jasp\OpenWithProgids`.
+- Windows: `%LOCALAPPDATA%\Programs\coralline` (the program), `Coralline.lnk` in the Start menu's Programs folder (`%APPDATA%\Microsoft\Windows\Start Menu\Programs`) and in the taskbar pins if you pinned it, `%LOCALAPPDATA%\coralline` (theme icons and figure work files), `%LOCALAPPDATA%\io.github.onetrickpony1.coralline` (settings), the `...\Programs\coralline` entry in your user PATH, the registry keys `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Coralline`, `HKCU\Software\Classes\Coralline.jasp` and `HKCU\Software\Classes\Applications\coralline.exe`, the `Coralline.jasp` value in `HKCU\Software\Classes\.jasp\OpenWithProgids`, and your folders in `%ProgramData%\coralline-tmp` (R's temporary files, only when your user folder's name has a space and the drive has no short names).
 - Linux: `~/.local/share/coralline` (the program and its icons), `~/.local/bin/coralline`, `~/.local/share/applications/coralline.desktop` and `coralline-blue`, `-dark`, `-pink` and `-green.desktop`, `~/.local/share/mime/packages/coralline.xml` (the `.jasp` file type; run `update-mime-database ~/.local/share/mime` after removing it), `~/.local/share/io.github.onetrickpony1.coralline` (settings) and `~/.cache/coralline` (figure work files).
 - macOS: `~/Applications/Coralline.app`, `~/.local/share/coralline`, `~/.local/bin/coralline`, `~/.cache/coralline`, and the `io.github.onetrickpony1.coralline` and `coralline` folders in `~/Library/Application Support`, `~/Library/Caches` and `~/Library/WebKit` (settings).
 
 **Which JASP version**
 
 - **Tables:** Coralline reads `.jasp` files saved by JASP 0.97 or newer. It's tested with files from JASP 0.97, 0.97.1, 0.98 and 0.98.1. Files from JASP 0.95 and 0.96 are read too, but fewer of them have been tried. Older files may work but aren't tested. You don't need JASP installed to copy tables.
-- **Figures** (plots as APA figures): Linux only for now, with JASP installed from [Flathub](https://flathub.org/apps/org.jaspstats.JASP). It's tested with JASP 0.98.1 and 0.99.0. Coralline reruns your analyses in that JASP to redraw the plots. On Windows and Mac, and without JASP, you get the tables only.
+- **Figures** (plots as APA figures): you need JASP installed on the same computer. Coralline reruns your analyses in that JASP to redraw the plots.
+  - Linux: JASP from [Flathub](https://flathub.org/apps/org.jaspstats.JASP), tested with 0.98.1 and 0.99.0.
+  - Windows: JASP 0.98.8 or later, installed with its installer (the .msi), or unpacked from the zip into a folder in Program Files whose name starts with JASP (such as `C:\Program Files\JASP`). Older versions keep their R packages in a way Coralline can't use. JASP from the Microsoft Store (or its .msix) works only if Windows lets other programs run its R; Coralline tells you if it doesn't.
+  - Mac: JASP 0.99.0 or later, the version figures were tested with, in Applications (or anywhere Spotlight finds it).
+  - Without JASP you get the tables only, and Coralline says how many plots your file has and why they weren't redrawn.
 
 ## Before you use it
 
@@ -58,7 +62,7 @@ Coralline is a formatting helper. It saves you the fiddly work of making JASP's 
 **What it does**
 
 - Takes the tables JASP has already made and lays them out in APA 7 style: the lines, the rounding, the italics, the "Table 1" above and the *Note.* below, with your sample size.
-- On Linux, with JASP installed from Flathub, does the same for your plots: each is redrawn in APA style (clear colours, panel letters, no gridlines) and becomes a "Figure 1" with a title and a note.
+- With JASP installed on the same computer, does the same for your plots: each is redrawn in APA style (clear colours, panel letters, no gridlines) and becomes a "Figure 1" with a title and a note.
 - Keeps your results as they are. The numbers are JASP's own, only rounded the APA way. Your JASP file is never changed.
 - Shows you every change it made, so you can check it.
 - Highlights the few things it can't know, like what a variable called "drp" measures, and tells you what to write. Click a to-do above a table or figure to see what it asks for and where it is.
@@ -72,7 +76,7 @@ Coralline is a formatting helper. It saves you the fiddly work of making JASP's 
 - It doesn't check your analysis. If you picked the wrong test or your data has a mistake, you'll get a neat table with the wrong results in it.
 - It doesn't explain your results or write them up. It won't tell you what a result means or whether it matters.
 - It doesn't pick which tables belong in your report. That's your choice.
-- Graphs and plots only work on Linux so far (see **Which JASP version** above). Elsewhere it does tables only, and tells you how many plots your file has.
+- Graphs and plots need JASP on the same computer, in a version listed under **Which JASP version** above. Without it you get tables only, and Coralline tells you how many plots your file has.
 - It doesn't redraw every plot. Analyses that draw at random (machine learning, bootstrapping, MCMC, forecasts) aren't rerun: you get JASP's own picture inside the APA number, title and note. The same happens when a rerun doesn't match JASP's numbers, and the figure says why.
 - For mixed models, *N* is the number of participants (or schools, children and so on), with the number of observations in brackets: *N* = 130 participants (260 observations). With more than one grouping factor it can't work out *N* from the data, so add it yourself.
 - It only sees what you've saved in JASP. Save in JASP first, or your newest results won't be there.
@@ -96,7 +100,7 @@ If you aren't sure whether tools like this are allowed on your course, ask your 
 - **Layouts APA expects:** descriptive statistics with variables in rows, correlation matrices with numbered columns and asterisks instead of *p* rows.
 - **What only you can add is highlighted:** a vague title, a missing heading or an unclear abbreviation is marked in yellow in the pasted table or figure. Under each one, click a to-do for what to write, with an example, and how to remove the yellow afterwards.
 - **Fits the page:** tables paste in Times New Roman 12, with column widths measured so nothing wraps. A wide table steps down to as little as 9 pt. If it's still too wide, it asks for a landscape page, and if even that's too narrow, it asks you to split the table.
-- **APA figures** (Linux, with JASP from Flathub): the file's plots appear below the tables as APA figures, with their own numbers, a title and a note. Each plot is redrawn in APA style from your data when Coralline's rerun matches JASP's results. Otherwise JASP's own picture goes inside the APA title and note. Titles say what the figure shows instead of JASP's headings joined by colons; a suggested title is highlighted for you to check. A figure too wide for the page asks for a landscape page.
+- **APA figures** (with JASP installed: on Linux from Flathub, on Windows 0.98.8 or later, on a Mac 0.99.0 or later): the file's plots appear below the tables as APA figures, with their own numbers, a title and a note. Each plot is redrawn in APA style from your data when Coralline's rerun matches JASP's results. Otherwise JASP's own picture goes inside the APA title and note. Titles say what the figure shows instead of JASP's headings joined by colons; a suggested title is highlighted for you to check. A figure too wide for the page asks for a landscape page.
 
 In the app:
 
@@ -138,3 +142,5 @@ To see a file's tables as JSON instead: `coralline --json results.jasp`. On Wind
 ## License
 
 AGPL-3.0-or-later, because the table code comes from JASP, which is AGPL-3.0. See [LICENSE](LICENSE).
+
+The fonts are under the SIL Open Font License 1.1: Inter in the window (`ui/fonts`), and Noto Sans, for some characters in the figures (`src-tauri/fonts`), each with its licence alongside.

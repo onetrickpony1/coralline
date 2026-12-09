@@ -36,9 +36,18 @@ local({
 # linear regression, for example): JASP fills them from the analysis form's defaults when it opens an older file, so
 # the rerun does the same. The defaults come from the form (QML) of the installed module, through jaspTools; when
 # JASP bundles two versions of a module, the one whose version is installed is used. Saved options always win.
-moduleRoot <- Sys.getenv("JASP_MODULES", "/app/Modules/binary_pkgs")
+moduleRoot <- jaspBinaryPkgs()   # paths.R
+# Every form JASP has, listed once per run: a walk through all of binary_pkgs (41,000 files on Windows) per analysis
+# would take seconds each
+qmlFiles <- local({
+  files <- NULL
+  function() {
+    if (is.null(files)) files <<- list.files(moduleRoot, pattern = "\\.qml$", recursive = TRUE, full.names = TRUE)
+    files
+  }
+})
 formDefaults <- function(name) {
-  forms <- list.files(moduleRoot, pattern = paste0("^", name, "\\.qml$"), recursive = TRUE, full.names = TRUE)
+  forms <- Filter(function(f) basename(f) == paste0(name, ".qml"), qmlFiles())
   dirs <- unique(dirname(dirname(forms)))
   installed <- function(d) {
     desc <- tryCatch(read.dcf(file.path(d, "DESCRIPTION"), fields = c("Package", "Version")), error = function(e) NULL)
@@ -65,7 +74,7 @@ upgradeRules <- local({
   function() {
     if (!is.null(rules)) return(rules)
     found <- list()
-    for (f in list.files(moduleRoot, pattern = "^Upgrades\\.qml$", recursive = TRUE, full.names = TRUE)) {
+    for (f in Filter(function(f) basename(f) == "Upgrades.qml", qmlFiles())) {
       text <- paste(readLines(f, warn = FALSE), collapse = "\n")
       for (block in strsplit(text, "\\bUpgrade\\s*\\{")[[1]][-1]) {
         field <- function(key) { m <- regmatches(block, regexec(paste0("\\b", key, ":\\s*\"([^\"]+)\""), block))[[1]]; if (length(m) > 1) m[2] else NA }

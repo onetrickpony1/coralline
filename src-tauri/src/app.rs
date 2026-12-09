@@ -80,10 +80,12 @@ async fn open_jasp(path: String, names: State<'_, PageNames>) -> Result<jasp::Ja
     .map_err(|e| e.to_string())?
 }
 
-/// Whether plots can be redrawn as APA figures here (JASP installed in a way Coralline can use)
+/// Whether plots can be redrawn as APA figures here (JASP installed in a way Coralline can use): true, or the reason
+/// they can't (the page shows it where it says the file's plots weren't redrawn)
+/// Off the window's thread: finding JASP runs its R once (up to a minute) the first time.
 #[tauri::command]
-fn figures_available() -> bool {
-    crate::figures::available()
+async fn figures_available() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(|| crate::figures::available().map(|()| true)).await.map_err(|e| e.to_string())?
 }
 
 /// Reruns the file's analyses in JASP's R and returns its plots as APA figures (see figures.rs). Takes from
@@ -592,6 +594,7 @@ fn needs_dmabuf_workaround() -> bool {
 }
 
 /// The driver's major version from /proc/driver/nvidia/version ("... Kernel Module ... 620.70.06 ...")
+#[cfg(any(target_os = "linux", test))]
 fn nvidia_major(text: &str) -> Option<u32> {
     let first = text.lines().next()?;
     first

@@ -171,6 +171,7 @@ pub fn xdg_dir(variable: &str) -> Option<PathBuf> {
 /// The program the launcher should start. When an update has replaced the program file while it runs (install.sh
 /// moves the new one over it), Linux gives the running copy's path with " (deleted)" added: the new program is at
 /// the plain path. None when neither exists, or the path isn't UTF-8 (desktop entries are UTF-8 text).
+#[cfg(any(target_os = "linux", test))] // the Linux launcher entry
 pub fn launcher_program(exe: &Path) -> Option<String> {
     let path = if exe.is_file() {
         exe.to_path_buf()
@@ -188,6 +189,7 @@ pub fn launcher_program(exe: &Path) -> Option<String> {
 /// the path in double quotes with `"`, `` ` ``, `$` and `\` escaped by a backslash and `%` doubled, then the
 /// string escapes of every value (a literal backslash ends up as four). A path with a `%` can't be used: see
 /// `launcher_script`.
+#[cfg(any(target_os = "linux", test))] // the Linux launcher entry
 pub fn exec_value(program: &str) -> String {
     let mut quoted = String::from("\"");
     for c in program.chars() {
@@ -207,11 +209,13 @@ pub fn exec_value(program: &str) -> String {
 /// Whether the program has to be started through `launcher_script`: GLib (GNOME, gio) looks for the Exec line's
 /// program before it turns `%%` back into `%`, so it refuses an entry whose program path has a `%` in it. (Starting
 /// it through `env` instead would read a path that also has a `=` as a variable, and run the opened file.)
+#[cfg(any(target_os = "linux", test))] // the Linux launcher entry
 pub fn needs_launcher_script(program: &str) -> bool {
     program.contains('%')
 }
 
 /// A shell script that starts the program with the launcher's arguments, for a program path the Exec line can't hold
+#[cfg(any(target_os = "linux", all(test, unix)))] // the Linux launcher entry
 pub fn launcher_script(program: &str) -> String {
     format!(
         "#!/bin/sh\n# Starts Coralline for its launcher entry: the program's folder has a name the entry can't hold\nexec '{}' \"$@\"\n",
@@ -220,6 +224,7 @@ pub fn launcher_script(program: &str) -> String {
 }
 
 /// A desktop entry string value: backslash, newline, tab and carriage return escaped
+#[cfg(any(target_os = "linux", test))] // the Linux launcher entry
 pub fn entry_string(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -235,6 +240,7 @@ pub fn entry_string(text: &str) -> String {
 }
 
 /// The value of an existing entry's Exec line, kept when the program's own path can't be used
+#[cfg(any(target_os = "linux", test))] // the Linux launcher entry
 pub fn existing_exec(entry: &str) -> Option<String> {
     // (not one that starts the program through env, which earlier builds wrote and which can run the opened file)
     entry.lines().find_map(|line| line.strip_prefix("Exec=")).map(str::to_string).filter(|v| !v.trim().is_empty() && !v.starts_with("env "))
