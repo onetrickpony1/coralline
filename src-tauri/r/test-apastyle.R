@@ -343,6 +343,13 @@ check(fq$coordinates$clip, "off", "cell text not cut at the panel's edge")
 labelled <- ggplot(data.frame(x = 1:2, y = 1:2, l = c("Aronson (1948)", "Hart & Sutherland (1977)")), aes(x, y, label = l)) + geom_point() + geom_text()
 lq <- apaGgplot(labelled, list(add = function(x) NULL))
 check(isTRUE(min(ggplot_build(lq)$data[[2]]$size) * 2.845 * apaScaleK >= 8 - 1e-9), TRUE, "default-sized text raised to 8 pt")
+# a legend titled by its guide (ANOVA's descriptives plots) is tidied like other legend titles, and the facts see it
+guided <- ggplot(data.frame(x = 1:2, y = 1:2, g = c("OJ", "VC")), aes(x, y, shape = g)) + geom_point() + scale_shape_manual(values = c(21, 19), guide = guide_legend(title = "supp"))
+check(plotFacts(guided)$plots[[1]]$shape, "supp", "facts: a guide's legend title")
+gq <- apaGgplot(guided, list(add = function(x) NULL))
+check(gq$scales$get_scales("shape")$guide$params$title, "Supp", "a guide's legend title in title case")
+check(guided$scales$get_scales("shape")$guide$params$title, "supp", "the plot passed in keeps its own guide")
+check(inherits(tryCatch(ggplotGrob(gq), error = function(e) e), "gtable"), TRUE, "a plot with a retitled guide draws")
 check(plotFacts(labelled + geom_text(data = data.frame(x = 1, y = 1, f = factor("Comstock et al (1974)")), aes(x, y, label = f), inherit.aes = FALSE))$plots[[1]]$text,
   c("\"Aronson (1948)\"", "\"Hart & Sutherland (1977)\"", "\"Comstock et al (1974)\""), "facts: labels from a factor are their text, not R code")
 check(ggplot_build(apaText(ggplot(data.frame(x = 1, y = 1, l = "95% CI: [1.2, 3.4]"), aes(x, y, label = l)) + geom_text()))$data[[1]]$label,

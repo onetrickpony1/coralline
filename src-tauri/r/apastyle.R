@@ -744,6 +744,12 @@ meaningfulColours <- function(names, cols) {
 # A list of scales of the plot's own: the same scale objects in a new list (entries are replaced, never changed in
 # place). ScalesList's own clone() makes a child list and clones every scale, so used again and again the chain of
 # parents grows until R's stack overflows
+# The title a scale's guide sets itself (guide_legend(title = ...)), or NULL
+guideTitle <- function(sc) {
+  g <- if (!is.null(sc)) tryCatch(sc$guide, error = function(e) NULL)
+  t <- if (inherits(g, "Guide")) tryCatch(g$params$title, error = function(e) NULL)
+  if (is.character(t) && length(t) == 1 && !is.na(t)) t else NULL
+}
 ownScales <- function(sl) {
   n <- tryCatch(ggplot2:::scales_list(), error = function(e) NULL)
   if (is.null(n)) return(sl$clone())
@@ -1067,6 +1073,21 @@ apaGgplot <- function(p, changes) {
       if (titleChanged(sc$name, new)) {
         changes$add(sprintf("%s '%s' -> '%s'", what, show(sc$name), show(new)))
         sc <- sc$clone(); sc$name <- new
+        p$scales <- ownScales(p$scales)
+        k <- which(vapply(p$scales$scales, function(x) any(a %in% x$aesthetics), FALSE))
+        if (length(k)) p$scales$scales[[k[1]]] <- sc
+      }
+    }
+    # a legend titled by its guide (ANOVA's descriptives plots: guide_legend(title = "supp")), which ggplot shows
+    # before the scale's name and the plot's labels
+    gt <- guideTitle(sc)
+    if (!is.null(gt)) {
+      new <- tryCatch(apaAxisTitle(gt), error = function(e) gt)
+      if (titleChanged(gt, new)) {
+        changes$add(sprintf("%s '%s' -> '%s'", what, show(gt), show(new)))
+        # a copy of the guide (a ggproto child of it can't be drawn), so the plot passed in keeps its own
+        g <- rlang::env_clone(sc$guide); class(g) <- class(sc$guide); g$params$title <- new
+        sc <- sc$clone(); sc$guide <- g
         p$scales <- ownScales(p$scales)
         k <- which(vapply(p$scales$scales, function(x) any(a %in% x$aesthetics), FALSE))
         if (length(k)) p$scales$scales[[k[1]]] <- sc
@@ -1896,9 +1917,9 @@ plotFacts <- function(p) {
       if (is.factor(v)) v <- as.character(v)   # labels from a factor column: their text, not R code ("structure(1L, ...)")
       if (is.null(v)) NULL else vapply(v, function(x) paste(deparse(x), collapse = ""), "")
     }))
-    lab <- function(x) {   # a title set on the scale wins over the plot's labels, as ggplot draws it
+    lab <- function(x) {   # a title set on the guide or the scale wins over the plot's labels, as ggplot draws it
       sc <- tryCatch(g$scales$get_scales(x), error = function(e) NULL)
-      v <- if (!is.null(sc) && !inherits(sc$name, "waiver") && !is.null(sc$name)) sc$name else g$labels[[x]]
+      v <- if (!is.null(guideTitle(sc))) guideTitle(sc) else if (!is.null(sc) && !inherits(sc$name, "waiver") && !is.null(sc$name)) sc$name else g$labels[[x]]
       if (is.expression(v) && length(v) == 1) v <- v[[1]]   # ggplot2 4 keeps some titles as expression(...)
       if (is.character(v)) v[1] else if (is.null(v)) NA_character_ else paste(deparse(v), collapse = "")
     }
