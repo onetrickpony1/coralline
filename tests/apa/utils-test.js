@@ -850,7 +850,7 @@ function test_buildAPATable() {
 		footnotes: []
 	});
 	var pairLines = pairs.text.split("\n");
-	t(pairLines.slice(2, 6).join("|"), "\t\t95% CI\t|Variables\tPearson's r\tLower\tUpper|Revise – Exam\t.40\t.22\t.55|Revise – Anxiety\t-.71\t-.79\t-.60", "apa text: pairs merged under Variables");
+	t(pairLines.slice(2, 6).join("|"), "\t\t95% CI\t|Variable pair\tr\tLower\tUpper|Revise – Exam\t.40\t.22\t.55|Revise – Anxiety\t-.71\t-.79\t-.60", "apa text: pairs merged under Variables");
 	t(pairs.todo.join("|").indexOf("missing column headings"), -1, "apa: no heading to add after merging pairs");
 	var paths = _apaRender({
 		title: "Path Coefficients",
@@ -1089,6 +1089,14 @@ function test_apaTableTitles() {
 			"Analysis of Variance of len by supp and Dose", "check the suggested title|write out or explain these names: len, supp", "lower-case codes stay as written; plain words get title case"],
 		["Model Summary: K-Nearest Neighbors (KNN) Classification", "mlClassificationKnn", { target: ["Churn"] }, ["Churn"],
 			"Fit of the K-Nearest Neighbors (KNN) Classification Model Predicting Churn", "check the suggested title|spell out KNN in the title, or explain it in the note", "an abbreviation the note can't write out"],
+		["Spearman's Correlations", "Correlation", { variables: ["Revise", "Exam", "Anxiety"] }, ["Revise", "Exam", "Anxiety"],
+			"Spearman's Rank Correlations Among Revise, Exam, and Anxiety", "", "a matrix of Spearman's rho says so: the table doesn't"],
+		["Kendall's Tau Correlations", "Correlation", { variables: ["Revise", "Exam"] }, ["Revise", "Exam"],
+			"Kendall's Tau Correlation Between Revise and Exam", "", "Kendall's tau"],
+		["Bayesian Kendall's Tau Correlations", "CorrelationBayesian", { variables: ["Revise", "Exam", "Anxiety"] }, ["Revise", "Exam", "Anxiety"],
+			"Bayesian Kendall's Tau Correlations Among Revise, Exam, and Anxiety", "", "Bayesian Kendall's tau"],
+		["Pearson's Partial Correlations", "Correlation", { variables: ["Revise", "Exam"], partialOutVariables: ["Anxiety"] }, ["Revise", "Exam", "Anxiety"],
+			"Partial Correlation Between Revise and Exam, Controlling for Anxiety", "", "a partial correlation says what it controls for"],
 		["Group A vs B", "Unknown", {}, [],
 			"Group A vs. B [describe what was measured]", "make the title describe the variables", "vs. with its full stop; an unknown table asks for the variables"]
 	];
@@ -2025,6 +2033,117 @@ function test_buildAPAFigure() {
 	t(/[*<>]|&lt;/.test(marked.text.split("\n")[1]) + " | " + marked.text.split("\n")[1].replace(/ \[.*$/, ""), "false | r: Skill-Practice Correlation by Study", "figure titles: markup stripped, hyphenated halves capitalised");
 }
 
+// Correlations JASP lists pair by pair ("Display pairwise table") come out as the matrix JASP gives without it
+function test_apaCorrelationPairs() {
+	_reset();
+	var t = _assertEq;
+	var build = function (attrs, more) {
+		return buildAPATable(apaRenderTable(new JASPWidgets.table(attrs)), Object.assign({ title: attrs.title, footnotes: attrs.footnotes, dataSampleSize: { n: 103 } }, more || {}), 1);
+	};
+	var num = { format: "sf:4;dp:3", type: "number" };
+	var pval = { format: "dp:3;p:.001", type: "pvalue" };
+	var pairFields = [{ name: "variable1", title: "", type: "string" }, { name: "separator", title: "", type: "separator" }, { name: "variable2", title: "", type: "string" }];
+	// Exam Anxiety's three correlations, as JASP lists them and as JASP's matrix (written out by hand, as JASP's R
+	// makes it: a data row per variable, turned so the variables run down the side)
+	var r = { RE: [0.3967, 1.2e-5, 0.2201, 0.5482], RA: [-0.7092, 1e-16, -0.7938, -0.5978], EA: [-0.4410, 0.0031, -0.5846, -0.2706] };
+	var pairwise = {
+		title: "Pearson's Correlations", status: "complete", casesAcrossColumns: false, footnotes: [],
+		schema: { fields: pairFields.concat([Object.assign({ name: "pearson_estimate", title: "Pearson's r" }, num), Object.assign({ name: "pearson_p.value", title: "p" }, pval),
+			Object.assign({ name: "pearson_lower.ci", title: "Lower 95% CI" }, num), Object.assign({ name: "pearson_upper.ci", title: "Upper 95% CI" }, num)]) },
+		data: [["Revise", "Exam", r.RE], ["Revise", "Anxiety", r.RA], ["Exam", "Anxiety", r.EA]].map(function (p) {
+			return { variable1: p[0], separator: "-", variable2: p[1], "pearson_estimate": p[2][0], "pearson_p.value": p[2][1], "pearson_lower.ci": p[2][2], "pearson_upper.ci": p[2][3] };
+		})
+	};
+	var vars = ["Revise", "Exam", "Anxiety"];
+	var matrixFields = [{ name: "var1", title: "", type: "string", combine: false, overTitle: "Variable" }];
+	vars.forEach(function (v, i) {
+		[["pearson_estimate", "Pearson's r", num], ["pearson_p.value", "p-value", pval], ["pearson_lower.ci", "Lower 95% CI", num], ["pearson_upper.ci", "Upper 95% CI", num]].forEach(function (f) {
+			matrixFields.push(Object.assign({ name: v + "_" + f[0], title: f[1], overTitle: (i + 1) + ". " + v }, f[2]));
+		});
+	});
+	var cells = function (v, values) { return { [v + "_pearson_estimate"]: values[0], [v + "_pearson_p.value"]: values[1], [v + "_pearson_lower.ci"]: values[2], [v + "_pearson_upper.ci"]: values[3] }; };
+	var dash = ["\u2014", "\u2014", "\u2014", "\u2014"], none = ["", "", "", ""];
+	var matrix = {
+		title: "Pearson's Correlations", status: "complete", casesAcrossColumns: true, footnotes: [],
+		schema: { fields: matrixFields },
+		data: [
+			Object.assign({ var1: "Revise" }, cells("Revise", dash), cells("Exam", r.RE), cells("Anxiety", r.RA)),
+			Object.assign({ var1: "Exam" }, cells("Revise", none), cells("Exam", dash), cells("Anxiety", r.EA)),
+			Object.assign({ var1: "Anxiety" }, cells("Revise", none), cells("Exam", none), cells("Anxiety", dash))
+		]
+	};
+	var fromPairs = build(pairwise), fromMatrix = build(matrix);
+	t(fromPairs.html, fromMatrix.html, "correlation pairs: the matrix built from the pairs equals JASP's own matrix");
+	t(fromPairs.text, fromMatrix.text, "correlation pairs: the same plain text as JASP's own matrix");
+	var lines = fromPairs.text.split("\n");
+	t(lines[2] + " | " + lines[3] + " | " + lines[4] + " | " + lines[5], "Variable\t1\t2 | 1. Revise\t\u2014\t | 2. Exam\t.40*** [.22, .55]\t\u2014 | 3. Anxiety\t-.71*** [-.79, -.60]\t-.44** [-.58, -.27]",
+		"correlation pairs: numbered variables, dashes on the diagonal, stars and the interval under each r");
+	t(/Values in square brackets indicate the 95% confidence interval/.test(fromPairs.text) && /\*\*p < \.01\. \*\*\*p < \.001\./.test(fromPairs.text), true, "correlation pairs: the note explains the brackets and the stars");
+	t(/Pearson's|Lower 95%|Variables\t/.test(fromPairs.text), false, "correlation pairs: no JASP headings left");
+	var change = fromPairs.changes.find(function (c) { return c.rule === "Pairs turned into a matrix"; });
+	t(!!change && /3 correlations pair by pair/.test(change.detail) && /3 variables/.test(change.detail), true, "correlation pairs: What changed says the pairs became a matrix");
+	t(fromMatrix.changes.some(function (c) { return c.rule === "Pairs turned into a matrix"; }), false, "correlation pairs: a matrix from JASP isn't said to come from pairs");
+	// JASP's significance flags (footnotes on the cells) move with their values
+	var flagged = JSON.parse(JSON.stringify(pairwise));
+	flagged.footnotes = [{ symbol: "*", text: "p < .05, ** p < .01, *** p < .001" }, { symbol: "***", text: "" }];
+	flagged.data[1][".footnotes"] = { "pearson_estimate": [1] };
+	var flaggedApa = build(flagged);
+	t(flaggedApa.text.split("\n")[5].split("\t")[1], "-.71*** [-.79, -.60]", "correlation pairs: a flagged value keeps one set of stars");
+
+	// Bayesian: BF rows stay (with their leading zero), the limits come upper first, the intervals are credible
+	var bayesPairs = {
+		title: "Bayesian Pearson Correlations", status: "complete", casesAcrossColumns: false, footnotes: [],
+		schema: { fields: pairFields.concat([Object.assign({ name: "pearsonstat", title: "Pearson's r" }, num), Object.assign({ name: "pearsonbf", title: "BF\u2081\u2080" }, num),
+			Object.assign({ name: "pearsonlowerCi", title: "Lower 95% CI" }, num), Object.assign({ name: "pearsonupperCi", title: "Upper 95% CI" }, num)]) },
+		data: [["Revise", "Exam", 0.82, 22.9, 0.32, 0.94], ["Revise", "Anxiety", -0.31, 0.55, -0.71, 0.31], ["Exam", "Anxiety", -0.16, 0.41, -0.62, 0.43]].map(function (p) {
+			return { variable1: p[0], separator: "-", variable2: p[1], pearsonstat: p[2], pearsonbf: p[3], pearsonlowerCi: p[4], pearsonupperCi: p[5] };
+		})
+	};
+	var bayesRow = function (v, item, values) { var row = { variable: item === "Pearson's r" ? v : "", itemColumn: item, ".isNewGroup": item === "Pearson's r" }; vars.forEach(function (w, k) { row[w] = values[k]; }); return row; };
+	var bayesMatrix = {
+		title: "Bayesian Pearson Correlations", status: "complete", casesAcrossColumns: false, footnotes: [],
+		schema: { fields: [{ name: "variable", title: "Variable", type: "string", combine: true }, { name: "itemColumn", title: "", type: "string" }]
+			.concat(vars.map(function (v) { return Object.assign({ name: v, title: v }, num); })) },
+		data: [
+			bayesRow("1. Revise", "Pearson's r", ["\u2014", null, null]), bayesRow("", "BF\u2081\u2080", ["\u2014", null, null]), bayesRow("", "Upper 95% CI", ["\u2014", null, null]), bayesRow("", "Lower 95% CI", ["\u2014", null, null]),
+			bayesRow("2. Exam", "Pearson's r", [0.82, "\u2014", null]), bayesRow("", "BF\u2081\u2080", [22.9, "\u2014", null]), bayesRow("", "Upper 95% CI", [0.94, "\u2014", null]), bayesRow("", "Lower 95% CI", [0.32, "\u2014", null]),
+			bayesRow("3. Anxiety", "Pearson's r", [-0.31, -0.16, "\u2014"]), bayesRow("", "BF\u2081\u2080", [0.55, 0.41, "\u2014"]), bayesRow("", "Upper 95% CI", [0.31, 0.43, "\u2014"]), bayesRow("", "Lower 95% CI", [-0.71, -0.62, "\u2014"])
+		]
+	};
+	var bayesFromPairs = build(bayesPairs, { analysisName: "CorrelationBayesian" }), bayesFromMatrix = build(bayesMatrix, { analysisName: "CorrelationBayesian" });
+	t(bayesFromPairs.html, bayesFromMatrix.html, "correlation pairs: a Bayesian matrix from the pairs equals JASP's own");
+	var bayesLines = bayesFromPairs.text.split("\n");
+	t(bayesLines.slice(7, 9).join(" | "), "3. Anxiety\tPearson's r\t-.31 [-.71, .31]\t-.16 [-.62, .43] | \tBF\u2081\u2080\t0.55\t0.41", "correlation pairs: Bayes factors keep the leading zero, the limits go under r in either order");
+	t(/95% credible interval for each correlation/.test(bayesFromPairs.text), true, "correlation pairs: a Bayesian interval is a credible interval");
+
+	// Pairs that can't become a matrix (two coefficients): APA headings, and a reminder for the matrix
+	var two = {
+		title: "Correlation Table", status: "complete", casesAcrossColumns: false, footnotes: [],
+		schema: { fields: pairFields.concat([Object.assign({ name: "pearson_estimate", title: "r", overTitle: "Pearson" }, num), Object.assign({ name: "pearson_lower.ci", title: "Lower 95% CI", overTitle: "Pearson" }, num),
+			Object.assign({ name: "pearson_upper.ci", title: "Upper 95% CI", overTitle: "Pearson" }, num), Object.assign({ name: "spearman_estimate", title: "rho", overTitle: "Spearman" }, num)]) },
+		data: pairwise.data.map(function (row) { return Object.assign({}, row, { "spearman_estimate": row["pearson_estimate"] / 2 }); })
+	};
+	var twoApa = build(two);
+	var twoLines = twoApa.text.split("\n");
+	t(twoLines[3] + " | " + twoLines[4], "Variable pair\tr\t95% CI\t\u03C1 | Revise \u2013 Exam\t.40\t[.22, .55]\t.20", "correlation pairs: left as pairs, the headings are APA's and the limits share a column");
+	t(twoLines[2], "\tPearson\t\tSpearman", "correlation pairs: the spanning heading loses the merged column");
+	t(twoApa.todo.indexOf("show the correlations as a matrix: untick Display pairwise table in JASP") !== -1 && /Listed pair by pair/.test(twoApa.html), true, "correlation pairs: a reminder suggests the matrix");
+	// One pair: nothing to turn, no reminder
+	var single = JSON.parse(JSON.stringify(pairwise));
+	single.data = single.data.slice(0, 1);
+	var singleApa = build(single);
+	t(singleApa.text.split("\n")[2] + " | " + singleApa.todo.some(function (x) { return /matrix/.test(x); }), "Variable pair\tr\tp\t95% CI | false", "correlation pairs: a single pair gets APA headings and no reminder");
+	// A pair missing: not a matrix
+	var gap = JSON.parse(JSON.stringify(pairwise));
+	gap.data = gap.data.slice(0, 2);
+	var gapApa = build(gap);
+	t(/^Variable pair/.test(gapApa.text.split("\n")[2]) && gapApa.todo.some(function (x) { return /matrix/.test(x); }), true, "correlation pairs: with a pair missing the list stays, with the reminder");
+	// Other tables with pairs aren't touched
+	var paired = JSON.parse(JSON.stringify(pairwise));
+	paired.title = "Paired Samples T-Test";
+	t(/^Variables/.test(build(paired).text.split("\n")[2]), true, "correlation pairs: other tables with pairs keep their layout");
+}
+
 function runAllUtilTests() {
 	utilsTestResults = [];
 	utilsTestPassed = 0;
@@ -2055,6 +2174,7 @@ function runAllUtilTests() {
 	test_apaMixedDf();
 	test_apaGroupsAndNotes();
 	test_apaTableTitles();
+	test_apaCorrelationPairs();
 
 	return {
 		passed: utilsTestPassed,

@@ -1285,6 +1285,7 @@
 		if (/^add the missing column headings/.test(text)) return "heading";
 		if (/^(add the sample size|give the sample sizes)/.test(text)) return "sample";
 		if (/^split the table/.test(text)) return "split";
+		if (/^show the correlations as a matrix/.test(text)) return "matrix";
 		return "other";
 	}
 
@@ -1336,10 +1337,12 @@
 		}
 		else if (kind === "split")
 			p("The table is too wide even for a landscape page at 9 pt. Split it into two tables, for example with some of the columns in each. Give each table its own number and title.");
+		else if (kind === "matrix")
+			p("JASP listed these correlations pair by pair. APA shows correlations among three or more variables as a matrix, and Coralline turns a list into one only when it holds a single coefficient for every pair; this one doesn't. In JASP, untick Display pairwise table in the analysis's options and save: Coralline then builds the matrix, with each coefficient in its own row if there are several.");
 		else if (kind === "smaller")
 			p("The figure is wider than a landscape page (9 in). Make it narrower in JASP (drag the plot's corner) and save, or shrink the picture after pasting. Its text shrinks with it, so keep the text at 8 pt or more.");
 		// The page-width reminders are lines of their own above the table or figure: they go, not only their yellow
-		p(kind === "landscape" || kind === "split" || kind === "smaller"
+		p(kind === "landscape" || kind === "split" || kind === "smaller" || kind === "matrix"
 			? "Then delete this reminder line after pasting."
 			: "Then remove the yellow: in Word, Home › Text Highlight Colour › No Colour; in Google Docs, the highlighter › None.");
 		parts[parts.length - 1].className = "after";
@@ -1561,6 +1564,7 @@
 		if (/split this table/.test(spot.textContent)) return "split";
 		if (/make this figure smaller/.test(spot.textContent)) return "smaller";
 		if (/Too wide/.test(spot.textContent)) return "landscape";
+		if (/Listed pair by pair/.test(spot.textContent)) return "matrix";
 		if (spot.closest("table"))
 			return /Add heading/i.test(spot.textContent) ? "heading" : "names";
 		const para = spot.closest("p");
